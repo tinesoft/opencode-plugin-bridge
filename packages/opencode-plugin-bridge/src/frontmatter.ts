@@ -41,6 +41,8 @@ function parseFrontmatter(source: string): Omit<Markdown, 'body'> {
         try {
             if (state === 'repaired' && BEYOND_REPAIR.test(source)) break;
             const value: unknown = attempt();
+            // Some YAML readers take a quoted merge key for a merge too.
+            if (isRecord(value) && Object.hasOwn(value, '<<')) break;
             if (isRecord(value)) return { data: value, state };
             if (value === null || value === undefined)
                 return { data: {}, state };
@@ -50,8 +52,9 @@ function parseFrontmatter(source: string): Omit<Markdown, 'body'> {
     return { data: parseLoose(source), state: 'broken' };
 }
 
-/** An anchor, a merge or a `? key`, which `repair` would take for text. */
-const BEYOND_REPAIR = /^(?:\?\s|["']?<<["']?\s*:)|(?::|^\s*-)[ \t]+&\w/m;
+/** An anchor, a tag, a merge, a `? key` or a key with an escape, which `repair` would take for text. */
+const BEYOND_REPAIR =
+    /^(?:\?\s|["']?<<["']?\s*:|"[^"\n]*\\)|(?::[ \t]|^\s*-[ \t]|^)[ \t]*(?:&\w|![\w!<])/m;
 
 /** Quotes each text that YAML would reject, together with the lines it goes on for. */
 function repair(source: string): string {

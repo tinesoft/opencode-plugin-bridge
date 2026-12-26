@@ -1,5 +1,6 @@
 import { unwatchFile, watchFile } from 'node:fs';
 import path from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { Plugin } from '@opencode/plugin';
 import { isDenied, isToolDenied, NOTHING, withLimits } from './agents.ts';
@@ -85,31 +86,36 @@ const plugin: Plugin.Plugin = {
 
         // The names of the user's own MCP servers, which only the editor knows.
         let configured: string[] = [];
+        // All that were ever there: a server goes on for a while after its plugin was turned off.
         const bridged = new Set<string>();
+        const agents = await limitAgents(ctx, (running) => {
+            const { plugins, off } = current;
+            const kept = withoutTaken(plugins, configured);
+            for (const { mcpServers } of kept)
+                for (const { id } of mcpServers) bridged.add(id);
+            const all = withLimits(
+                [...kept, ...off],
+                [
+                    ...configured,
+                    // What another plugin of opencode adds counts as the user's.
+                    ...running.filter((name) => !bridged.has(name)),
+                ],
+                [...bridged],
+            );
+            return {
+                plugins: all.slice(0, plugins.length),
+                off: all.slice(plugins.length),
+            };
+        });
         await ctx.mcp.transform((editor) => {
             // They are there already, and keep their definition.
             configured = editor.list().map(([name]) => name);
+            agents.limit();
             for (const owner of withoutTaken(current.plugins, configured))
-                for (const { id, config } of owner.mcpServers) {
-                    bridged.add(id);
+                for (const { id, config } of owner.mcpServers)
                     editor.set(id, config);
-                }
         });
-
-        const stopFollowing = await limitAgents(ctx, {
-            bridged,
-            agents: (added) => {
-                const { plugins, off } = current;
-                const all = withLimits(
-                    [...withoutTaken(plugins, configured), ...off],
-                    [...new Set([...configured, ...added])],
-                );
-                return {
-                    plugins: all.slice(0, plugins.length),
-                    off: all.slice(plugins.length),
-                };
-            },
-        });
+        await agents.follow();
 
         // watchFile polls, which also covers a file that doesn't exist yet and one that is replaced
         // rather than written to, on every platform.
@@ -119,13 +125,14 @@ const plugin: Plugin.Plugin = {
             follow(next.watched);
             if (isDeepStrictEqual(next, current)) return;
             current = next;
+            // At once: reloading the servers waits for the slowest of them.
+            agents.limit();
             await Promise.all([
                 ctx.skill.reload(),
                 ctx.command.reload(),
-                ctx.mcp.reload(),
+                ctx.agent.reload(),
+                ctx.mcp.reload().then(agents.follow),
             ]);
-            // After the MCP servers, which their tool limits name.
-            await ctx.agent.reload();
         };
         const onChange = () =>
             void refresh().catch((error: unknown) =>
@@ -146,7 +153,7 @@ const plugin: Plugin.Plugin = {
         follow(current.watched);
         return () => {
             follow([]);
-            stopFollowing();
+            agents.stop();
         };
     },
 };
@@ -166,44 +173,54 @@ interface Agents {
  */
 async function limitAgents(
     ctx: Context,
-    source: {
-        /** The MCP servers that the bridge added. */
-        bridged: ReadonlySet<string>;
-        /** The agents, given the names of servers that opencode's configuration doesn't have. */
-        agents: (added: string[]) => Agents;
-    },
-): Promise<() => void> {
+    /** The agents, given the names of the MCP servers that run. */
+    agents: (running: string[]) => Agents,
+): Promise<{
+    /** Works the limits out again. */
+    limit: () => void;
+    /** The same, once opencode has told which servers there are. Reloads the agents if that changes them. */
+    follow: () => Promise<void>;
+    stop: () => void;
+}> {
     const { directory } = ctx.location;
     // An agent stays here when its plugin goes: a session can go on with it.
     const limits = new Map<string, Rule[]>();
-
     // Limits name servers, and a plugin that opencode loads later can add one.
-    let added: string[] = [];
-    let last: Promise<void> | undefined;
-    const followServers = () => {
-        const before = last;
-        // One at a time: a call must not go by the old limits while they are being replaced.
-        return (last = (async () => {
-            await before?.catch(() => undefined);
-            const { data } = await ctx.mcp.list();
-            const names = data
-                .map(({ name }) => name)
-                .filter((name) => !source.bridged.has(name));
-            if (isDeepStrictEqual(names, added)) return;
-            const known = added;
-            added = names;
-            try {
-                await ctx.agent.reload();
-            } catch (error) {
-                added = known;
-                throw error;
-            }
-        })());
+    let running: string[] = [];
+
+    const limit = () => {
+        const { plugins, off } = agents(running);
+        const current = new Map<string, Rule[]>();
+        // Two marketplaces can hold a plugin of the same name: the first one wins.
+        for (const owner of [...plugins, ...off]) {
+            for (const agent of owner.agents)
+                if (!current.has(agent.id)) current.set(agent.id, agent.limits);
+            // Its limits are unknown, so an agent the user configured under its id gets nothing.
+            for (const { id } of owner.skippedAgents)
+                if (!current.has(id)) current.set(id, NOTHING);
+        }
+        for (const [id, rules] of current) limits.set(id, rules);
+        return plugins;
+    };
+    limit();
+
+    const look = async () => {
+        const { data } = await ctx.mcp.list();
+        running = data.map(({ name }) => name);
+        limit();
+    };
+    /** The limits that opencode's own copy of the agents has. */
+    let loaded: unknown;
+    const follow = async () => {
+        await look();
+        // They count from here on. The reload is for the tools that the agents are offered.
+        if (!isDeepStrictEqual(loaded, Object.fromEntries(limits)))
+            await ctx.agent.reload();
     };
     const limitsOf = async (agent: string | undefined) => {
         if (agent === undefined || !limits.has(agent)) return undefined;
-        // The event may still be on its way.
-        await followServers();
+        // The event below may still be on its way, or its stream may have failed.
+        await look();
         return limits.get(agent);
     };
 
@@ -233,18 +250,8 @@ async function limitAgents(
     });
 
     await ctx.agent.transform((editor) => {
-        const { plugins, off } = source.agents(added);
-        const current = new Map<string, Rule[]>();
-        // Two marketplaces can hold a plugin of the same name: the first one wins.
-        for (const owner of [...plugins, ...off]) {
-            for (const agent of owner.agents)
-                if (!current.has(agent.id)) current.set(agent.id, agent.limits);
-            // Its limits are unknown, so an agent the user configured under its id gets nothing.
-            for (const { id } of owner.skippedAgents)
-                if (!current.has(id)) current.set(id, NOTHING);
-        }
-        for (const [id, rules] of current) limits.set(id, rules);
-
+        const plugins = limit();
+        loaded = Object.fromEntries(limits);
         for (const owner of plugins)
             for (const agent of owner.agents) {
                 if (editor.get(agent.id)) continue;
@@ -268,19 +275,32 @@ async function limitAgents(
     });
 
     // So that an agent is offered the tools of such a server from its first request on.
-    const stop = new AbortController();
-    const events = ctx.event.subscribe({
-        types: ['mcp.status.changed'],
-        signal: stop.signal,
-    });
-    void (async () => {
-        for await (const { type } of events)
-            if (type === 'mcp.status.changed') await followServers();
-    })().catch((error: unknown) => {
-        if (!stop.signal.aborted)
+    const stopping = new AbortController();
+    const { signal } = stopping;
+    const warn = (error: unknown) => {
+        if (!signal.aborted)
             console.warn('opencode-plugin-bridge: reload failed:', error);
-    });
-    return () => stop.abort();
+    };
+    void (async () => {
+        while (!signal.aborted) {
+            try {
+                const types = ['mcp.status.changed'] as const;
+                for await (const { type } of ctx.event.subscribe({
+                    types,
+                    signal,
+                }))
+                    if (type === 'mcp.status.changed')
+                        await follow().catch(warn);
+            } catch (error) {
+                warn(error);
+            }
+            // The stream failed or ended.
+            await setTimeout(POLL_MS, undefined, { signal, ref: false }).catch(
+                () => undefined,
+            );
+        }
+    })();
+    return { limit, follow, stop: () => stopping.abort() };
 }
 
 /**

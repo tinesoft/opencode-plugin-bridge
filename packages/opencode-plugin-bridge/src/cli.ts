@@ -4,11 +4,11 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { withLimits } from './agents.ts';
 import { discover } from './discover.ts';
-import { readObject, record } from './files.ts';
+import { entries, isDirectory, readObject, record } from './files.ts';
 import { isRecord } from './frontmatter.ts';
 import { withoutTaken } from './mcp.ts';
 import { readOptions, type Options } from './options.ts';
-import type { Discovery } from './types.ts';
+import type { Discovery, SkippedComponent } from './types.ts';
 
 const HELP = `Shows which Claude Code and Copilot CLI plugins opencode can use, and why others are left out.
 
@@ -18,11 +18,12 @@ const NAME = 'opencode-plugin-bridge';
 
 /**
  * What the opencode config says, global first, then the project: the options of the last entry for the
- * bridge, and the names of the user's own MCP servers.
+ * bridge, and the names of the user's own MCP servers and agents.
  */
 function configured(projectDirs: string[]): {
     options: Options;
     servers: string[];
+    agents: Set<string>;
 } {
     const { env } = process;
     const global = path.join(
@@ -31,16 +32,21 @@ function configured(projectDirs: string[]): {
     );
     let options: unknown;
     const servers: string[] = [];
+    const agents = new Map<string, boolean>();
     const folders = projectDirs.flatMap((folder) => [
         folder,
         path.join(folder, '.opencode'),
     ]);
-    for (const folder of [global, ...folders])
+    for (const folder of [global, ...folders]) {
         for (const file of ['opencode.json', 'opencode.jsonc']) {
-            const { plugins, mcp } = record(
-                readObject(path.join(folder, file)),
-            );
+            const {
+                plugins,
+                mcp,
+                agents: own,
+            } = record(readObject(path.join(folder, file)));
             servers.push(...Object.keys(record(record(mcp).servers)));
+            for (const [name, agent] of Object.entries(record(own)))
+                agents.set(name, record(agent).disabled !== true);
             for (const item of Array.isArray(plugins) ? plugins : []) {
                 const entry: Record<string, unknown> = isRecord(item)
                     ? item
@@ -54,11 +60,55 @@ function configured(projectDirs: string[]): {
                     options = entry.options;
             }
         }
+        for (const name of ['agent', 'agents'])
+            for (const id of markdownIn(path.join(folder, name)))
+                agents.set(id, true);
+    }
     const result = readOptions(options);
     return {
         options: { ...result, userConfig: fillIn(result.userConfig) },
         servers,
+        agents: new Set([...agents].flatMap(([name, on]) => (on ? name : []))),
     };
+}
+
+/** The agents of a folder, named as opencode does: after the file, and the folders it is in. */
+function markdownIn(folder: string, prefix = ''): string[] {
+    return entries(folder).flatMap((name) => {
+        const file = path.join(folder, name);
+        if (isDirectory(file))
+            return prefix.split('/').length < 6
+                ? markdownIn(file, `${prefix}${name}/`)
+                : [];
+        return name.endsWith('.md') ? [prefix + name.slice(0, -3)] : [];
+    });
+}
+
+/** The user's own agents that have the name of a plugin's, although that one isn't added. */
+function limited(
+    { plugins, off }: Discovery,
+    own: Set<string>,
+): SkippedComponent[] {
+    const found = new Map<string, string>();
+    const active = new Set(
+        plugins.flatMap(({ agents }) => agents.map(({ id }) => id)),
+    );
+    const add = (id: string, reason: string) => {
+        if (own.has(id) && !active.has(id) && !found.has(id))
+            found.set(id, reason);
+    };
+    for (const [index, plugin] of [...plugins, ...off].entries()) {
+        const { agents, skippedAgents } = plugin;
+        if (index >= plugins.length)
+            for (const { id } of agents)
+                add(id, 'keeps the tool limits of the plugin that is off');
+        for (const { id } of skippedAgents)
+            add(
+                id,
+                'may do nothing: the limits of the skipped one are unknown',
+            );
+    }
+    return [...found].map(([id, reason]) => ({ id, reason }));
 }
 
 /** Fills in `{env:NAME}` as opencode does, so a secret that isn't set counts as missing. */
@@ -94,7 +144,10 @@ function foldersTo(directory: string): string[] {
     return folders;
 }
 
-function describe({ plugins, skipped }: Discovery): string {
+function describe(
+    { plugins, skipped }: Discovery,
+    yours: SkippedComponent[],
+): string {
     const lines: string[] = [];
     for (const plugin of plugins) {
         lines.push(
@@ -127,6 +180,8 @@ function describe({ plugins, skipped }: Discovery): string {
     }
     for (const { key, harness, reason } of skipped)
         lines.push(`- ${key} (${harness}): ${reason}`);
+    for (const { id, reason } of yours)
+        lines.push(`! your own agent ${id} ${reason}`);
     return lines.join('\n') || 'No Claude Code or Copilot CLI plugins found.';
 }
 
@@ -152,11 +207,12 @@ function main(args: string[]): number {
     }
     const target = path.resolve(directory);
     const folders = foldersTo(target);
-    const { options, servers } = configured(folders);
+    const { options, servers, agents } = configured(folders);
     // As in opencode: the root of the project, and the folder it was opened in.
     const projectDirs = [...new Set([folders[0] ?? target, target])];
     const result = discover(projectDirs, options);
     result.plugins = withLimits(withoutTaken(result.plugins, servers), servers);
+    const yours = limited(result, agents);
     if (flags.length) {
         const plugins = result.plugins.map((plugin) => ({
             ...plugin,
@@ -173,9 +229,13 @@ function main(args: string[]): number {
             userConfig: undefined,
         }));
         console.log(
-            JSON.stringify({ plugins, skipped: result.skipped }, null, 2),
+            JSON.stringify(
+                { plugins, skipped: result.skipped, limited: yours },
+                null,
+                2,
+            ),
         );
-    } else console.log(describe(result));
+    } else console.log(describe(result, yours));
     return 0;
 }
 

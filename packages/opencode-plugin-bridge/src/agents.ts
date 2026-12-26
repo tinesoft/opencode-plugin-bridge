@@ -165,12 +165,17 @@ const ONLY_DISALLOWED: Record<string, string[]> = {
 export const RESERVED = [
     'automation',
     'browser',
+    'console_watch',
     'generate',
     'machine',
     'opencode',
 ];
 const isReserved = (prefix: string) =>
-    RESERVED.some((own) => `${prefix}_`.startsWith(`${own}_`));
+    RESERVED.some(
+        (own) =>
+            `${prefix}_`.startsWith(`${own}_`) ||
+            `${own}_`.startsWith(`${prefix}_`),
+    );
 
 interface Server {
     /** What opencode puts in front of its tools' names. */
@@ -183,17 +188,19 @@ interface Server {
 
 /**
  * Works out what each agent may do. It takes the MCP servers there are, so the host and `list` call it
- * once they know those the user configured in opencode.
+ * once they know those the user configured in opencode. Of `others` a list allows no tools, but they can
+ * be disallowed.
  */
 export function withLimits(
     plugins: BridgedPlugin[],
     configured: string[] = [],
+    others: string[] = [],
 ): BridgedPlugin[] {
     const ids = plugins.flatMap(({ mcpServers }) =>
         mcpServers.map(({ id }) => id),
     );
     return plugins.map((plugin) => {
-        const servers = [...new Set([...ids, ...configured])]
+        const servers = [...new Set([...ids, ...configured, ...others])]
             .map((id): Server => {
                 const own = id.startsWith(`${plugin.name}:`);
                 const bare = own ? id.slice(plugin.name.length + 1) : id;

@@ -117,7 +117,8 @@ You can tighten an agent's tool limits with `permissions`, but not widen them: a
 no effect, under the agent's name or for all agents. For a wider agent, define one of your own under another
 name. opencode can still show an agent a tool that your rules allow and its plugin doesn't. Calling it is
 refused. This also holds for an agent of your own under the name of one from an installed plugin that is off,
-or that was skipped: a skipped agent's limits are unknown, so it may do nothing.
+or that was skipped: a skipped agent's limits are unknown, so it may do nothing. `list`
+names such agents of yours.
 
 ## What is supported
 

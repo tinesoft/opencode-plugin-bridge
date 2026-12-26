@@ -59,7 +59,7 @@ More about the CLIs:
 - Claude Code loads any `.md` file as an agent, even without frontmatter, and repairs YAML such as `description: a: b`. Of two agents with one name, either can win, from one session to the next. It splits `tools` at spaces too, and `mcp__srv__he*` allows nothing.
 - Copilot CLI wants valid YAML and a `description`, and `x.agent.md` wins over `x.md`. Tool names ignore case. An MCP tool is `srv/hello` or `srv-hello`.
 
-Where the limits of ADR 0006 do not hold. These are open, for the maintainer to decide:
+Where the limits of ADR 0006 do not hold. The maintainer has accepted all three:
 
 - **Shell redirection.** opencode leaves a redirection out of what it asks for, so `Bash(git *)` allows `git log > file` even without `Edit`. It asks for nothing when all it finds is `cd`, so an agent with any part of the shell can write with `cd . > file`. A bare `> file` is refused. Pinned in `e2e/agents.e2e.ts`.
 - **Another opencode plugin** whose `evaluate` hook runs after the bridge's can allow the rest of a partly allowed tool (`Bash(git *)` ran `touch`), when a global rule allows that tool. A tool denied altogether stays refused by `execute.before`.
@@ -69,11 +69,12 @@ Found in the review, reproduced and fixed. Every way in is pinned in `e2e/limits
 
 - opencode gives `execute.before` no information on a tool called by its dotted name (`opencode.session.create`). The bridge looks the tool up with `ctx.tool.list()`.
 - A tool can share its permission with others: `opencode_worktree_remove` has `edit`. The limits of a tool in a namespace count for its own name too.
-- A server whose name begins with a namespace of opencode's own (`opencode_session`) got opencode's tools. `RESERVED` has every beginning, and a test compares it with the tools opencode registers.
+- A server whose name begins with a namespace of opencode's own (`opencode_session`) got opencode's tools. `RESERVED` has every beginning, and a test compares it with the tools that opencode registers by default. `machine` and `console_watch` are off by default, and come from its code.
 - `disallowedTools: mcp__srv__tool(x)` denied nothing.
-- A no-break space after a fence and a YAML merge key hid the limits. Frontmatter that needs a repair and has an anchor, a merge or a `? key` counts as unreadable.
+- A no-break space after a fence and a YAML merge key hid the limits. Frontmatter with a quoted merge key counts as unreadable, and so does one that needs a repair and has an anchor, a tag, a merge, a `? key` or a key with an escape.
 - A user's entry under the id of a skipped agent, or of one whose plugin is off (in the harness, or by `agents`, `disable`, `claude` or `copilot`), had no limits. `Discovery.off` has the installed plugins that are off.
 - A link led out of `Read(src/**)` and `Edit(src/**)`.
+- The limits were updated only after `ctx.mcp.reload()`, which waits for the slowest server. A server that never answered left a newly enabled plugin's servers open to every agent for about half a minute. They are now worked out as soon as the plugins change, and count the servers of a plugin that was just turned off, which run on until opencode has reloaded.
 - `ctx.mcp.list()` shows a server that a later plugin adds. The bridge asks before each call of an agent with limits, and on `mcp.status.changed`.
 - With a global rule that allows everything, `question` is offered to an agent, as it is to opencode's own `general`.
 
@@ -85,7 +86,7 @@ Decided while building:
 - An agent is skipped when its frontmatter or `disallowedTools` can't be read, or when two of a Claude Code plugin have one name.
 - An allowed part that opencode can't express is left out and reported: `?` or `\` in a shell pattern, a path other than `folder/**`, a wildcard domain.
 - `NotebookEdit` in Claude Code is `edit` for `*.ipynb` only. `PowerShell` allows nothing, and disallowing it denies the shell.
-- A server whose name begins with `opencode`, `automation`, `browser`, `machine` or `generate` (then `_` or nothing) can't be allowed by `tools`: its tools can't be told from opencode's own. `list` says so.
+- A server whose name begins with `opencode`, `automation`, `browser`, `console_watch`, `machine` or `generate` (then `_` or nothing), or is `console`, can't be allowed by `tools`: its tools can't be told from opencode's own. `list` says so.
 - `CronCreate`, `SendMessage`, `EnterWorktree` and the like have counterparts that can do more in opencode, so they count in `disallowedTools` only.
 - A server that another opencode plugin adds counts as one the user configured.
 

@@ -1,0 +1,205 @@
+import type { Plugin } from '@opencode/plugin';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import plugin from '../src/index.ts';
+import type { Rule } from '../src/types.ts';
+import { FakeHome } from './fake-home.ts';
+
+// What depends on the moment something happens. The rest of the host is tested in `e2e/`.
+
+type Hook = (event: Record<string, unknown>) => Promise<void>;
+type Info = { permissions: Rule[] };
+const never = new Promise<never>(() => undefined);
+
+/** As much of opencode as the bridge's agents need. */
+class Host {
+    servers: string[] = [];
+    readonly agents = new Map<string, Info>();
+    /** Ends the wait of the bridge for the next event. */
+    emit: (failure?: Error) => void = () => undefined;
+    mcpReload = () => Promise.resolve();
+    agentReload = () => this.loadAgents();
+    private readonly hooks: Hook[] = [];
+    private agentTransform?: (editor: object) => void;
+    private readonly none = {
+        transform: () => Promise.resolve(),
+        reload: () => Promise.resolve(),
+    };
+    subscriptions = 0;
+
+    constructor(private readonly project: string) {}
+
+    private readonly loadAgents = () => {
+        this.agents.clear();
+        this.agentTransform?.({
+            get: (id: string) => this.agents.get(id),
+            update: (id: string, change: (info: Info) => void) => {
+                const info = { permissions: [] };
+                change(info);
+                this.agents.set(id, info);
+            },
+        });
+        return Promise.resolve();
+    };
+
+    private async *events() {
+        this.subscriptions++;
+        for (;;) {
+            const failure = await new Promise<Error | undefined>(
+                (resolve) => (this.emit = resolve),
+            );
+            if (failure) throw failure;
+            yield { type: 'mcp.status.changed' };
+        }
+    }
+
+    readonly start = async () => {
+        const context = {
+            options: {},
+            location: {
+                directory: this.project,
+                project: { directory: this.project },
+            },
+            skill: this.none,
+            command: this.none,
+            mcp: {
+                transform: (run: (editor: object) => void) => {
+                    run({ list: () => [], set: () => undefined });
+                    return Promise.resolve();
+                },
+                reload: () => this.mcpReload(),
+                list: () =>
+                    Promise.resolve({
+                        data: this.servers.map((name) => ({ name })),
+                    }),
+            },
+            agent: {
+                transform: (run: (editor: object) => void) => {
+                    this.agentTransform = run;
+                    return this.loadAgents();
+                },
+                reload: () => this.agentReload(),
+            },
+            permission: { hook: () => Promise.resolve() },
+            tool: {
+                hook: (_name: string, hook: Hook) => {
+                    this.hooks.push(hook);
+                    return Promise.resolve();
+                },
+                list: () => Promise.resolve([]),
+            },
+            event: { subscribe: () => this.events() },
+        };
+        return plugin.setup(context as unknown as Plugin.Context);
+    };
+
+    /** Whether the bridge refuses the call. */
+    async refuses(agent: string, tool: string): Promise<boolean> {
+        try {
+            for (const hook of this.hooks) await hook({ agent, tool });
+            return false;
+        } catch {
+            return true;
+        }
+    }
+}
+
+let home: FakeHome;
+let host: Host;
+let stop: (() => unknown) | undefined;
+const agent = (id: string, limits: string) =>
+    home.write(
+        `${id.replace(':', '/agents/')}.md`,
+        `---\ndescription: d\n${limits}\n---\nBody\n`,
+    );
+const enable = (...names: string[]) =>
+    home.claude(
+        Object.fromEntries(
+            names.map((name) => [
+                `${name}@m`,
+                [{ scope: 'user', installPath: home.at(name) }],
+            ]),
+        ),
+    );
+const start = async () => {
+    const cleanup = await host.start();
+    stop = typeof cleanup === 'function' ? cleanup : undefined;
+};
+beforeEach(() => {
+    home = new FakeHome();
+    host = new Host(home.project);
+    vi.stubEnv('HOME', home.at('home'));
+    vi.stubEnv('USERPROFILE', home.at('home'));
+    for (const name of ['CLAUDE_CONFIG_DIR', 'COPILOT_HOME'])
+        vi.stubEnv(name, undefined);
+    vi.stubEnv('CLAUDE_CODE_PLUGIN_CACHE_DIR', undefined);
+    vi.stubEnv('OPENCODE_PLUGIN_BRIDGE_MANAGED_DIR', home.at('managed'));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    agent('p:x', 'disallowedTools: "mcp__*"');
+    agent('p:free', 'model: opus');
+    enable('p');
+});
+afterEach(() => {
+    stop?.();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    home.remove();
+});
+
+it('holds a new plugin to its limits, and adds its agents, before the servers have loaded', async () => {
+    await start();
+    host.mcpReload = () => never;
+    home.write('q/.mcp.json', { mcpServers: { srv: { command: 'node' } } });
+    agent('q:y', 'disallowedTools: "mcp__*"');
+    agent('p:free', 'disallowedTools: Bash');
+    enable('p', 'q');
+    await vi.waitFor(() => expect(host.agents.has('q:y')).toBe(true), 5000);
+    host.servers = ['q:srv'];
+    for (const id of ['p:x', 'q:y'])
+        expect(await host.refuses(id, 'q_srv_hello'), id).toBe(true);
+    expect(await host.refuses('p:free', 'q_srv_hello')).toBe(false);
+    // An update can tighten an agent.
+    expect(await host.refuses('p:free', 'shell')).toBe(true);
+
+    // The server goes on until opencode has reloaded.
+    enable('p');
+    await vi.waitFor(() => expect(host.agents.has('q:y')).toBe(false), 5000);
+    for (const id of ['p:x', 'q:y'])
+        expect(await host.refuses(id, 'q_srv_hello'), id).toBe(true);
+}, 15_000);
+
+it('needs no reload of opencode to hold a new plugin to its limits', async () => {
+    await start();
+    host.agentReload = () => never;
+    host.mcpReload = () => never;
+    agent('q:y', 'disallowedTools: Bash');
+    enable('p', 'q');
+    await vi.waitFor(
+        async () => expect(await host.refuses('q:y', 'shell')).toBe(true),
+        5000,
+    );
+}, 10_000);
+
+it('knows a server before opencode has told of it', async () => {
+    await start();
+    expect(await host.refuses('p:x', 'late_hello')).toBe(false);
+    host.servers = ['late'];
+    expect(await host.refuses('p:x', 'late_hello')).toBe(true);
+});
+
+it('goes on following the servers after an error', async () => {
+    agent('p:x', 'tools: mcp__late, mcp__later');
+    await start();
+    const may = (action: string) =>
+        host.agents
+            .get('p:x')
+            ?.permissions.some(
+                (rule) => rule.action === action && rule.effect === 'allow',
+            );
+    await vi.waitFor(() => expect(host.subscriptions).toBe(1));
+    host.emit(new Error('the stream broke'));
+    await vi.waitFor(() => expect(host.subscriptions).toBe(2), 5000);
+    host.servers = ['late'];
+    host.emit();
+    await vi.waitFor(() => expect(may('late_*')).toBe(true));
+    expect(may('later_*')).toBe(false);
+}, 10_000);

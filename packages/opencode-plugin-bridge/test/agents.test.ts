@@ -276,12 +276,21 @@ describe('Claude Code', () => {
         expect(may('shell')).toBe(false);
     });
 
+    it('skips one with a quoted merge key', () => {
+        x('base: &b\n  disallowedTools: Bash\n"<<": *b');
+        expect(skipped()['p:x']).toContain('its frontmatter cannot be read');
+    });
+
     it.each([
         'base: &b\n  disallowedTools: Bash\n<<: *b',
         '<<: {disallowedTools: Bash}',
         'base: &b Bash\ndisallowedTools: *b',
         'base:\n  - &b Bash\ndisallowedTools: *b',
         '? disallowedTools\n: Bash',
+        'disallowedTools: !!str Bash',
+        'disallowedTools:\n  !!str Bash',
+        '!!str disallowedTools: Bash',
+        String.raw`"disallowed\x54ools": Bash`,
     ])('skips one it would have to repair, and reads otherwise: %j', (rest) => {
         x(rest);
         expect(may('shell')).toBe(false);
@@ -368,6 +377,8 @@ describe('Claude Code', () => {
         ['browser', 'browser_tabs_open'],
         ['browser_tabs', 'browser_tabs_open'],
         ['generate', 'generate_image'],
+        ['console', 'console_watch_events'],
+        ['console_watch', 'console_watch_events'],
     ])(
         "never takes opencode's own tools for those of a server %s",
         (server, tool) => {

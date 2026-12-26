@@ -240,6 +240,12 @@ describe('with the plugin on', () => {
         expect(existsSync(`${rig.project}/escaped`)).toBe(false);
     });
 
+    it("lists the user's entry for an agent that is skipped", async () => {
+        expect(await rig.bridge('list')).toContain(
+            'your own agent alpha:unfit may do nothing',
+        );
+    });
+
     it('lets no link lead out of a folder', async () => {
         const read = (file: string) =>
             answer('alpha:src', 'read', { path: file });
@@ -281,6 +287,80 @@ describe('with the plugin on', () => {
     });
 });
 
+describe('while an MCP server does not answer', () => {
+    const rig = new Rig();
+    const hello = { code: 'return await tools.beta_srv.hello({})' };
+    const call = async (agent: string) =>
+        (await rig.callAs(agent, 'execute', hello)).answer;
+    beforeAll(async () => {
+        write(rig, 'alpha', {
+            strict: 'disallowedTools: "mcp__*"',
+            tightened: 'model: opus',
+        });
+        write(rig, 'beta', {
+            fresh: 'disallowedTools: "mcp__*"',
+            free: 'model: opus',
+        });
+        rig.write('market/beta/.mcp.json', {
+            mcpServers: {
+                srv: {
+                    command: process.execPath,
+                    args: [
+                        path.join(PACKAGE, 'e2e/server.mjs'),
+                        rig.root,
+                        'srv',
+                    ],
+                },
+                silent: {
+                    command: process.execPath,
+                    args: [path.join(PACKAGE, 'e2e/silent.mjs')],
+                },
+            },
+        });
+        await install(rig, 'alpha', 'beta');
+        await rig.cli('claude', 'plugin', 'disable', 'beta@market');
+        const mine = { description: 'Mine', permissions: [ALL] };
+        await rig.startOpencode(PACKAGE, {
+            permissions: [ALL],
+            agents: { 'beta:fresh': mine },
+        });
+        await vi.waitFor(
+            async () => expect(await ids(rig)).toContain('alpha:strict'),
+            { timeout: 30_000 },
+        );
+    });
+    afterAll(() => rig.stop());
+
+    it('holds every agent to its limits from the moment the plugin is on, and still when it is off', async () => {
+        await rig.cli('claude', 'plugin', 'enable', 'beta@market');
+        const enabled = Date.now();
+        // Its agents don't wait for the server.
+        await vi.waitFor(
+            async () => expect(await ids(rig)).toContain('beta:free'),
+            { timeout: 10_000, interval: 100 },
+        );
+        await vi.waitFor(
+            async () =>
+                expect(await call('beta:free')).toContain('hello from srv'),
+            { timeout: 10_000, interval: 100 },
+        );
+        for (const agent of ['alpha:strict', 'beta:fresh'])
+            expect(await call(agent), agent).toContain(REFUSED);
+
+        // An update that tightens an agent, which the bridge sees with the next change it watches.
+        write(rig, 'alpha', { tightened: 'disallowedTools: "mcp__*"' });
+        await rig.cli('claude', 'plugin', 'disable', 'beta@market');
+        await vi.waitFor(
+            async () => expect(await ids(rig)).not.toContain('beta:free'),
+            { timeout: 10_000, interval: 100 },
+        );
+        for (const agent of ['alpha:strict', 'alpha:tightened', 'beta:fresh'])
+            expect(await call(agent), agent).not.toContain('hello from srv');
+        // opencode gives up on the server after 30 seconds: all of this came before.
+        expect(Date.now() - enabled).toBeLessThan(25_000);
+    });
+});
+
 describe.each([
     ['in Claude Code', {}, true],
     ['with agents: false', { agents: false }, false],
@@ -292,6 +372,7 @@ describe.each([
         write(rig, 'alpha', {
             ro: 'tools: Read',
             mine: 'tools: Read',
+            file: 'tools: Read',
             unfit: 'disallowedTools: 5',
         });
         await install(rig, 'alpha');
@@ -323,6 +404,14 @@ describe.each([
             path: 'a.txt',
         });
         expect(answer).toContain('a file');
+        rig.write('project/.opencode/agents/alpha:file.md', 'Mine');
+        const listed = await rig.bridge('list');
+        expect(listed).toContain('your own agent alpha:file keeps');
+        expect(listed).toContain(
+            'your own agent alpha:mine keeps the tool limits',
+        );
+        expect(listed).toContain('your own agent alpha:unfit may do nothing');
+        expect(listed).not.toContain('your own agent alpha:ro');
         // The other agents of the plugin stay away.
         const all = await ids(rig);
         expect(all).toContain('alpha:mine');
