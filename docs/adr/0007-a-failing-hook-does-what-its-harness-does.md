@@ -1,0 +1,13 @@
+# A failing hook does what its harness does
+
+A hook that runs before a tool call can fail to start, crash or time out. Its answer is then missing, and the bridge has to block the call or let it through.
+
+The bridge does what the hook's own harness does in that case, per harness and per kind of failure. Each case is observed in the real CLI and pinned in `e2e/` first. A plugin's author tested the hook against that behaviour, and the user already lives with it.
+
+We considered always blocking. One broken hook would then stop every tool call it matches, in opencode only. We also considered never blocking. A check that its harness enforces even when it fails would then stop guarding here, without telling anyone.
+
+## Consequences
+
+Where a harness lets the call through, a broken check doesn't guard in opencode either.
+
+The two harnesses can differ for the same failure. When a new CLI version changes a case, the bridge follows it.

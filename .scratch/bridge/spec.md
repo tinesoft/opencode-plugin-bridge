@@ -1,6 +1,6 @@
 # Bridge Claude Code and Copilot CLI plugins into opencode v2
 
-**Status:** needs-info. Stage 1 is built. MCP servers (ticket 01) are built. Agents (ticket 02) are ready to build. Hooks wait for the open question under Further Notes.
+**Status:** ready-for-agent. Stage 1 is built. MCP servers (ticket 01) are built. Agents (ticket 02) are ready to build. Hooks (ticket 03) follow them.
 
 ## Problem Statement
 
@@ -100,6 +100,7 @@ Hooks
 - A tool name the bridge doesn't know, or of an MCP server that isn't there, grants and denies nothing. The agent loads, and `list` reports the name. A known harness tool without a counterpart in opencode isn't reported.
 - Tool limits leave opencode's rules for folders outside the project and for `.env` files alone.
 - Of an agent's other fields only `description`, the prompt and `maxTurns` (opencode's `steps`) are carried over. Path variables in the prompt are filled in, as in skills.
+- A hook that can't run or times out before a tool call does what its harness does in that case (ADR 0007).
 - MIT-licensed code of other bridges may be reused, with attribution.
 - The bridge is a public npm package.
 
@@ -125,9 +126,5 @@ Hooks
 ## Further Notes
 
 Stages: skills and commands (done), MCP servers (ticket 01, done), agents (ticket 02, ready to build), hooks (ticket 03).
-
-Open question:
-
-- Hooks: whether a hook that can't run or times out blocks the tool call. The answer gets an ADR.
 
 Before the first npm release, check whether opencode supports this natively by then (anomalyco/opencode issues 40629 and 40993).
