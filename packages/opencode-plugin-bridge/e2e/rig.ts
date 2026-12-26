@@ -10,12 +10,19 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-const PACKAGE = path.resolve(fileURLToPath(import.meta.url), '../..');
+export const PACKAGE = path.resolve(fileURLToPath(import.meta.url), '../..');
 const BIN = path.join(PACKAGE, 'node_modules', '.bin');
 const run = promisify(execFile);
+
+interface AcpMessage {
+    id?: number;
+    result?: { sessionId?: string };
+    params?: { update?: { availableCommands?: { name: string }[] } };
+}
 
 interface ModelRequest {
     messages: { role: string; content: unknown }[];
@@ -98,6 +105,7 @@ export class Rig {
     readonly model = new StubModel();
     private readonly env: NodeJS.ProcessEnv;
     private server?: ChildProcess;
+    private modelUrl = '';
     private url = '';
     private password = '';
 
@@ -175,16 +183,94 @@ export class Rig {
         throw new Error(`Claude Code sent no init message: ${output}`);
     }
 
-    async startOpencode(): Promise<void> {
-        const port = await this.model.start();
+    /** Copilot CLI with the stub as its model, which needs no sign-in. */
+    private get copilotEnv(): NodeJS.ProcessEnv {
+        return {
+            ...this.env,
+            COPILOT_OFFLINE: 'true',
+            COPILOT_PROVIDER_BASE_URL: this.modelUrl,
+            COPILOT_PROVIDER_API_KEY: 'x',
+            COPILOT_MODEL: 'gpt-4.1',
+        };
+    }
+
+    /** Runs one prompt in a real Copilot session, and returns the requests its model got. */
+    async copilotPrompt(...flags: string[]): Promise<string> {
+        const before = this.model.requests.length;
+        await run(
+            path.join(BIN, 'copilot'),
+            ['-p', 'hi', '--allow-all-tools', ...flags],
+            { cwd: this.project, env: this.copilotEnv },
+        );
+        return JSON.stringify(this.model.requests.slice(before));
+    }
+
+    /** Types a slash command in a real Copilot session, and returns the message its model got. */
+    async copilotSlash(text: string): Promise<string> {
+        const child = spawn(
+            path.join(BIN, 'copilot'),
+            ['--acp', '--allow-all-tools'],
+            {
+                cwd: this.project,
+                env: this.copilotEnv,
+                stdio: ['pipe', 'pipe', 'ignore'],
+                detached: true,
+            },
+        );
+        const waiting = new Map<number, (message: AcpMessage) => void>();
+        let commands: string[] = [];
+        createInterface({ input: child.stdout }).on('line', (line) => {
+            const message = JSON.parse(line) as AcpMessage;
+            const update = message.params?.update;
+            if (update?.availableCommands)
+                commands = update.availableCommands.map(({ name }) => name);
+            if (message.id !== undefined) waiting.get(message.id)?.(message);
+        });
+        const call = (method: string, params: object) =>
+            new Promise<AcpMessage>((resolve) => {
+                const id = waiting.size + 1;
+                waiting.set(id, resolve);
+                child.stdin.write(
+                    `${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`,
+                );
+            });
+        try {
+            await call('initialize', {
+                protocolVersion: 1,
+                clientCapabilities: {},
+            });
+            const session = await call('session/new', {
+                cwd: this.project,
+                mcpServers: [],
+            });
+            // Until the plugins are loaded, a slash command is plain text.
+            const name = text.slice(1).split(' ')[0] ?? '';
+            while (!commands.includes(name))
+                await new Promise((resolve) => setTimeout(resolve, 50));
+            await call('session/prompt', {
+                sessionId: session.result?.sessionId,
+                prompt: [{ type: 'text', text }],
+            });
+        } finally {
+            stopGroup(child);
+        }
+        return String(
+            this.model.requests
+                .at(-1)
+                ?.messages.findLast(({ role }) => role === 'user')?.content,
+        );
+    }
+
+    async startOpencode(plugin = PACKAGE): Promise<void> {
+        this.modelUrl = `http://127.0.0.1:${await this.model.start()}/v1`;
         this.write('home/.config/opencode/opencode.json', {
-            plugins: [PACKAGE],
+            plugins: [plugin],
             providers: {
                 stub: {
                     name: 'stub',
                     package: '@opencode/ai/providers/openai-compatible',
                     settings: {
-                        baseURL: `http://127.0.0.1:${port}/v1`,
+                        baseURL: this.modelUrl,
                         apiKey: 'x',
                     },
                     models: { m: { name: 'm' } },

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { FakeHome } from './fake-home.ts';
 
@@ -91,3 +92,59 @@ it('keeps the Claude Code copy of a plugin installed in both, unless Claude Code
     expect(home.ids({ disable: ['x@m'] })).toEqual([]);
     expect(home.ids({ skills: false })).toEqual([]);
 });
+
+it("knows each plugin's data directory, by marketplace or by a direct install's source", () => {
+    const source = { source: 'local', path: '/src/direct' };
+    home.skill('p/skills/s')
+        .skill('m/live/skills/s')
+        .write('m/marketplace.json', {
+            plugins: [{ name: 'live', source: './live' }],
+        })
+        .copilot(
+            [
+                installed('copied', 'p', 'my.market'),
+                { ...installed('direct', 'p', ''), source },
+            ],
+            {
+                enabledPlugins: { 'live@local': true },
+                extraKnownMarketplaces: {
+                    local: {
+                        source: { source: 'directory', path: home.at('m') },
+                    },
+                },
+            },
+        );
+    const data = (...parts: string[]) =>
+        home.at('home/.copilot/plugin-data', ...parts);
+    expect(
+        Object.fromEntries(
+            home.discover().plugins.map(({ name, dataDir }) => [name, dataDir]),
+        ),
+    ).toEqual({
+        copied: data('my.market', 'copied'),
+        direct: data(
+            '_direct',
+            createHash('sha256').update(JSON.stringify(source)).digest('hex'),
+        ),
+        live: data('local', 'live'),
+    });
+});
+
+it.each([
+    ['.claude/settings.json', '.claude/settings.local.json'],
+    ['.claude/settings.local.json', '.github/copilot/settings.json'],
+    ['.github/copilot/settings.json', '.github/copilot/settings.local.json'],
+])(
+    'lets a repository turn a plugin off in %s, unless %s says otherwise',
+    (file, later) => {
+        home.skill('p/skills/s').copilot([installed()], {});
+        home.write(`project/${file}`, { enabledPlugins: { 'x@m': false } });
+        expect(home.reasons()).toMatchObject({
+            'copilot:x@m': 'disabled in Copilot CLI',
+        });
+        home.write(`project/${later}`, { enabledPlugins: { 'x@m': true } });
+        expect(home.ids()).toEqual(['x:s']);
+        home.copilot([installed()], { enabledPlugins: { 'x@m': false } });
+        expect(home.ids()).toEqual([]);
+    },
+);

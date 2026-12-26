@@ -24,7 +24,8 @@ Add the bridge to `~/.config/opencode/opencode.json`:
 }
 ```
 
-Tested with opencode 2.6.7, Claude Code 2.1.358 and Copilot CLI 1.0.129. opencode 1 is not supported.
+Tested on Linux with opencode 2.6.7, Claude Code 2.1.358 and Copilot CLI 1.0.129. macOS and Windows are
+not tested yet. opencode 1 is not supported.
 
 ## Use
 
@@ -69,17 +70,17 @@ An unknown option or a wrong type is an error, so a misspelt switch never leaves
 
 ## What is supported
 
-|                                                      | Claude Code                                    | Copilot CLI                      |
-| ---------------------------------------------------- | ---------------------------------------------- | -------------------------------- |
-| Skills                                               | Yes, named after their folder                  | Yes, named by their `name` field |
-| Commands                                             | Yes, subfolders included                       | Yes                              |
-| `$ARGUMENTS`, `$ARGUMENTS[N]`, `$N`, `$name`         | With `/`                                       | With `/`                         |
-| Embedded shell, `` !`command` ``                     | With `/`                                       | No, stays as text                |
-| `${CLAUDE_PLUGIN_ROOT}` and the other path variables | Yes                                            | Yes                              |
-| `${user_config.KEY}`                                 | Yes, except sensitive values                   | No                               |
-| `disable-model-invocation`                           | Yes                                            | Yes                              |
-| `user-invocable: false`                              | No `/` form. opencode still offers it with `@` | Same                             |
-| Agents, MCP servers, hooks                           | Not yet                                        | Not yet                          |
+|                                                      | Claude Code                                    | Copilot CLI                                        |
+| ---------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------- |
+| Skills                                               | Yes, named after their folder                  | Yes, named by their `name` field                   |
+| Commands                                             | Yes, subfolders included                       | Yes                                                |
+| `$ARGUMENTS`, `$ARGUMENTS[N]`, `$N`, `$name`         | With `/`                                       | With `/`                                           |
+| Embedded shell, `` !`command` ``                     | With `/`                                       | No, stays as text                                  |
+| `${CLAUDE_PLUGIN_ROOT}` and the other path variables | Yes                                            | Yes, though Copilot CLI itself leaves them as text |
+| `${user_config.KEY}`                                 | Yes, except sensitive values                   | No                                                 |
+| `disable-model-invocation`                           | Yes                                            | Yes                                                |
+| `user-invocable: false`                              | No `/` form. opencode still offers it with `@` | Same                                               |
+| Agents, MCP servers, hooks                           | Not yet                                        | Not yet                                            |
 
 Good to know:
 
@@ -87,6 +88,7 @@ Good to know:
 - `opencode run` sends `/name` and `@name` as plain text. The model can still load the skill itself.
 - `allowed-tools`, `model` and similar frontmatter is ignored, and skills that name Claude Code's tools
   are not rewritten.
+- Embedded shell with `shell: powershell` runs in `pwsh`, or in Windows' own `powershell` without it.
 - A plugin installed in both tools is loaded once, from Claude Code.
 - Plugins synced from claude.ai, session-only plugins (`--plugin-dir`) and VS Code's own agent plugins
   are not read. Neither is Claude Code policy delivered by MDM or a server, only
@@ -98,6 +100,8 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
 
 - **A repository can turn a plugin off, never on.** Its `.claude/settings.json` or
   `.github/copilot/settings.json` cannot activate something you did not install or have disabled.
+  Copilot CLI plugins follow both files, as in Copilot CLI. It obeys them only in a folder you trust; the
+  bridge always obeys an off switch.
 - **Embedded shell runs only when you start it.** Typing `/plugin:name` runs the `` !`command` ``
   parts of that Claude Code skill or command, as Claude Code does. They run as you, **without an
   opencode permission prompt**. Set `"shell": false` to keep them as text.

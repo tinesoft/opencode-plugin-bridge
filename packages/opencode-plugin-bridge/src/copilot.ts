@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { loadCopilotPlugin } from './components.ts';
 import { isDirectory, readObject, record } from './files.ts';
@@ -12,9 +13,18 @@ const MARKETPLACE = [
     '.claude-plugin/marketplace.json',
 ];
 
+/** A repository's settings files. Copilot CLI lets a later one override an earlier one. */
+const REPOSITORY_SETTINGS = [
+    '.claude/settings.json',
+    '.claude/settings.local.json',
+    '.github/copilot/settings.json',
+    '.github/copilot/settings.local.json',
+];
+
 /**
  * Finds the Copilot CLI plugins that are installed on this machine and enabled for the project.
- * As with Claude Code, a repository's settings can only turn a plugin off (docs/adr/0002).
+ * As with Claude Code, a repository's settings can only turn a plugin off (docs/adr/0002). Copilot
+ * CLI obeys them in a folder the user trusts; here an off switch always counts.
  */
 export function discoverCopilot(
     { env, home }: Machine,
@@ -30,12 +40,11 @@ export function discoverCopilot(
     const enabled = record(settings.enabledPlugins);
     const { installedPlugins } = read(path.join(store, 'config.json'));
     const repo: Record<string, unknown> = {};
-    for (const name of ['settings.json', 'settings.local.json'])
+    for (const name of REPOSITORY_SETTINGS)
         for (const directory of projectDirs)
             Object.assign(
                 repo,
-                read(path.join(directory, '.github', 'copilot', name))
-                    .enabledPlugins,
+                read(path.join(directory, name)).enabledPlugins,
             );
 
     const result: Discovery = { plugins: [], skipped: [], watched };
@@ -45,6 +54,7 @@ export function discoverCopilot(
         name: string,
         root: string | undefined,
         on: boolean,
+        data: [marketplace: string, plugin: string],
         boundary = root,
     ) => {
         seen.add(key);
@@ -57,11 +67,7 @@ export function discoverCopilot(
             harness: 'copilot',
             key,
             root,
-            dataDir: path.join(
-                store,
-                'plugin-data',
-                key.replace(/[^A-Za-z0-9_-]/g, '-'),
-            ),
+            dataDir: path.join(store, 'plugin-data', ...data),
             userConfig: {},
             ...loadCopilotPlugin(root, name, boundary),
         });
@@ -80,6 +86,9 @@ export function discoverCopilot(
             item.name,
             typeof item.cache_path === 'string' ? item.cache_path : undefined,
             (enabled[key] ?? item.enabled) !== false,
+            item.marketplace
+                ? [String(item.marketplace), item.name]
+                : ['_direct', sha256(JSON.stringify(item.source ?? null))],
         );
     }
     // Plugins of a local marketplace are read in place, so only the settings mention them.
@@ -88,7 +97,8 @@ export function discoverCopilot(
         if (seen.has(key)) continue;
         const at = key.lastIndexOf('@');
         const name = key.slice(0, at);
-        const source = record(record(marketplaces[key.slice(at + 1)]).source);
+        const market = key.slice(at + 1);
+        const source = record(record(marketplaces[market]).source);
         const marketplace =
             typeof source.path === 'string'
                 ? openMarketplace(source.path, MARKETPLACE)
@@ -96,7 +106,17 @@ export function discoverCopilot(
         const root =
             marketplace &&
             localSource(marketplace, marketplace.entries.get(name));
-        add(key, name, root, value !== false, marketplace?.root ?? root);
+        add(
+            key,
+            name,
+            root,
+            value !== false,
+            [market, name],
+            marketplace?.root ?? root,
+        );
     }
     return result;
 }
+
+const sha256 = (text: string) =>
+    createHash('sha256').update(text).digest('hex');
