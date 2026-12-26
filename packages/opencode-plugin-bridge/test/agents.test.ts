@@ -33,6 +33,12 @@ const may = (action: string, resource = 'x', servers: string[] = []) => {
     if (!x) throw new Error('no agent p:x');
     return !isDenied(x.limits, action, [resource]);
 };
+const DELEGATION = [
+    'opencode_session_create',
+    'opencode_session_prompt',
+    'automation_create',
+    'automation_update',
+];
 const ACTIONS = [
     'read',
     'edit',
@@ -46,7 +52,13 @@ const ACTIONS = [
     'execute',
     'p_srv_hello',
     'p_srv_other',
-    'opencode_session_create',
+    ...DELEGATION,
+    'automation_delete',
+    'automation_list',
+    'opencode_list_mcp_resources',
+    'opencode_read_mcp_resource',
+    'opencode_worktree_create',
+    'opencode_worktree_remove',
 ];
 const allowed = (servers: string[] = []) =>
     ACTIONS.filter((action) => may(action, 'x', servers));
@@ -114,9 +126,7 @@ describe('Claude Code', () => {
         agent('outside', 'description: d');
         symlinkSync(home.at('outside.md'), home.at('p/agents/link.md'));
         expect(ids()).toEqual(['p:a']);
-        expect(home.discover().plugins[0]?.issues).toEqual([
-            expect.stringContaining('link.md'),
-        ]);
+        expect(skipped()['p:link']).toContain('leads outside the plugin');
     });
 
     it('skips two agents with one name, since either can win in Claude Code', () => {
@@ -177,6 +187,8 @@ describe('Claude Code', () => {
         // Only the whole server can be meant by a star.
         ['tools: mcp__plugin_p_srv__he*', []],
         ['tools: "mcp__*"', []],
+        // These do more in opencode, such as start a session that has every tool.
+        ['tools: CronCreate, SendMessage, EnterWorktree', []],
         ['tools: [Read, Bash]\ndisallowedTools: [Bash]', ['read']],
         ['tools: Write, Read\ndisallowedTools: Edit', ['read']],
         ['tools: Read\ndisallowedTools: "*"', []],
@@ -197,9 +209,21 @@ describe('Claude Code', () => {
         ['WebFetch, WebSearch', ['webfetch', 'websearch']],
         // Claude Code takes the whole tool away, too.
         ['Bash(rm *)', ['shell']],
-        ['Agent(x)', ['subagent', 'opencode_session_create']],
+        ['Agent(x)', ['subagent', ...DELEGATION]],
         ['mcp__plugin_p_srv__hello', ['p_srv_hello']],
         ['mcp__plugin_p_srv__he*', ['p_srv_hello']],
+        ['mcp__plugin_p_srv__hello(x)', ['p_srv_hello']],
+        ['mcp__plugin_p_srv(x)', ['p_srv_hello', 'p_srv_other']],
+        ['mcp__plugin_p_srv__*(x)', ['p_srv_hello', 'p_srv_other']],
+        ['"*(x)"', ACTIONS],
+        ['SendMessage', ['opencode_session_prompt']],
+        ['CronCreate(x)', ['automation_create', 'automation_update']],
+        ['CronDelete', ['automation_delete']],
+        ['CronList', ['automation_list']],
+        ['ReadMcpResourceTool', ['opencode_read_mcp_resource']],
+        ['ListMcpResourcesTool', ['opencode_list_mcp_resources']],
+        ['EnterWorktree', ['opencode_worktree_create']],
+        ['ExitWorktree', ['opencode_worktree_remove']],
         ['mcp__plugin_p_srv', ['p_srv_hello', 'p_srv_other']],
         ['"mcp__*"', ['p_srv_hello', 'p_srv_other']],
         ['Nope', []],
@@ -218,6 +242,7 @@ describe('Claude Code', () => {
         ['tools: {a\ndisallowedTools: Bash', 'its frontmatter cannot be read'],
         ['disallowedTools: {Bash: true}', 'its disallowedTools is not a list'],
         ['disallowedTools: [[Bash]]', 'its disallowedTools is not a list'],
+        ['disallowedTools: !!set {Bash}', 'its disallowedTools is not a list'],
     ])(
         'skips an agent whose limits it cannot read: %j',
         (frontmatter, reason) => {
@@ -227,8 +252,40 @@ describe('Claude Code', () => {
         },
     );
 
-    it('skips an agent whose frontmatter never ends', () => {
-        home.write('p/agents/x.md', '---\ntools: Read\nBody');
+    it.each([
+        '---\ntools: Read\nBody',
+        '---yaml\ntools: Read\n---\nBody',
+        '\n---\ntools: Read\n---\nBody',
+        '---\rtools: Read\r---\rBody',
+    ])('skips an agent that may have frontmatter: %j', (text) => {
+        home.write('p/agents/x.md', text);
+        expect(skipped()['p:x']).toContain('its frontmatter cannot be read');
+    });
+
+    it.each([
+        '---\u00a0\ntools: Read\n---\u00a0\nBody',
+        '---\u2003\r\ntools: Read\r\n---\t\r\nBody',
+        '\ufeff---\ntools: Read\n---',
+    ])('takes any white space after a fence: %j', (text) => {
+        home.write('p/agents/x.md', text);
+        expect(allowed()).toEqual(['read']);
+    });
+
+    it('follows a merge key', () => {
+        x('base: &b\n  disallowedTools: Bash\n<<: *b');
+        expect(may('shell')).toBe(false);
+    });
+
+    it.each([
+        'base: &b\n  disallowedTools: Bash\n<<: *b',
+        '<<: {disallowedTools: Bash}',
+        'base: &b Bash\ndisallowedTools: *b',
+        'base:\n  - &b Bash\ndisallowedTools: *b',
+        '? disallowedTools\n: Bash',
+    ])('skips one it would have to repair, and reads otherwise: %j', (rest) => {
+        x(rest);
+        expect(may('shell')).toBe(false);
+        x(`model: a: b\n${rest}`);
         expect(skipped()['p:x']).toContain('its frontmatter cannot be read');
     });
 
@@ -302,9 +359,49 @@ describe('Claude Code', () => {
         expect(notes(servers)).toEqual([]);
     });
 
-    it("never takes opencode's own tools for those of a server", () => {
-        x('tools: mcp__opencode');
-        expect(may('opencode_session_create', 'x', ['opencode'])).toBe(false);
+    it.each([
+        ['opencode', 'opencode_session_create'],
+        ['opencode_session', 'opencode_session_create'],
+        ['opencode.session', 'opencode_session_create'],
+        ['automation', 'automation_create'],
+        ['machine', 'machine_forward'],
+        ['browser', 'browser_tabs_open'],
+        ['browser_tabs', 'browser_tabs_open'],
+        ['generate', 'generate_image'],
+    ])(
+        "never takes opencode's own tools for those of a server %s",
+        (server, tool) => {
+            const name = `mcp__${server.replace('.', '_')}`;
+            for (const wanted of [
+                name,
+                `${name}__*`,
+                `${name}__${tool.split('_').at(-1)}`,
+            ]) {
+                x(`tools: ${wanted}`);
+                expect(may(tool, 'x', [server]), wanted).toBe(false);
+                expect(notes([server])).toEqual([
+                    expect.stringContaining('opencode has tools of its own'),
+                ]);
+            }
+        },
+    );
+
+    it('allows a server whose name only looks like one of opencode', () => {
+        x('tools: mcp__opencoder');
+        expect(may('opencoder_x', 'x', ['opencoder'])).toBe(true);
+    });
+
+    it('allows no server of another plugin, unless the user configured it', () => {
+        home.claude({
+            'p@m': [{ scope: 'user', installPath: home.at('p') }],
+            'q@m': [{ scope: 'user', installPath: home.at('q') }],
+        });
+        home.write('q/.mcp.json', { mcpServers: { srv: run } });
+        x('tools: mcp__plugin_q_srv, mcp__q_srv');
+        expect(may('q_srv_hello')).toBe(false);
+        expect(may('q_srv_hello', 'x', ['q:srv'])).toBe(true);
+        x('disallowedTools: "mcp__*"');
+        expect(may('q_srv_hello')).toBe(false);
     });
 
     it("keeps opencode's rules for folders outside the project and .env files", () => {
@@ -351,14 +448,77 @@ describe('Claude Code', () => {
     it('adds none with agents: false', () => {
         x('tools: Read');
         agent('p/agents/y', 'disallowedTools: 5');
-        const [plugin] = home.discover({ agents: false }).plugins;
-        expect(plugin).toMatchObject({ agents: [], skippedAgents: [] });
+        const { plugins, off } = home.discover({ agents: false });
+        expect(plugins).toMatchObject([{ agents: [], skippedAgents: [] }]);
+        expect(off).toMatchObject([
+            { agents: [{ id: 'p:x' }], skippedAgents: [{ id: 'p:y' }] },
+        ]);
+    });
+
+    it('still knows the agents of an installed plugin that is off', () => {
+        x('tools: Read');
+        agent('p/agents/y', 'disallowedTools: 5');
+        home.write('p/skills/s/SKILL.md', 'Body');
+        const off = (options: Partial<Options> = {}) => {
+            const { plugins, off } = home.discover(options);
+            expect(plugins).toEqual([]);
+            expect(off).toMatchObject([
+                {
+                    skills: [],
+                    mcpServers: [],
+                    agents: [{ id: 'p:x' }],
+                    skippedAgents: [{ id: 'p:y' }],
+                },
+            ]);
+        };
+        expect(home.discover().off).toEqual([]);
+        off({ disable: ['p'] });
+        off({ claude: false });
+        const user = 'home/.claude/settings.json';
+        const project = 'project/.claude/settings.json';
+        const managed = 'managed/managed-settings.json';
+        const set = (value: boolean) => ({ enabledPlugins: { 'p@m': value } });
+        home.write(project, set(false));
+        off();
+        home.write(project, {}).write(managed, set(false));
+        off();
+        home.write(managed, {}).write(user, set(false));
+        off();
+        home.write(user, {});
+        off();
+        home.write(user, '{ broken');
+        off();
+        home.claude({
+            'p@m': [
+                {
+                    scope: 'project',
+                    projectPath: home.at('elsewhere'),
+                    installPath: home.at('p'),
+                },
+            ],
+        });
+        off();
+        // Not installed, so there is nothing to hold.
+        home.claude({}).write(project, set(true));
+        expect(home.discover().off).toEqual([]);
     });
 
     it('no longer lists agents as not carried over', () => {
         x('tools: Read');
         expect(home.discover().plugins[0]?.notCarriedOver).toEqual([]);
     });
+});
+
+it('still knows the agents of the copy of a plugin that stays out', () => {
+    home.claude({ 'p@m': [{ scope: 'user', installPath: home.at('p') }] });
+    home.copilot(
+        [{ name: 'p', marketplace: 'm', cache_path: home.at('copy') }],
+        { enabledPlugins: { 'p@m': true } },
+    );
+    agent('p/agents/x', 'description: d');
+    agent('copy/agents/y', 'description: d');
+    expect(ids()).toEqual(['p:x']);
+    expect(home.discover().off).toMatchObject([{ agents: [{ id: 'p:y' }] }]);
 });
 
 describe('Copilot CLI', () => {
@@ -377,6 +537,28 @@ describe('Copilot CLI', () => {
         agent('p/agents/b.agent', 'description: d');
         agent('p/agents/sub/deep', 'description: d');
         expect(ids()).toEqual(['p:a', 'p:b']);
+    });
+
+    it('still knows the agents of an installed plugin that is off', () => {
+        x('tools: Read');
+        const off = (options: Partial<Options> = {}) => {
+            const { plugins, off } = home.discover(options);
+            expect(plugins).toEqual([]);
+            expect(off).toMatchObject([
+                { mcpServers: [], agents: [{ id: 'p:x' }] },
+            ]);
+        };
+        off({ copilot: false });
+        off({ disable: ['p'] });
+        const user = 'home/.copilot/settings.json';
+        const project = 'project/.github/copilot/settings.json';
+        const set = (value: boolean) => ({ enabledPlugins: { 'p@m': value } });
+        home.write(project, set(false));
+        off();
+        home.write(project, {}).write(user, set(false));
+        off();
+        home.write(user, '{ broken');
+        off();
     });
 
     it('takes x.agent.md over x.md', () => {

@@ -1,10 +1,12 @@
 import { unwatchFile, watchFile } from 'node:fs';
+import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { Plugin } from '@opencode/plugin';
-import { isDenied, isToolDenied, withLimits } from './agents.ts';
+import { isDenied, isToolDenied, NOTHING, withLimits } from './agents.ts';
 import { discover } from './discover.ts';
+import { destination } from './files.ts';
 import { asString } from './frontmatter.ts';
-import { withoutTaken } from './mcp.ts';
+import { toolPrefix, withoutTaken } from './mcp.ts';
 import { readOptions } from './options.ts';
 import { isDynamic, render, runShell, type Shell } from './render.ts';
 import type { BridgedPlugin, CommandDef, Rule, SkillDef } from './types.ts';
@@ -15,16 +17,12 @@ type SkillInfo = Parameters<
     Parameters<Parameters<Context['skill']['transform']>[0]>[0]['add']
 >[0];
 
-const POLL_MS = 1000;
+type ToolInfo = Pick<
+    Awaited<ReturnType<Context['tool']['list']>>[number],
+    'name' | 'options'
+>;
 
-/**
- * The last known limits of each agent, for a session that moves to a project where its plugin is off.
- * opencode loads the bridge anew for each project, so only the global object is shared.
- */
-const shared = globalThis as {
-    opencodePluginBridgeLimits?: Map<string, Rule[]>;
-};
-const limitsAnywhere = (shared.opencodePluginBridgeLimits ??= new Map());
+const POLL_MS = 1000;
 
 const plugin: Plugin.Plugin = {
     id: 'opencode-plugin-bridge',
@@ -85,38 +83,33 @@ const plugin: Plugin.Plugin = {
             }
         });
 
-        const reloadAgents = () =>
-            void ctx.agent
-                .reload()
-                .catch((error: unknown) =>
-                    console.warn(
-                        'opencode-plugin-bridge: reload failed:',
-                        error,
-                    ),
-                );
         // The names of the user's own MCP servers, which only the editor knows.
         let configured: string[] = [];
-        let started = false;
+        const bridged = new Set<string>();
         await ctx.mcp.transform((editor) => {
             // They are there already, and keep their definition.
-            const names = editor.list().map(([name]) => name);
-            const changed = !isDeepStrictEqual(names, configured);
-            configured = names;
-            // Tool limits name servers, so they change with them.
-            if (started && changed) queueMicrotask(reloadAgents);
+            configured = editor.list().map(([name]) => name);
             for (const owner of withoutTaken(current.plugins, configured))
-                for (const { id, config } of owner.mcpServers)
+                for (const { id, config } of owner.mcpServers) {
+                    bridged.add(id);
                     editor.set(id, config);
+                }
         });
 
-        await limitAgents(ctx, () => ({
-            plugins: withLimits(
-                withoutTaken(current.plugins, configured),
-                configured,
-            ),
-            directory,
-        }));
-        started = true;
+        const stopFollowing = await limitAgents(ctx, {
+            bridged,
+            agents: (added) => {
+                const { plugins, off } = current;
+                const all = withLimits(
+                    [...withoutTaken(plugins, configured), ...off],
+                    [...new Set([...configured, ...added])],
+                );
+                return {
+                    plugins: all.slice(0, plugins.length),
+                    off: all.slice(plugins.length),
+                };
+            },
+        });
 
         // watchFile polls, which also covers a file that doesn't exist yet and one that is replaced
         // rather than written to, on every platform.
@@ -151,11 +144,21 @@ const plugin: Plugin.Plugin = {
             watched = new Set(files);
         };
         follow(current.watched);
-        return () => follow([]);
+        return () => {
+            follow([]);
+            stopFollowing();
+        };
     },
 };
 
 export default plugin;
+
+interface Agents {
+    /** Those to add. */
+    plugins: BridgedPlugin[];
+    /** Those whose limits hold all the same. */
+    off: BridgedPlugin[];
+}
 
 /**
  * Adds the agents, and holds them to their tool limits, whatever the user's rules allow (ADR 0006).
@@ -163,40 +166,88 @@ export default plugin;
  */
 async function limitAgents(
     ctx: Context,
-    now: () => { plugins: BridgedPlugin[]; directory: string },
-): Promise<void> {
-    // An agent stays here when its plugin is disabled: a session can go on with it.
+    source: {
+        /** The MCP servers that the bridge added. */
+        bridged: ReadonlySet<string>;
+        /** The agents, given the names of servers that opencode's configuration doesn't have. */
+        agents: (added: string[]) => Agents;
+    },
+): Promise<() => void> {
+    const { directory } = ctx.location;
+    // An agent stays here when its plugin goes: a session can go on with it.
     const limits = new Map<string, Rule[]>();
-    const limitsOf = (agent: string) =>
-        limits.get(agent) ?? limitsAnywhere.get(agent);
+
+    // Limits name servers, and a plugin that opencode loads later can add one.
+    let added: string[] = [];
+    let last: Promise<void> | undefined;
+    const followServers = () => {
+        const before = last;
+        // One at a time: a call must not go by the old limits while they are being replaced.
+        return (last = (async () => {
+            await before?.catch(() => undefined);
+            const { data } = await ctx.mcp.list();
+            const names = data
+                .map(({ name }) => name)
+                .filter((name) => !source.bridged.has(name));
+            if (isDeepStrictEqual(names, added)) return;
+            const known = added;
+            added = names;
+            try {
+                await ctx.agent.reload();
+            } catch (error) {
+                added = known;
+                throw error;
+            }
+        })());
+    };
+    const limitsOf = async (agent: string | undefined) => {
+        if (agent === undefined || !limits.has(agent)) return undefined;
+        // The event may still be on its way.
+        await followServers();
+        return limits.get(agent);
+    };
 
     await ctx.permission.hook('evaluate', async (event) => {
         const agent =
             event.agent ??
             (await ctx.session.get({ sessionID: event.sessionID })).agent;
-        const rules = agent && limitsOf(agent);
-        if (!rules) return;
+        const rules = await limitsOf(agent);
+        if (!agent || !rules) return;
         const { action, resources, metadata } = event;
-        // A command that opencode can't take apart is compared as a whole: `git x; eval y` is a `git *`.
+        // A command that opencode can't take apart is compared as a whole: `git x; if` is a `git *`.
         const unclear = action === 'shell' && metadata?.reason !== undefined;
-        if (!isDenied(rules, action, unclear ? ['*'] : resources)) return;
+        const refused =
+            isDenied(rules, action, unclear ? ['*'] : resources) ||
+            ((action === 'read' || action === 'edit') &&
+                isDenied(rules, action, destinations(directory, resources)));
+        if (!refused) return;
         event.effect = 'deny';
         event.message = refusal(agent, action);
     });
-    await ctx.tool.hook('execute.before', ({ agent, tool, info }) => {
-        const action = info?.options?.permission ?? tool;
-        if (isToolDenied(limitsOf(agent) ?? [], action))
-            throw new Error(refusal(agent, action));
+    await ctx.tool.hook('execute.before', async ({ agent, tool, info }) => {
+        const rules = await limitsOf(agent);
+        if (!rules) return;
+        for (const action of await actionsOf(ctx, tool, info))
+            if (isToolDenied(rules, action))
+                throw new Error(refusal(agent, action));
     });
 
     await ctx.agent.transform((editor) => {
-        const { plugins, directory } = now();
+        const { plugins, off } = source.agents(added);
+        const current = new Map<string, Rule[]>();
+        // Two marketplaces can hold a plugin of the same name: the first one wins.
+        for (const owner of [...plugins, ...off]) {
+            for (const agent of owner.agents)
+                if (!current.has(agent.id)) current.set(agent.id, agent.limits);
+            // Its limits are unknown, so an agent the user configured under its id gets nothing.
+            for (const { id } of owner.skippedAgents)
+                if (!current.has(id)) current.set(id, NOTHING);
+        }
+        for (const [id, rules] of current) limits.set(id, rules);
+
         for (const owner of plugins)
             for (const agent of owner.agents) {
-                // Two marketplaces can hold a plugin of the same name: the first one wins.
                 if (editor.get(agent.id)) continue;
-                limits.set(agent.id, agent.limits);
-                limitsAnywhere.set(agent.id, agent.limits);
                 editor.update(agent.id, (info) => {
                     info.mode = 'subagent';
                     if (agent.description) info.description = agent.description;
@@ -215,7 +266,55 @@ async function limitAgents(
                 });
             }
     });
+
+    // So that an agent is offered the tools of such a server from its first request on.
+    const stop = new AbortController();
+    const events = ctx.event.subscribe({
+        types: ['mcp.status.changed'],
+        signal: stop.signal,
+    });
+    void (async () => {
+        for await (const { type } of events)
+            if (type === 'mcp.status.changed') await followServers();
+    })().catch((error: unknown) => {
+        if (!stop.signal.aborted)
+            console.warn('opencode-plugin-bridge: reload failed:', error);
+    });
+    return () => stop.abort();
 }
+
+/**
+ * What the rules can call a tool. The model can call it `opencode.session.create`, for which opencode
+ * gives no information. A tool in a namespace can share its permission with others, such as `edit`.
+ */
+async function actionsOf(
+    ctx: Context,
+    called: string,
+    info: ToolInfo | undefined,
+): Promise<string[]> {
+    const dotted = ({ name, options }: ToolInfo) =>
+        [options?.namespace, name].filter(Boolean).join('.');
+    const tool =
+        info ??
+        (await ctx.tool.list()).find(
+            (item) => item.id === toolPrefix(called) || dotted(item) === called,
+        );
+    if (!tool) return [toolPrefix(called)];
+    const id = toolPrefix(dotted(tool));
+    const { namespace, permission = id } = tool.options ?? {};
+    return namespace ? [permission, id] : [permission];
+}
+
+/** Where files really are, as opencode names those of the project. A link can lead out of a folder. */
+const destinations = (directory: string, files: readonly string[]) =>
+    files.map((file) => {
+        const target = destination(path.resolve(directory, file));
+        return target === undefined
+            ? '*'
+            : path
+                  .relative(destination(directory) ?? directory, target)
+                  .replaceAll('\\', '/');
+    });
 
 const refusal = (agent: string, action: string) =>
     `The plugin of the agent ${agent} does not let it use "${action}" for this.`;

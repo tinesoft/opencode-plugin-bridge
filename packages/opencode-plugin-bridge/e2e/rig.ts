@@ -25,6 +25,7 @@ interface AcpMessage {
 }
 
 interface ModelRequest {
+    model: string;
     messages: { role: string; content: unknown }[];
     tools?: { name?: string; function?: { name: string } }[];
 }
@@ -34,7 +35,7 @@ export const use = (tool: string, input: object) =>
     `USE ${tool} ${Buffer.from(JSON.stringify(input)).toString('base64url')} .`;
 
 function requestedCall(text: string) {
-    const [, name, input] = /USE ([\w-]+) ([\w-]+) \./.exec(text) ?? [];
+    const [, name, input] = /USE ([\w.-]+) ([\w-]+) \./.exec(text) ?? [];
     return name && input
         ? { name, input: Buffer.from(input, 'base64url').toString() }
         : undefined;
@@ -200,6 +201,42 @@ export class Rig {
             target,
             typeof content === 'string' ? content : JSON.stringify(content),
         );
+    }
+
+    /** An opencode plugin that adds an MCP server, and keeps the tools there are in `tools.json`. */
+    pluginWithServer(name: string): string {
+        this.write('extra/package.json', {
+            name: 'extra',
+            version: '1.0.0',
+            type: 'module',
+            exports: { '.': './index.js' },
+        });
+        const server = {
+            type: 'local',
+            command: [
+                process.execPath,
+                path.join(PACKAGE, 'e2e/server.mjs'),
+                this.root,
+                name,
+            ],
+        };
+        this.write(
+            'extra/index.js',
+            `import { writeFileSync } from 'node:fs';
+export default {
+    id: 'extra',
+    setup: async (ctx) => {
+        await ctx.mcp.transform((editor) => editor.set('${name}', ${JSON.stringify(server)}));
+        const timer = setInterval(async () => {
+            const tools = (await ctx.tool.list()).map(
+                ({ id, name, options }) => ({ id, name, namespace: options?.namespace }));
+            writeFileSync('${this.root}/tools.json', JSON.stringify(tools));
+        }, 300);
+        return () => clearInterval(timer);
+    },
+};`,
+        );
+        return path.join(this.root, 'extra');
     }
 
     async cli(name: 'claude' | 'copilot', ...args: string[]): Promise<string> {

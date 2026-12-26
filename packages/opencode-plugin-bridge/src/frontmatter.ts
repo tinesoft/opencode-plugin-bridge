@@ -8,7 +8,8 @@ export interface Markdown {
     state: 'valid' | 'repaired' | 'broken';
 }
 
-const FENCE = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
+// As in Claude Code, any white space may follow a fence, such as a no-break space.
+const FENCE = /^---[^\S\n]*\n(?:([\s\S]*?)\r?\n)?---[^\S\n]*(?:\n|$)/;
 
 export function parseMarkdown(text: string): Markdown {
     const source = text.replace(/^\uFEFF/, '');
@@ -17,8 +18,8 @@ export function parseMarkdown(text: string): Markdown {
         return {
             data: {},
             body: source,
-            // Frontmatter that never ends.
-            state: /^\s*---[ \t]*\r?\n/.test(source) ? 'broken' : 'valid',
+            // It may be frontmatter that a harness does read, such as one that never ends.
+            state: source.trimStart().startsWith('---') ? 'broken' : 'valid',
         };
     return {
         ...parseFrontmatter(match[1] ?? ''),
@@ -30,11 +31,15 @@ function parseFrontmatter(source: string): Omit<Markdown, 'body'> {
     // Plugin authors routinely write values YAML rejects, such as an unquoted description
     // containing ": ". The harnesses still load those files.
     const attempts = [
-        ['valid', () => parse(source)],
-        ['repaired', () => parse(repair(source), { uniqueKeys: false })],
+        ['valid', () => parse(source, { merge: true })],
+        [
+            'repaired',
+            () => parse(repair(source), { merge: true, uniqueKeys: false }),
+        ],
     ] as const;
     for (const [state, attempt] of attempts)
         try {
+            if (state === 'repaired' && BEYOND_REPAIR.test(source)) break;
             const value: unknown = attempt();
             if (isRecord(value)) return { data: value, state };
             if (value === null || value === undefined)
@@ -44,6 +49,9 @@ function parseFrontmatter(source: string): Omit<Markdown, 'body'> {
         }
     return { data: parseLoose(source), state: 'broken' };
 }
+
+/** An anchor, a merge or a `? key`, which `repair` would take for text. */
+const BEYOND_REPAIR = /^(?:\?\s|["']?<<["']?\s*:)|(?::|^\s*-)[ \t]+&\w/m;
 
 /** Quotes each text that YAML would reject, together with the lines it goes on for. */
 function repair(source: string): string {

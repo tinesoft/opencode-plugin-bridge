@@ -75,7 +75,7 @@ export function discoverClaude(
             return enabled;
         }),
     );
-    const result: Discovery = { plugins: [], skipped: [], watched };
+    const result: Discovery = { plugins: [], off: [], skipped: [], watched };
     const managedSettings = readManaged(machine, read);
     // Read as empty, a broken file would lose what it turns off.
     for (const file of [
@@ -88,7 +88,7 @@ export function discoverClaude(
                 key: file,
                 reason: 'not valid JSON, so nothing is loaded from Claude Code',
             });
-    if (result.skipped.length > 0) return result;
+    const broken = result.skipped.length > 0;
     const managed: Record<string, unknown> = Object.assign(
         {},
         ...managedSettings.map(({ settings }) => settings.enabledPlugins),
@@ -107,8 +107,10 @@ export function discoverClaude(
         ...Object.keys(repo),
     ]);
     for (const key of [...keys].sort()) {
-        const skip = (reason: string) =>
-            result.skipped.push({ harness: 'claude', key, reason });
+        const skip = (reason: string) => {
+            if (!broken)
+                result.skipped.push({ harness: 'claude', key, reason });
+        };
         const at = key.lastIndexOf('@');
         const name = at > 0 ? key.slice(0, at) : key;
         const origin = record(known[key.slice(at + 1)]);
@@ -138,15 +140,6 @@ export function discoverClaude(
                 ? (repo[key] ?? user[key])
                 : user[key];
         const wanted = managed[key] ?? (repo[key] === false ? false : own);
-        if (wanted === false) {
-            skip(
-                managed[key] === false
-                    ? 'blocked by managed settings'
-                    : 'disabled in Claude Code',
-            );
-            continue;
-        }
-
         const marketplace =
             typeof origin.installLocation === 'string'
                 ? openMarketplace(origin.installLocation, MARKETPLACE)
@@ -158,26 +151,45 @@ export function discoverClaude(
                 ? localSource(marketplace, listed)
                 : undefined;
         // Claude Code loads a plugin of a local marketplace in place, with nothing to install.
-        const root = wanted === true && live ? live : installed?.installPath;
-        if (typeof root !== 'string') {
-            if (records.length > 0) skip('installed for another project only');
-            else if (repo[key] === true)
-                skip('enabled by this repository but not installed by you');
-            else skip('enabled but not installed');
-            continue;
-        }
+        const files = wanted === true && live ? live : installed?.installPath;
+        let reason: string | undefined;
+        if (wanted === false)
+            reason =
+                managed[key] === false
+                    ? 'blocked by managed settings'
+                    : 'disabled in Claude Code';
+        else if (typeof files !== 'string')
+            reason =
+                records.length > 0
+                    ? 'installed for another project only'
+                    : repo[key] === true
+                      ? 'enabled by this repository but not installed by you'
+                      : 'enabled but not installed';
         // Installing a plugin also enables it, unless it is off by default.
-        if (wanted !== true) {
-            skip('not enabled in Claude Code');
-            continue;
-        }
-        if (!isDirectory(root)) {
-            skip(`its files are missing: ${root}`);
-            continue;
-        }
+        else if (wanted !== true) reason = 'not enabled in Claude Code';
+        else if (!isDirectory(files))
+            reason = `its files are missing: ${files}`;
+        if (reason) skip(reason);
+        const on = !broken && !reason;
+        // A repository can name any plugin. Only the user's own have agents to hold to their limits.
+        const mine =
+            records.length > 0 || Object.hasOwn({ ...managed, ...user }, key);
+        const root = on
+            ? files
+            : [
+                  live,
+                  installed?.installPath,
+                  ...records.map(({ installPath }) => installPath),
+              ].find(
+                  (folder) =>
+                      mine && typeof folder === 'string' && isDirectory(folder),
+              );
+        if (typeof root !== 'string') continue;
         // The registry's snapshot describes the installed version; the marketplace may have moved on.
         const entry = marketplaceEntry(
-            live ? listed : (installed?.entryDeclarations ?? listed),
+            live
+                ? listed
+                : ((installed ?? records[0])?.entryDeclarations ?? listed),
         );
         const manifest = record(
             readObject(path.join(root, '.claude-plugin', 'plugin.json')) ??
@@ -192,6 +204,7 @@ export function discoverClaude(
                 : root,
         );
         const plugin = {
+            harness: 'claude' as const,
             ...components,
             key,
             root,
@@ -202,6 +215,10 @@ export function discoverClaude(
             ),
             userConfig: savedConfig(userSettings, key, manifest),
         };
+        if (!on) {
+            result.off.push({ ...plugin, mcpServers: [], skippedServers: [] });
+            continue;
+        }
         const sensitive = Object.entries(record(manifest.userConfig))
             .filter(([, spec]) => record(spec).sensitive === true)
             .map(([field]) => field);
@@ -212,7 +229,6 @@ export function discoverClaude(
                     `the bridge option userConfig has "${field}", which is not a sensitive value of this plugin`,
                 );
         result.plugins.push({
-            harness: 'claude',
             ...plugin,
             ...resolveServers(plugin, declared, {
                 env,

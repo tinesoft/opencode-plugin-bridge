@@ -25,7 +25,7 @@ const server = {
 
 /** Tool limits, and the tools each CLI gives the agent for them. */
 const CLAUDE_LIMITS: [name: string, frontmatter: string, tools: string[]][] = [
-    ['ro', 'tools: Read, Nope', ['Read']],
+    ['ro', 'tools: Read, Nope\nmodel: opus', ['Read']],
     ['git', 'tools: Read Bash(git *)', ['Read', 'Bash']],
     ['lower', 'tools: [read, bash]', []],
     ['none', 'tools:', []],
@@ -46,7 +46,13 @@ const CLAUDE_DENIED: [name: string, frontmatter: string, tools: string[]][] = [
     ['no-mcp', 'disallowedTools: "mcp__*"', ['mcp__plugin_alpha_srv__hello']],
 ];
 const COPILOT_LIMITS: typeof CLAUDE_LIMITS = [
-    ['ro', 'tools: [Read, Nope]', ['view']],
+    ['ro', 'tools: [Read, Nope]\nmodel: opus', ['view']],
+    // It ignores this field, which the bridge obeys.
+    [
+        'untaken',
+        'tools: [Read, Grep]\ndisallowedTools: [Grep]',
+        ['grep', 'view'],
+    ],
     ['git', 'tools: ["Bash(git *)"]', []],
     ['spaces', 'tools: Read Grep', []],
     ['aliases', 'tools: [SEARCH, create]', ['create', 'glob', 'grep']],
@@ -101,6 +107,7 @@ beforeAll(async () => {
         starter:
             'description: d\ntools: Agent(alpha:ro), Skill(alpha:one)\nmodel: opus',
         late: 'description: d\ntools: mcp__late',
+        foreign: 'description: d\ntools: mcp__foreign',
         brief: 'description: d\nmaxTurns: 1',
         ...Object.fromEntries(
             [...CLAUDE_LIMITS, ...CLAUDE_DENIED].map(([name, limits]) => [
@@ -162,6 +169,8 @@ beforeAll(async () => {
         effect: 'allow',
     });
     await rig.startOpencode(PACKAGE, {
+        // One that opencode loads after the bridge.
+        plugins: [PACKAGE, rig.pluginWithServer('foreign')],
         permissions: everything.map(allow),
         agents: {
             'alpha:mine': {
@@ -202,6 +211,21 @@ const ours = (names: string[], ...plugins: string[]) =>
         .sort();
 const shell = (command: string) => ({ command, description: 'x' });
 const REFUSED = 'does not let it use';
+
+// First, since a call by any agent with limits makes the bridge look at the servers too.
+it('offers an agent a server that a later plugin adds, from its first request on', async () => {
+    await vi.waitFor(
+        () =>
+            expect(readFileSync(`${rig.root}/tools.json`, 'utf8')).toContain(
+                'foreign_hello',
+            ),
+        { timeout: 20_000 },
+    );
+    const { answer } = await rig.callAs('alpha:foreign', 'execute', {
+        code: 'return await tools.foreign.hello({})',
+    });
+    expect(answer).toContain('hello from foreign');
+});
 
 it('names and finds agents as Claude Code does', async () => {
     const claude = await rig.claudeInit();
@@ -314,16 +338,18 @@ it.each([
         });
         await vi.waitFor(
             () => {
-                const [system, ...rest] =
-                    rig.model.requests
-                        .slice(before)
-                        .find(
-                            ({ messages }) =>
-                                messages.at(-1)?.role === 'tool' &&
-                                String(messages[0]?.content).includes(
-                                    'Prompt of ro',
-                                ),
-                        )?.messages ?? [];
+                const request = rig.model.requests
+                    .slice(before)
+                    .find(
+                        ({ messages }) =>
+                            messages.at(-1)?.role === 'tool' &&
+                            String(messages[0]?.content).includes(
+                                'Prompt of ro',
+                            ),
+                    );
+                // Its file names another.
+                expect(request?.model).toBe('m');
+                const [system, ...rest] = request?.messages ?? [];
                 expect(system?.content).toContain(
                     `Prompt of ro in ${rig.root}/${root}`,
                 );
@@ -343,6 +369,14 @@ it("offers an agent the tools it allows, and those of the user's rules", async (
     expect(offered.filter((name) => !name.startsWith('opencode_'))).toEqual(
         ['read', 'shell', 'skill', 'subagent', 'webfetch'].sort(),
     );
+});
+
+it("lets no agent ask the user, as with opencode's own subagents", async () => {
+    const offered = async (agent: string) =>
+        (await rig.callAs(agent, 'read', { path: 'a.txt' })).offered;
+    expect(await offered('build')).toContain('question');
+    for (const agent of ['general', 'alpha:given'])
+        expect(await offered(agent), agent).not.toContain('question');
 });
 
 it("lets an agent with only Read read its plugin's files, outside the project", async () => {
@@ -373,10 +407,14 @@ it.each([
     ['git --version $(echo x)', false],
     ['X=1 git --version', false],
     ['bash -c "git --version"', false],
-    // opencode can't take this one apart, and asks for the whole text.
     ['git --version; eval "echo x"', false],
-    // A known limit: opencode leaves a redirection out of what it asks for.
+    // opencode can't take these apart, and asks for the whole text, which is a `git *`.
+    ['git --version; alias x=echo', false],
+    ['git --version; if', false],
+    ['> out.txt', false],
+    // Known limits: opencode leaves out a redirection, and asks for nothing when all it finds is `cd`.
     ['git --version > out.txt', true],
+    ['cd . > out.txt', true],
 ])('with Bash(git *), %j is allowed: %s', async (command, allowed) => {
     const { answer } = await rig.callAs('alpha:git', 'shell', shell(command));
     if (allowed) expect(answer).not.toContain(REFUSED);

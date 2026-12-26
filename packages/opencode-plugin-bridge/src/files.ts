@@ -3,6 +3,7 @@ import {
     lstatSync,
     readdirSync,
     readFileSync,
+    readlinkSync,
     realpathSync,
     statSync,
 } from 'node:fs';
@@ -102,6 +103,31 @@ export function real(target: string): string {
         return realpathSync(target);
     } catch {
         return path.resolve(target);
+    }
+}
+
+/**
+ * Where a path really leads, also when there is no file yet: a link in a folder above it counts, and so
+ * does a link to what doesn't exist. Undefined for links that go round in a circle.
+ */
+export function destination(target: string, links = 40): string | undefined {
+    try {
+        return realpathSync(target);
+    } catch {
+        const parent = path.dirname(target);
+        if (parent === target) return target;
+        const folder = destination(parent, links);
+        if (folder === undefined) return undefined;
+        const file = path.join(folder, path.basename(target));
+        let link: string;
+        try {
+            link = readlinkSync(file);
+        } catch {
+            return file;
+        }
+        return links > 0
+            ? destination(path.resolve(folder, link), links - 1)
+            : undefined;
     }
 }
 

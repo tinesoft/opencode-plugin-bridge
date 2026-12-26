@@ -17,6 +17,9 @@ const allow = (action: string, resource = '*'): Rule => ({
     effect: 'allow',
 });
 
+/** The limits of an agent that may do nothing. */
+export const NOTHING: Rule[] = [deny('*')];
+
 /** Reads an agent's file as its harness does. Throws `Unusable` when its limits can't be known. */
 export function readAgent(
     harness: Harness,
@@ -55,7 +58,7 @@ export function readAgent(
         ...('tools' in data ? { tools: tools ?? [] } : {}),
         disallowedTools: disallowed,
         // Nothing, until `withLimits` knows the MCP servers.
-        limits: [deny('*')],
+        limits: NOTHING,
         notes: [],
     };
 }
@@ -115,12 +118,10 @@ const COPILOT_TOOLS: Record<string, Rule[]> = {
 
 /** Tools of the harnesses that opencode has no counterpart for. */
 const WITHOUT_COUNTERPART = new Set(
-    `AgentOutputTool Artifact AskUserQuestion BashOutput CronCreate CronDelete CronList EnterPlanMode
-    EnterWorktree ExitPlanMode ExitWorktree KillBash KillShell ListAgents ListMcpResourcesTool LS LSP
-    Monitor MultiEdit NotebookRead PowerShell PushNotification ReadMcpResourceDirTool ReadMcpResourceTool
-    RemoteTrigger ReportFindings ScheduleWakeup SendMessage SendUserMessage SlashCommand StructuredOutput
-    TaskCreate TaskGet TaskList TaskOutput TaskStop TaskUpdate TeamCreate TeamDelete TodoRead TodoWrite
-    ToolSearch Workflow
+    `AgentOutputTool Artifact AskUserQuestion BashOutput EnterPlanMode ExitPlanMode KillBash KillShell
+    ListAgents LS LSP Monitor MultiEdit NotebookRead PowerShell PushNotification ReportFindings
+    SendUserMessage SlashCommand StructuredOutput TaskCreate TaskGet TaskList TaskOutput TaskStop
+    TaskUpdate TeamCreate TeamDelete TodoRead TodoWrite ToolSearch Workflow
     ask_user exit_plan_mode fetch_copilot_cli_documentation list_agents list_bash read_agent read_bash
     report_intent session_store_sql sql stop_bash store_memory task_complete todo update_todo write_agent
     write_bash`
@@ -136,8 +137,40 @@ const DELEGATION = [
     'automation_update',
 ];
 
-/** Namespaces of opencode's own tools. A server of this name can't be told from them. */
-const RESERVED = ['opencode', 'automation'];
+/**
+ * Tools that do more in opencode than in Claude Code, such as start a session that has every tool. So
+ * disallowing one takes these away, but a list that names one doesn't allow them.
+ */
+const ONLY_DISALLOWED: Record<string, string[]> = {
+    CronCreate: ['automation_create', 'automation_update'],
+    CronDelete: ['automation_delete'],
+    CronList: ['automation_list'],
+    EnterWorktree: ['opencode_worktree_create'],
+    ExitWorktree: ['opencode_worktree_remove'],
+    ListMcpResourcesTool: ['opencode_list_mcp_resources'],
+    ReadMcpResourceDirTool: [
+        'opencode_list_mcp_resources',
+        'opencode_read_mcp_resource',
+    ],
+    ReadMcpResourceTool: ['opencode_read_mcp_resource'],
+    RemoteTrigger: ['automation_create', 'automation_update'],
+    ScheduleWakeup: ['automation_create', 'automation_update'],
+    SendMessage: ['opencode_session_prompt'],
+};
+
+/**
+ * What the names of opencode's own tools begin with. The tools of a server whose name begins so can't be
+ * told from them.
+ */
+export const RESERVED = [
+    'automation',
+    'browser',
+    'generate',
+    'machine',
+    'opencode',
+];
+const isReserved = (prefix: string) =>
+    RESERVED.some((own) => `${prefix}_`.startsWith(`${own}_`));
 
 interface Server {
     /** What opencode puts in front of its tools' names. */
@@ -198,10 +231,14 @@ function limitsOf(
         const key = harness === 'claude' ? name : name.toLowerCase();
         if (Object.hasOwn(known, key)) return known[key];
         if (WITHOUT_COUNTERPART.has(name.toLowerCase())) return [];
+        if (onlyDisallowed(name)) return [];
+        const server = serverTool(name, harness, servers)?.server;
         notes.add(
-            /^mcp__|\//.test(name)
-                ? `no MCP server for "${name}"`
-                : `unknown tool "${name}"`,
+            server
+                ? `opencode has tools of its own that begin with "${server.prefix}", so "${name}" is left out`
+                : /^mcp__|\//.test(name)
+                  ? `no MCP server for "${name}"`
+                  : `unknown tool "${name}"`,
         );
         return undefined;
     };
@@ -211,7 +248,7 @@ function limitsOf(
         const remote = new Map<Server, string[]>();
         for (const name of tools) {
             const found = serverTool(name, harness, servers);
-            if (found) {
+            if (found && !isReserved(found.server.prefix)) {
                 const { server, tool } = found;
                 remote.set(server, [...(remote.get(server) ?? []), tool]);
                 continue;
@@ -244,17 +281,20 @@ function limitsOf(
     }
 
     for (const name of disallowedTools) {
-        if (name === '*') {
+        // As in Claude Code, naming a part takes the whole tool away.
+        const base = name.replace(/\(.*$/s, '');
+        if (base === '*') {
             limits.push(deny('*'));
             continue;
         }
-        const remote = deniedServerTools(name, servers);
-        if (remote.length) {
-            limits.push(...remote.map((action) => deny(action)));
+        const others = [
+            ...deniedServerTools(base, servers),
+            ...(onlyDisallowed(base) ?? []),
+        ];
+        if (others.length) {
+            limits.push(...others.map((action) => deny(action)));
             continue;
         }
-        // As in Claude Code, naming a part takes the whole tool away.
-        const base = name.replace(/\(.*$/s, '');
         if (base.toLowerCase() === 'powershell') limits.push(deny('shell'));
         for (const { action, resource } of lookUp(base) ?? []) {
             limits.push(deny(action, resource));
@@ -264,6 +304,11 @@ function limitsOf(
     }
     return { limits, notes: [...notes] };
 }
+
+const onlyDisallowed = (name: string): string[] | undefined =>
+    Object.entries(ONLY_DISALLOWED).find(
+        ([key]) => key.toLowerCase() === name.toLowerCase(),
+    )?.[1];
 
 /** opencode's own rules for folders outside the project and for `.env` files, which limits leave alone. */
 function hostRules(limits: Rule[]): Rule[] {
@@ -334,7 +379,7 @@ function serverTool(
 ): { server: Server; tool: string } | undefined {
     // The longest name first: one server's name can go on where another's ends.
     for (const server of servers.toReversed()) {
-        if (!server.reachable || RESERVED.includes(server.prefix)) continue;
+        if (!server.reachable) continue;
         const [own = ''] = server.names;
         const tool =
             harness === 'claude'

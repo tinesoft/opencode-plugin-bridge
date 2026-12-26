@@ -116,7 +116,8 @@ plugin's:
 You can tighten an agent's tool limits with `permissions`, but not widen them: a rule that allows more has
 no effect, under the agent's name or for all agents. For a wider agent, define one of your own under another
 name. opencode can still show an agent a tool that your rules allow and its plugin doesn't. Calling it is
-refused.
+refused. This also holds for an agent of your own under the name of one from an installed plugin that is off,
+or that was skipped: a skipped agent's limits are unknown, so it may do nothing.
 
 ## What is supported
 
@@ -147,9 +148,19 @@ Good to know:
   `color`, `mcp-servers`, `infer`, `disable-model-invocation` and the like are ignored.
 - `tools: Bash(git *)` allows only those commands, and `Read(src/**)`, `WebFetch(domain:example.com)`,
   `Skill(name)` and `Agent(name)` work alike. What opencode can't limit that way is left out, and `list` says so.
-  `disallowedTools: Bash(rm *)` takes the whole shell away, as in Claude Code.
+  `disallowedTools: Bash(rm *)` takes the whole shell away, as in Claude Code. A link in `src` doesn't lead out
+  of `Read(src/**)`.
+- As in Claude Code, an agent can hand work to another one that has more tools, such as opencode's `general`,
+  unless its limits rule out `Agent`.
 - Like opencode's own rules, a limit such as `Bash(git *)` doesn't look at where output goes:
-  `git log > file` writes a file, even when the agent may not edit.
+  `git log > file` writes a file, even when the agent may not edit. So does `cd . > file`, for which opencode
+  asks no permission.
+- The limits of an agent are gone when its plugin is uninstalled and opencode restarts. An agent of your own
+  under its name can then do what your rules allow.
+- Another opencode plugin that handles permissions after the bridge can allow a command that a limit such as
+  `Bash(git *)` refuses, when your rules allow the shell.
+- An agent can't use the tools of an MCP server whose name begins like opencode's own tools, such as
+  `opencode` or `browser`, when its `tools` name them. `list` says so.
 - opencode has one permission for writing and editing: allowing one allows both, and denying one
   denies both.
 - An agent whose limits can't be read is skipped, and so are two agents of a plugin with one name.

@@ -16,16 +16,20 @@ export function discover(
     options: Options = DEFAULTS,
     machine: Machine = thisMachine(),
 ): Discovery {
-    const found = [
-        ...(options.claude
-            ? [discoverClaude(machine, projectDirs, options)]
-            : []),
-        ...(options.copilot ? [discoverCopilot(machine, projectDirs)] : []),
+    const all = [
+        {
+            on: options.claude,
+            ...discoverClaude(machine, projectDirs, options),
+        },
+        { on: options.copilot, ...discoverCopilot(machine, projectDirs) },
     ];
+    const found = all.filter(({ on }) => on);
     const result: Discovery = {
         plugins: [],
+        // Those that a harness turned off come last: what the options turn off could be on.
+        off: [],
         skipped: found.flatMap((item) => item.skipped),
-        watched: [...new Set(found.flatMap((item) => item.watched))],
+        watched: [...new Set(all.flatMap((item) => item.watched))],
     };
     // Claude Code comes first, so its copy of a plugin installed in both is the one that stays.
     const owner = new Map<string, Harness>();
@@ -35,13 +39,16 @@ export function discover(
             result.skipped.push({ harness, key, reason });
         if (isDisabled(plugin, options.disable)) {
             skip('disabled in the bridge options');
+            result.off.push(plugin);
             continue;
         }
         if ((owner.get(name) ?? harness) !== harness) {
             skip('already loaded from Claude Code');
+            result.off.push(plugin);
             continue;
         }
         owner.set(name, harness);
+        if (!options.agents) result.off.push(plugin);
         result.plugins.push({
             ...plugin,
             skills: options.skills ? plugin.skills : [],
@@ -52,6 +59,17 @@ export function discover(
             skippedServers: options.mcp ? plugin.skippedServers : [],
         });
     }
+    result.off.push(
+        ...all.flatMap(({ on, plugins }) => (on ? [] : plugins)),
+        ...all.flatMap(({ off }) => off),
+    );
+    result.off = result.off.map((plugin) => ({
+        ...plugin,
+        skills: [],
+        commands: [],
+        mcpServers: [],
+        skippedServers: [],
+    }));
     result.plugins = withLimits(withoutTaken(result.plugins));
     return result;
 }

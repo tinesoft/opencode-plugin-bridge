@@ -92,16 +92,16 @@ Hooks
 - An agent whose frontmatter or `disallowedTools` can't be read is skipped, since it could hold a limit. So are two agents of a Claude Code plugin with one name: either can win there.
 - An agent runs on the session's model. `list` shows the model it names. opencode fails a subagent whose model it doesn't have, so the bridge never sets one.
 - The user's own definition under an agent's id is merged over the plugin's, field by field, by opencode itself. The bridge can't see it when it adds its agents. `disabled: true` turns one agent off.
-- An agent's tool limits hold even against the user's own rules (ADR 0006).
+- An agent's tool limits hold even against the user's own rules (ADR 0006). They also hold for an entry of the user under the id of an agent whose plugin is installed but off. An entry under the id of a skipped agent may do nothing.
 - `disallowedTools` counts for both harnesses. Copilot CLI ignores it: this departs from "the CLI is followed", since the author meant a limit.
 - An agent without a `tools` list gets what opencode's `general` subagent gets, minus its `disallowedTools`.
-- A limit on part of a tool, such as `Bash(git *)`, becomes a rule for that part when it is allowed. When it can't be translated, the tool is left out, and `list` says so. A disallowed part denies the whole tool, as in Claude Code.
+- A limit on part of a tool, such as `Bash(git *)`, becomes a rule for that part when it is allowed. A limit to a folder also counts for where a link leads. When it can't be translated, the tool is left out, and `list` says so. A disallowed part denies the whole tool, as in Claude Code.
 - An agent that may not start agents may not reach another session either (opencode's `session.create`, `session.prompt` and automations).
 - An agent of Copilot CLI with a `tools` list keeps the skills, as there.
 - opencode has one permission for writing and editing. Allowing `Write` or `Edit` allows both, disallowing either denies both.
 - An MCP tool is translated for the plugin's own servers and for those the user configured: `mcp__plugin_pp_srv__hello` is `pp_srv_hello`, `mcp__github__search` is `github_search`, and `mcp__github` is the whole server. An agent with such a tool also gets `execute`, through which opencode offers MCP tools.
 - `Agent(x)` allows starting only `x`. `Explore` and `general-purpose` are opencode's `explore` and `general`.
-- A tool name the bridge doesn't know, or of an MCP server that isn't there, grants and denies nothing. The agent loads, and `list` reports the name. A known harness tool without a counterpart in opencode isn't reported.
+- A tool name the bridge doesn't know, or of an MCP server that isn't there, grants and denies nothing. The agent loads, and `list` reports the name. A known harness tool without a counterpart in opencode isn't reported. Some have one that can do more, such as `CronCreate`, `SendMessage` and `EnterWorktree`: disallowing them denies it, and a `tools` list that names them doesn't allow it.
 - Tool limits leave opencode's rules for folders outside the project and for `.env` files alone.
 - Of an agent's other fields only `description`, the prompt and `maxTurns` (opencode's `steps`) are carried over. Path variables in the prompt are filled in, as in skills.
 - A hook that can't run or times out before a tool call does what its harness does in that case (ADR 0007).

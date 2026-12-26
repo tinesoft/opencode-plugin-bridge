@@ -45,19 +45,8 @@ export function discoverCopilot(
         return record(load(file));
     };
     const settings = read(path.join(store, 'settings.json'));
-    if (isBroken(path.join(store, 'settings.json')))
-        return {
-            plugins: [],
-            skipped: [
-                {
-                    harness: 'copilot',
-                    key: path.join(store, 'settings.json'),
-                    // Read as empty, it would lose what it turns off.
-                    reason: 'not valid JSON, so nothing is loaded from Copilot CLI',
-                },
-            ],
-            watched,
-        };
+    // Read as empty, it would lose what it turns off.
+    const broken = isBroken(path.join(store, 'settings.json'));
     const enabled = record(settings.enabledPlugins);
     const { installedPlugins } = read(path.join(store, 'config.json'));
     const mentioned = new Set<string>();
@@ -81,7 +70,13 @@ export function discoverCopilot(
         }),
     );
 
-    const result: Discovery = { plugins: [], skipped: [], watched };
+    const result: Discovery = { plugins: [], off: [], skipped: [], watched };
+    if (broken)
+        result.skipped.push({
+            harness: 'copilot',
+            key: path.join(store, 'settings.json'),
+            reason: 'not valid JSON, so nothing is loaded from Copilot CLI',
+        });
     const seen = new Set<string>();
     const add = (
         key: string,
@@ -93,11 +88,15 @@ export function discoverCopilot(
         boundary = root,
     ) => {
         seen.add(key);
-        const skip = (reason: string) =>
-            result.skipped.push({ harness: 'copilot', key, reason });
-        if (!on || repo[key] === false) return skip('disabled in Copilot CLI');
-        if (root === undefined) return skip('enabled but not installed');
-        if (!isDirectory(root)) return skip(`its files are missing: ${root}`);
+        const skip = (reason: string) => {
+            if (!broken)
+                result.skipped.push({ harness: 'copilot', key, reason });
+        };
+        const enabledHere = on && repo[key] !== false;
+        if (!enabledHere) skip('disabled in Copilot CLI');
+        else if (root === undefined) skip('enabled but not installed');
+        else if (!isDirectory(root)) skip(`its files are missing: ${root}`);
+        if (root === undefined || !isDirectory(root)) return;
         const { declared, ...components } = loadCopilotPlugin(
             root,
             name,
@@ -105,14 +104,18 @@ export function discoverCopilot(
             boundary,
         );
         const plugin = {
+            harness: 'copilot' as const,
             ...components,
             key,
             root,
             dataDir: path.join(store, 'plugin-data', ...data),
             userConfig: {},
         };
+        if (broken || !enabledHere) {
+            result.off.push({ ...plugin, mcpServers: [], skippedServers: [] });
+            return;
+        }
         result.plugins.push({
-            harness: 'copilot',
             ...plugin,
             ...resolveServers(plugin, declared, {
                 env,

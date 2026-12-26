@@ -6,7 +6,11 @@ The bridge writes the limits as permission rules, and also enforces them in open
 
 Some of opencode's tools ask for no permission, such as the one that renames a session. So the bridge also checks each call in the `tool.execute.before` hook, and refuses a tool that the limits deny altogether.
 
-The limits are kept for as long as opencode runs. They hold in a session that goes on after the plugin was disabled, and in one that moves to a project where it is off.
+The model can call a tool by more than one name (`opencode_session_create`, `opencode.session.create`, and both inside `execute`), so the bridge looks up which tool is meant. It also asks opencode for the MCP servers there are, since a plugin that loads later can add one.
+
+An entry under an agent's id in the user's config stays when the plugin is off, as an agent of the user's own. So the bridge also reads the agents of installed plugins that are off, whether in the harness or by a bridge option, and holds such an entry to their limits. It doesn't add the agents. A skipped agent's limits are unknown, so an entry under its id may do nothing.
+
+A folder limit such as `Read(src/**)` counts for the path as written and for where it really leads. Otherwise a repository could bring a link that leads out of the folder.
 
 We considered leaving it to the rules, as opencode does for its own agents. That breaks the promise without telling anyone. We also considered an exception for rules the user sets under that agent's own id. The bridge sees one merged list, so it would have to read the user's opencode config to tell those rules from the global ones.
 
@@ -16,10 +20,16 @@ To get a wider agent, the user defines their own under another name. A rule unde
 
 A tool that a global rule allows can still appear in the agent's tool list. Calling it is refused.
 
-An entry under the agent's id in the user's config stays when the plugin is off, as an agent of the user's own. After a restart the bridge no longer knows its limits.
+A server whose name begins like opencode's own tools, such as `opencode` or `browser`, can't be allowed by an agent's `tools`: its tools can't be told from opencode's.
 
-A limit on part of the shell is as exact as opencode's own rules: it compares the commands, not where their output goes. `Bash(git *)` allows `git log > file`. An option of an allowed command can do as much.
+A limit on part of the shell is as exact as opencode's own rules: it compares the commands, not where their output goes. `Bash(git *)` allows `git log > file`. It also allows `cd . > file`, since opencode asks no permission for `cd`. An option of an allowed command can do as much.
 
-Another plugin of opencode whose hook runs after the bridge's can allow a call again.
+## Open
+
+The limits don't hold in these cases, and the maintainer hasn't decided about them yet:
+
+- Shell redirection, as above.
+- Another plugin of opencode whose `evaluate` hook runs after the bridge's. It can allow the rest of a tool that is allowed in part, when the user's rules allow that tool. A tool that the limits deny altogether stays refused.
+- A plugin that was uninstalled. The bridge keeps its limits until opencode restarts. After that, an entry under the id of one of its agents is an agent without them.
 
 Only tools are limited. opencode's own rules for folders outside the project and for `.env` files stay as they are.

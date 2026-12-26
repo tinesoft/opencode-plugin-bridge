@@ -123,6 +123,11 @@ export interface SkippedPlugin {
 
 export interface Discovery {
     plugins: BridgedPlugin[];
+    /**
+     * Installed, but off in some way. opencode gets nothing of these: they only tell which limits hold
+     * for an agent the user configured under the id of one of theirs.
+     */
+    off: BridgedPlugin[];
     skipped: SkippedPlugin[];
     /** Files that decide the result. A change to any of them calls for a new discovery. */
     watched: string[];

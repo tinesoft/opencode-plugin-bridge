@@ -516,11 +516,7 @@ function addAgent(
     prefix: string[] = [],
 ): void {
     const text = contains(target.boundary, file) ? readText(file) : undefined;
-    if (text === undefined) {
-        target.issues.push(`agent cannot be read: ${file}`);
-        return;
-    }
-    const markdown = parseMarkdown(text);
+    const markdown = parseMarkdown(text ?? '');
     const name =
         harness === 'claude'
             ? (asString(markdown.data.name) ?? stem(file))
@@ -532,6 +528,10 @@ function addAgent(
         // Copilot CLI takes the first. In Claude Code either can win, and the other may be the stricter one.
         if (harness === 'claude' && other.path !== file)
             target.agents.set(id, 'another agent of the plugin has its name');
+        return;
+    }
+    if (text === undefined) {
+        target.agents.set(id, 'it cannot be read, or leads outside the plugin');
         return;
     }
     try {
