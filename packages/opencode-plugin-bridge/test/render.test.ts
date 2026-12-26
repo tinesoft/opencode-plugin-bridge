@@ -1,6 +1,9 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readOptions } from '../src/options.ts';
-import { isDynamic, parseArguments, render } from '../src/render.ts';
+import { isDynamic, parseArguments, render, runShell } from '../src/render.ts';
 import { substitute } from '../src/variables.ts';
 
 const echo = async (command: string) => `<${command}>`;
@@ -86,3 +89,31 @@ it('rejects options it does not understand', () => {
     expect(() => readOptions({ shell: 'no' })).toThrow('true or false');
     expect(() => readOptions({ disable: 'x' })).toThrow('list');
 });
+
+// The stand-ins are shell scripts, which Windows can't start.
+it.skipIf(process.platform === 'win32')(
+    'runs PowerShell as pwsh, and as powershell where only that exists',
+    async () => {
+        const bin = mkdtempSync(path.join(tmpdir(), 'bridge-bin-'));
+        const install = (name: string) =>
+            writeFileSync(
+                path.join(bin, name),
+                `#!/bin/sh\necho "${name}: $4"\n`,
+                { mode: 0o755 },
+            );
+        const run = () =>
+            runShell('powershell', 'Get-Date', {
+                cwd: bin,
+                env: { PATH: bin },
+            });
+        try {
+            expect(await run()).toContain('command failed');
+            install('powershell');
+            expect(await run()).toBe('powershell: Get-Date');
+            install('pwsh');
+            expect(await run()).toBe('pwsh: Get-Date');
+        } finally {
+            rmSync(bin, { recursive: true, force: true });
+        }
+    },
+);

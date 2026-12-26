@@ -172,30 +172,40 @@ export async function render(
     return found || !input.trim() ? text : `${text}\n\nARGUMENTS: ${input}`;
 }
 
-export function runShell(
+export async function runShell(
     shell: Shell,
     command: string,
     options: { cwd: string; env: Record<string, string | undefined> },
 ): Promise<string> {
-    const [file, args] =
-        shell === 'powershell'
-            ? [
-                  'powershell',
-                  ['-NoProfile', '-NonInteractive', '-Command', command],
-              ]
-            : ['bash', ['-c', command]];
+    if (shell === 'bash')
+        return (await execute('bash', ['-c', command], options)).text;
+    const args = ['-NoProfile', '-NonInteractive', '-Command', command];
+    // PowerShell 7 is `pwsh` everywhere; `powershell` is the 5.1 that ships with Windows.
+    const result = await execute('pwsh', args, options);
+    return result.missing
+        ? (await execute('powershell', args, options)).text
+        : result.text;
+}
+
+function execute(
+    file: string,
+    args: string[],
+    options: { cwd: string; env: Record<string, string | undefined> },
+): Promise<{ text: string; missing: boolean }> {
     return new Promise((resolve) => {
         const child = execFile(
-            file as string,
-            args as string[],
+            file,
+            args,
             { ...options, timeout: 30_000, maxBuffer: 4 * 1024 * 1024 },
             // A failing command still yields text, so the model can see what went wrong.
             (error, stdout, stderr) => {
                 const output = (stdout + stderr).trimEnd();
-                if (!error) return resolve(output);
-                resolve(
-                    `${output}\n[command failed: ${error.message.split('\n')[0]}]`.trimStart(),
-                );
+                resolve({
+                    text: error
+                        ? `${output}\n[command failed: ${error.message.split('\n')[0]}]`.trimStart()
+                        : output,
+                    missing: error?.code === 'ENOENT',
+                });
             },
         );
         child.stdin?.end();
