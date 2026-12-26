@@ -27,15 +27,20 @@ Worktrees that Claude Code creates get this from the `WorktreeCreate` hook in `.
 
 ### Layout
 
-| Path                                                          | What                                                         |
-| ------------------------------------------------------------- | ------------------------------------------------------------ |
-| `packages/opencode-plugin-bridge/src/claude.ts`, `copilot.ts` | Find installed, enabled plugins in each harness's store      |
-| `packages/opencode-plugin-bridge/src/components.ts`           | Read a plugin's skills and commands, by each harness's rules |
-| `packages/opencode-plugin-bridge/src/render.ts`               | Arguments and embedded shell                                 |
-| `packages/opencode-plugin-bridge/src/index.ts`                | The opencode plugin                                          |
-| `packages/opencode-plugin-bridge/src/cli.ts`                  | The `list` command                                           |
-| `docs/adr`, `GLOSSARY.md`                                     | Decisions and the domain vocabulary                          |
-| `tools/scripts`                                               | Release, packaging and history checks                        |
+In `packages/opencode-plugin-bridge/src`:
+
+| Path                     | What                                                                    |
+| ------------------------ | ----------------------------------------------------------------------- |
+| `discover.ts`            | The one entry to discovery: every plugin to bridge, and why others not  |
+| `claude.ts`,`copilot.ts` | Find installed, enabled plugins in each harness's store                 |
+| `components.ts`          | Read a plugin's components, by each harness's rules                     |
+| `mcp.ts`, `policy.ts`    | Make MCP servers ready to start; Claude Code's allow and deny lists     |
+| `render.ts`              | Arguments and embedded shell                                            |
+| `files.ts`               | Safe reads: a store or a repository's file can be missing or hostile    |
+| `index.ts`, `cli.ts`     | The opencode plugin, and the `list` command. Both use only `discover()` |
+
+Elsewhere: decisions in `docs/adr`, the domain vocabulary in `GLOSSARY.md`, and release, packaging and
+history checks in `tools/scripts`.
 
 ### Try it in opencode
 
@@ -130,6 +135,7 @@ bumps the patch.
 ```sh
 pnpm test          # unit tests, on a fake home
 pnpm e2e           # the real opencode, Claude Code and Copilot CLIs
+pnpm compare       # the allow and deny lists against the real Claude Code, about 200 sessions
 pnpm lint
 pnpm typecheck
 pnpm smoke:npm     # packs the npm package, installs it and runs it (after pnpm build)
@@ -140,6 +146,17 @@ and use a stub model. They compare the bridge's names with what each CLI lists. 
 pinned in `packages/opencode-plugin-bridge/package.json`; bump them often, since that is how a change
 in a store's format shows up.
 
+Test at the highest of these seams that can show the behaviour:
+
+- **`discover()` on a fake home** (`test/fake-home.ts`): what is found, enabled, skipped and why. Most tests.
+- **The CLIs** (`e2e/rig.ts`): what a harness itself does, and what reaches opencode.
+- **A module's own function**: only for rules with many cases, such as arguments.
+
+A fake home shares its author's beliefs about the store. Before you add a new state of a store or its
+settings to one, see what the real CLI does with that state, and pin it in `e2e/`.
+
+`pnpm compare` lists every case where the bridge is stricter than Claude Code. It must never be weaker.
+
 ---
 
 ## Reviewing
@@ -148,6 +165,10 @@ Review each ticket's change before it is merged (`docs/agents/implementing.md`).
 from the spec (`.scratch/<feature>/spec.md`) updates the spec in the same commit. A trade-off a later
 contributor might undo also gets an ADR in `docs/adr/`. Names, comments and docs use the terms in
 `GLOSSARY.md`.
+
+A fix for a hole covers the rule, not the reported case. List every way in (settings file, folder, install
+scope, order of events, spelling) and test each against the real CLI. The reviewer looks for the one that
+is missing from the list.
 
 ---
 
