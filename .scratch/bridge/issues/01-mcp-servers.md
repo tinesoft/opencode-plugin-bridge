@@ -67,8 +67,11 @@ Accepted by the maintainer, both described in the README under Security:
 
 Install scopes, checked against Claude Code 2.1.358 and pinned in `e2e/scopes.e2e.ts`:
 
-- A plugin installed for a project was skipped in that project's Git worktrees. It is loaded there now. A folder that only claims to be a worktree isn't believed.
-- Claude Code records a plugin as installed for a folder by itself when it runs there and the folder's `settings.local.json` enables the plugin. That let a repository turn on a plugin the user had disabled; the user's off switch now wins. The cost: a plugin disabled for the user and enabled on purpose with scope `local` stays off here.
+- A plugin installed for a project was skipped in that project's Git worktrees. It is loaded there now. A folder that only claims to be a worktree isn't believed, nor is a link to the `.git` of a real one.
+- Claude Code can record a plugin as installed for a folder by itself, when it runs there and the folder's settings enable the plugin. That let a repository keep a plugin on that the user had disabled; the user's off switch now always wins. The cost: a plugin disabled for the user and enabled on purpose for one project stays off here.
+- A subfolder's settings could undo an off switch at the root of the project. An off switch in any folder counts now, for both harnesses.
+- `deniedMcpServers` URLs are compared in one spelling, a pattern without a path blocks the whole host, and variables in a pattern are filled in. Compared with the real CLI over 159 cases: the same in 147, stricter here in 12, weaker in none.
+- A repository's settings file over 1 MB is ignored.
 - In a subfolder Claude Code drops a plugin installed with scope `project`. The bridge keeps it, since opencode's project is the whole repository.
 - `list` names a plugin that only a repository's `.github/copilot` settings enable.
 

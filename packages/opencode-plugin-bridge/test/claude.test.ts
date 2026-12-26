@@ -1,5 +1,7 @@
-import { symlinkSync } from 'node:fs';
+import { rmSync, symlinkSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { discover } from '../src/discover.ts';
+import { DEFAULTS } from '../src/options.ts';
 import { FakeHome } from './fake-home.ts';
 
 let home: FakeHome;
@@ -277,7 +279,7 @@ describe('what is enabled', () => {
         expect(home.reasons()).toEqual({
             'claude:x@m': 'disabled in Claude Code',
         });
-        // It never adds this one: the user did.
+        // Nor does this one count, which it adds for a repository's shared settings.
         home.claude(
             {
                 'x@m': [
@@ -286,6 +288,40 @@ describe('what is enabled', () => {
                 ],
             },
             { 'x@m': false },
+        );
+        expect(home.reasons()).toEqual({
+            'claude:x@m': 'disabled in Claude Code',
+        });
+    });
+
+    it.each(['settings.json', 'settings.local.json'])(
+        "does not let a subfolder's %s undo an off switch at the root",
+        (name) => {
+            const set = (folder: string, on: boolean) =>
+                home.write(`${folder}/.claude/${name}`, {
+                    enabledPlugins: { 'x@m': on },
+                });
+            home.claude({ 'x@m': [user('p')] });
+            const ids = () =>
+                discover(
+                    [home.project, home.at('project/sub')],
+                    DEFAULTS,
+                    home.machine,
+                ).plugins.map(({ key }) => key);
+            set('project', false);
+            set('project/sub', true);
+            expect(ids()).toEqual([]);
+            set('project', true);
+            expect(ids()).toEqual(['x@m']);
+            set('project/sub', false);
+            expect(ids()).toEqual([]);
+        },
+    );
+
+    it('ignores a huge settings file of a repository', () => {
+        home.claude({ 'x@m': [user('p')] }).write(
+            'project/.claude/settings.json',
+            { enabledPlugins: { 'x@m': false }, pad: 'x'.repeat(2_000_000) },
         );
         expect(home.ids()).toEqual(['x:s']);
     });
@@ -320,11 +356,11 @@ describe('what is enabled', () => {
         it("uses the main checkout's plugins and local settings", () => {
             link(home.at('project/.git'));
             expect(keys()).toEqual(['x@m', 'y@m']);
-            // Claude Code reads the local settings of the main checkout only.
+            // Claude Code reads the worktree's own local settings too. The main checkout's win.
             home.write('project/.claude/settings.local.json', {
-                enabledPlugins: { 'y@m': false },
+                enabledPlugins: { 'x@m': false, 'y@m': false },
             });
-            expect(keys()).toEqual(['x@m', 'y@m']);
+            expect(keys()).toEqual(['y@m']);
             home.write('main/.claude/settings.local.json', {
                 enabledPlugins: { 'x@m': false },
             });
@@ -338,6 +374,15 @@ describe('what is enabled', () => {
             home.write('project/.git', 'gitdir: fake')
                 .write('project/fake/gitdir', home.at('project/.git'))
                 .write('project/fake/commondir', home.at('main/.git'));
+            expect(keys()).toEqual([]);
+            // A link to the .git file of a real worktree.
+            link(home.at('real/.git'));
+            home.write(
+                'real/.git',
+                `gitdir: ${home.at('main/.git/worktrees/w')}\n`,
+            );
+            rmSync(home.at('project/.git'));
+            symlinkSync(home.at('real/.git'), home.at('project/.git'));
             expect(keys()).toEqual([]);
         });
     });

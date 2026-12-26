@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { discover } from '../src/discover.ts';
+import { DEFAULTS } from '../src/options.ts';
 import { FakeHome } from './fake-home.ts';
 
 let home: FakeHome;
@@ -77,6 +79,21 @@ it('loads direct installs, and respects off switches of the user and the reposit
         'copilot:repo@m',
         'copilot:evil@m',
     ]);
+});
+
+it("does not let a subfolder undo a repository's off switch", () => {
+    home.skill('p/skills/s')
+        .copilot([installed()], {})
+        .write('project/.claude/settings.json', {
+            enabledPlugins: { 'x@m': false },
+        })
+        .write('project/sub/.github/copilot/settings.local.json', {
+            enabledPlugins: { 'x@m': true },
+        });
+    expect(
+        discover([home.project, home.at('project/sub')], DEFAULTS, home.machine)
+            .plugins,
+    ).toEqual([]);
 });
 
 it('says why a plugin that only the repository enables is left out', () => {

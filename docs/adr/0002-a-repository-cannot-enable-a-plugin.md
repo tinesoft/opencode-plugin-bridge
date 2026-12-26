@@ -8,4 +8,4 @@ A plugin is loaded only when the user installed it and their own (or managed) se
 
 A plugin the user disabled globally and a repository enables is on in Claude Code and off here. `list` gives the reason. The rule must hold for every component added later, hooks and MCP servers above all.
 
-The user's home isn't fully out of a repository's reach. When Claude Code runs in a folder whose `.claude/settings.local.json` enables a plugin the user already has, it records the plugin there as installed for that folder. Such a record (scope `local`) therefore never overrides the user's own off switch. It does count otherwise, since it looks the same as one the user made: a plugin installed only for another project can come on this way.
+The user's home isn't fully out of a repository's reach. When Claude Code runs in a folder whose settings enable a plugin the user already has, it can record the plugin there as installed for that folder. Such a record looks the same as one the user made, so no record overrides the user's own off switch. It does count otherwise: a plugin installed only for another project can come on this way.

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isRecord } from './frontmatter.ts';
-import type { McpConfig } from './types.ts';
+import type { Machine, McpConfig } from './types.ts';
 
 type Settings = Record<string, unknown>;
 
@@ -13,7 +13,14 @@ export function mcpPolicy(
     user: Settings,
     managed: Settings[],
     repository: Settings[],
+    env: Machine['env'],
 ) {
+    const entriesOf = (settings: Settings, field: string) => {
+        const value = settings[field];
+        return Array.isArray(value)
+            ? value.filter(isRecord).map((entry) => toEntry(entry, env))
+            : undefined;
+    };
     const denied = [user, ...managed, ...repository].flatMap(
         (settings) => entriesOf(settings, 'deniedMcpServers') ?? [],
     );
@@ -31,8 +38,7 @@ export function mcpPolicy(
         .map((found) => found.flat());
     return (name: string, config: McpConfig): string | undefined => {
         const isDenied = denied.some(
-            (entry) =>
-                entry.serverName === name || matches(entry, config, denies),
+            (entry) => entry.name === name || matches(entry, config, denies),
         );
         if (isDenied) return 'blocked by deniedMcpServers in Claude Code';
         const isAllowed = allowed.every((list) =>
@@ -44,21 +50,86 @@ export function mcpPolicy(
     };
 }
 
-function entriesOf(settings: Settings, field: string): Settings[] | undefined {
-    const value = settings[field];
-    return Array.isArray(value) ? value.filter(isRecord) : undefined;
+interface Entry {
+    name?: unknown;
+    command?: unknown;
+    url?: Pattern;
 }
 
+function toEntry(
+    { serverName, serverCommand, serverUrl }: Settings,
+    env: Machine['env'],
+): Entry {
+    return {
+        name: serverName,
+        command: Array.isArray(serverCommand)
+            ? serverCommand.map((part: unknown) =>
+                  typeof part === 'string' ? fillIn(part, env) : part,
+              )
+            : undefined,
+        ...(typeof serverUrl === 'string'
+            ? { url: toPattern(fillIn(serverUrl, env).trim()) }
+            : {}),
+    };
+}
+
+/** `${NAME}` and `${NAME:-default}`. A default ends before a `$` or `{`, to be quick with any text. */
+const fillIn = (text: string, env: Machine['env']) =>
+    text.replace(
+        /\$\{(\w+)(?::-([^{}$]*))?\}/g,
+        (whole, name: string, preset: string | undefined) =>
+            (Object.hasOwn(env, name) ? env[name] : undefined) ??
+            preset ??
+            whole,
+    );
+
 function matches(
-    { serverCommand, serverUrl }: Settings,
+    entry: Entry,
     config: McpConfig,
-    matchesUrl: (pattern: string, url: string) => boolean,
+    matchesUrl: (pattern: Pattern, url: string) => boolean,
 ): boolean {
     if (config.type === 'local')
-        return isDeepStrictEqual(serverCommand, config.command);
+        return isDeepStrictEqual(entry.command, config.command);
+    return entry.url !== undefined && matchesUrl(entry.url, config.url);
+}
+
+interface Pattern {
+    text: string;
+    /** As `address` writes it. Undefined when its scheme or port isn't clear. */
+    address?: string;
+}
+
+function toPattern(text: string): Pattern {
+    const match = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]*)([^]*)$/i.exec(text);
+    if (!match) return { text };
+    const [, start = '', rest = ''] = match;
+    // A host that ends in a wildcard covers its ports too.
+    const anyPort = start.endsWith('*');
+    const found = address(
+        // Without a path, the pattern is for the whole host.
+        start.replace(/:\*$/, '') + (rest || '/*'),
+        anyPort ? '*' : undefined,
+    );
+    return found === undefined ? { text } : { text, address: found };
+}
+
+const PORTS: Record<string, string> = { 'http:': '80', 'https:': '443' };
+
+/** A URL in one spelling: with its port, and without user info or fragment. */
+function address(url: string, port?: string): string | undefined {
+    const parsed = URL.parse(url);
+    if (!parsed) return undefined;
+    const { protocol, hostname, pathname, search } = parsed;
+    return `${protocol}//${hostname}:${port ?? (parsed.port || PORTS[protocol] || '')}${pathname}${search}`;
+}
+
+function denies({ text, address: known }: Pattern, url: string): boolean {
+    const target = address(url);
+    const parsed = URL.parse(url);
+    if (parsed) parsed.username = parsed.password = '';
     return (
-        typeof serverUrl === 'string' &&
-        matchesUrl(serverUrl, URL.parse(config.url)?.href ?? config.url)
+        blocks(text, parsed?.href ?? url) ||
+        (known !== undefined && target !== undefined && blocks(known, target))
     );
 }
 
@@ -66,7 +137,7 @@ function matches(
  * A pattern without a query also blocks the URL with any query, with a trailing slash added or, if its
  * path has no wildcard, with one removed.
  */
-function denies(pattern: string, url: string): boolean {
+function blocks(pattern: string, url: string): boolean {
     const text = pattern.toLowerCase();
     const target = url.toLowerCase();
     if (wildcard(text, target)) return true;
@@ -81,13 +152,13 @@ function denies(pattern: string, url: string): boolean {
 }
 
 /** Matches the host by itself: `https://*.example.com/*` must not allow `https://evil.com/.example.com/`. */
-function allows(pattern: string, url: string): boolean {
-    const [host, path] = split(pattern);
-    const [urlHost, urlPath] = split(url);
-    return (
-        wildcard(host.toLowerCase(), urlHost) &&
-        wildcard(path || (host.endsWith('*') ? '*' : '/'), urlPath)
-    );
+function allows({ text, address: known }: Pattern, url: string): boolean {
+    if (text === '*') return true;
+    const target = address(url);
+    if (known === undefined || target === undefined) return false;
+    const [host, path] = split(known);
+    const [urlHost, urlPath] = split(target);
+    return wildcard(host, urlHost) && wildcard(path, urlPath);
 }
 
 /** `https://host` and `/path?query`. */

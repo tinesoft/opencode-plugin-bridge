@@ -1,5 +1,6 @@
 import {
     existsSync,
+    lstatSync,
     readdirSync,
     readFileSync,
     realpathSync,
@@ -34,6 +35,28 @@ export function readObject(file: string): Record<string, unknown> | undefined {
         // Nesting that is too deep for the parser.
         return undefined;
     }
+}
+
+/** More than any real settings file. A repository could bring one that takes minutes to go through. */
+const MAX_SETTINGS = 1_000_000;
+
+/** Reads a settings file that a repository can bring. */
+export function readRepositorySettings(
+    file: string,
+): Record<string, unknown> | undefined {
+    return (stat(file)?.size ?? 0) > MAX_SETTINGS
+        ? undefined
+        : readObject(file);
+}
+
+/** Merges what each folder of a project enables. An off switch in any of them counts. */
+export function mergeEnabled(
+    folders: Record<string, unknown>[],
+): Record<string, unknown> {
+    const merged: Record<string, unknown> = {};
+    for (const [key, value] of folders.flatMap(Object.entries))
+        if (merged[key] !== false) merged[key] = value;
+    return merged;
 }
 
 /** True when a JSON file is there, and doesn't hold an object that can be read. */
@@ -95,10 +118,11 @@ export function contains(root: string, target: string): boolean {
 
 /**
  * The main checkout of a Git worktree. Undefined for any other folder, and for one that only claims to
- * be a worktree: the main repository must point back at it.
+ * be a worktree: the main repository must point back at it, so a link to the `.git` of another won't do.
  */
 export function mainCheckout(directory: string): string | undefined {
     const link = path.join(directory, '.git');
+    if (!lstatSync(link, { throwIfNoEntry: false })?.isFile()) return undefined;
     const target = /^gitdir: (.+)$/m.exec(readText(link) ?? '')?.[1]?.trim();
     if (!target) return undefined;
     const gitDir = path.resolve(directory, target);
@@ -110,7 +134,7 @@ export function mainCheckout(directory: string): string | undefined {
     return common &&
         path.basename(common) === '.git' &&
         path.dirname(real(gitDir)) === path.join(common, 'worktrees') &&
-        read('gitdir') === real(link)
+        read('gitdir') === path.join(real(directory), '.git')
         ? path.dirname(common)
         : undefined;
 }

@@ -1,7 +1,14 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { loadCopilotPlugin, type MarketplaceEntry } from './components.ts';
-import { isBroken, isDirectory, readObject, record } from './files.ts';
+import {
+    isBroken,
+    isDirectory,
+    mergeEnabled,
+    readObject,
+    readRepositorySettings,
+    record,
+} from './files.ts';
 import { isRecord } from './frontmatter.ts';
 import { localSource, openMarketplace } from './marketplace.ts';
 import { resolveServers } from './mcp.ts';
@@ -33,9 +40,9 @@ export function discoverCopilot(
 ): Discovery {
     const store = env.COPILOT_HOME || path.join(home, '.copilot');
     const watched: string[] = [];
-    const read = (file: string) => {
+    const read = (file: string, load = readObject) => {
         watched.push(file);
-        return record(readObject(file));
+        return record(load(file));
     };
     const settings = read(path.join(store, 'settings.json'));
     if (isBroken(path.join(store, 'settings.json')))
@@ -53,19 +60,26 @@ export function discoverCopilot(
         };
     const enabled = record(settings.enabledPlugins);
     const { installedPlugins } = read(path.join(store, 'config.json'));
-    const repo: Record<string, unknown> = {};
     const mentioned = new Set<string>();
     const serversOff = [settings.disabledMcpServers];
-    for (const name of REPOSITORY_SETTINGS)
-        for (const directory of projectDirs) {
-            const found = read(path.join(directory, name));
-            Object.assign(repo, found.enabledPlugins);
-            // What `.claude` enables is explained with Claude Code's plugins.
-            if (name.startsWith('.github/'))
-                for (const key of Object.keys(record(found.enabledPlugins)))
-                    mentioned.add(key);
-            serversOff.push(found.disabledMcpServers);
-        }
+    const repo = mergeEnabled(
+        projectDirs.map((directory) => {
+            const own: Record<string, unknown> = {};
+            for (const name of REPOSITORY_SETTINGS) {
+                const found = read(
+                    path.join(directory, name),
+                    readRepositorySettings,
+                );
+                Object.assign(own, found.enabledPlugins);
+                // What `.claude` enables is explained with Claude Code's plugins.
+                if (name.startsWith('.github/'))
+                    for (const key of Object.keys(record(found.enabledPlugins)))
+                        mentioned.add(key);
+                serversOff.push(found.disabledMcpServers);
+            }
+            return own;
+        }),
+    );
 
     const result: Discovery = { plugins: [], skipped: [], watched };
     const seen = new Set<string>();

@@ -139,9 +139,9 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
   `.github/copilot/settings.json` cannot activate something you did not install or have disabled.
   Copilot CLI plugins follow both files, as in Copilot CLI. It obeys them only in a folder you trust; the
   bridge always obeys an off switch.
-- **Claude Code can enable a plugin for a folder by itself.** If you run it in a repository whose
-  `.claude/settings.local.json` enables a plugin that you installed only for another project, it records
-  the plugin as installed there too, and the bridge follows. A plugin that you disabled stays off.
+- **Claude Code can enable a plugin for a folder by itself.** If you run it in a repository whose settings
+  enable a plugin that you installed only for another project, it can record the plugin as installed there
+  too, and the bridge follows. A plugin that you disabled for your user stays off everywhere.
 - **Embedded shell runs only when you start it.** Typing `/plugin:name` runs the `` !`command` ``
   parts of that Claude Code skill or command, as Claude Code does. They run as you, **without an
   opencode permission prompt**. Set `"shell": false` to keep them as text.

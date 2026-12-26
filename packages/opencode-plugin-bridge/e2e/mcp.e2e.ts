@@ -54,6 +54,7 @@ const DENIED_URLS = [
     ['q', 'q?x=1'],
     ['s', 's/'],
     ['n/', 'n'],
+    ['x/../d#f', 'd'],
 ] as const;
 const schema = 'https://agent-plugins.org/schemas/1.0.0';
 const plugins = {
@@ -292,7 +293,7 @@ it('starts servers as Claude Code does', async () => {
     expect(existsSync(file('alpha-file', 'claude'))).toBe(false);
     const names = mcp_servers.map(({ name }) => name);
     const ours = Object.keys(await status());
-    for (const name of ['denied', 'url-0', 'url-1', 'url-2']) {
+    for (const name of ['denied', 'url-0', 'url-1', 'url-2', 'url-3']) {
         expect(names).not.toContain(`plugin:alpha:${name}`);
         expect(ours).not.toContain(`alpha:${name}`);
     }

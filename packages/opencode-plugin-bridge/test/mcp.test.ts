@@ -286,6 +286,22 @@ describe('Claude Code', () => {
             ['https://x.dev/a?q=1', 'https://x.dev/a?q=2', false],
             ['https://x.dev/a', 'https://x.dev/ab', false],
             ['https://x.dev/*/', 'https://x.dev/a', false],
+            // Without a path, the whole host.
+            ['https://x.dev', 'https://x.dev/a/b?q=1', true],
+            ['https://*.dev', 'https://x.dev/a', true],
+            ['https://x.dev/', 'https://x.dev/a', false],
+            ['https://x.dev', 'https://x.dev.evil.com/a', false],
+            // However the address is written.
+            ['https://x.dev:443/a', 'https://x.dev/a', true],
+            ['https://x.dev/a', 'https://x.dev:443/a', true],
+            ['https://x.dev:*/a', 'https://x.dev/a', true],
+            ['https://x.dev:*/a', 'https://x.dev:8/a', true],
+            ['https://x.dev:8/a', 'https://x.dev/a', false],
+            ['https://x.dev/*', 'https://u:p@x.dev/a', true],
+            ['*//x.dev/*', 'https://u:p@x.dev/a', true],
+            ['https://*/*', 'https://x.dev:8/a', true],
+            [' https://x.dev/b/../a#z ', 'https://x.dev/a', true],
+            ['https://${NONE:-x.dev}/a', 'https://x.dev/a', true],
         ])('denies with %s the URL %s: %s', (serverUrl, url, denied) => {
             mcp({ a: { type: 'http', url } });
             install({ deniedMcpServers: [{ serverUrl }] });
@@ -300,11 +316,34 @@ describe('Claude Code', () => {
             expect(servers()).toEqual({});
         });
 
+        it.each([
+            ['https://x.dev/*', true],
+            ['https://x.dev:443/a', true],
+            ['*x.dev*', false],
+            ['http*://x.dev/a', false],
+            ['https://x.dev*', true],
+            ['https://*/*', true],
+            ['https://x.dev:8/a', false],
+        ])('allows with %s: %s', (serverUrl, allowed) => {
+            mcp({ a: { type: 'http', url: 'https://x.dev/a' } });
+            install({ allowedMcpServers: [{ serverUrl }] });
+            expect(Object.keys(servers())).toEqual(allowed ? ['p:a'] : []);
+        });
+
+        it('fills in variables in a command it matches', () => {
+            install({
+                deniedMcpServers: [{ serverCommand: ['node', '${NONE:-cmd}'] }],
+            });
+            expect(Object.keys(servers())).not.toContain('p:cmd');
+        });
+
         it('is quick with any pattern a repository brings', () => {
             install().write('project/.claude/settings.json', {
                 deniedMcpServers: [
-                    { serverUrl: '*'.repeat(3_000_000) + '!' },
+                    { serverUrl: '*'.repeat(100_000) + '!' },
                     { serverUrl: '*m'.repeat(1000) + '!' },
+                    { serverUrl: 'https://' + '${'.repeat(200_000) },
+                    { serverUrl: 'https://' + '${a:-'.repeat(80_000) },
                 ],
             });
             const before = performance.now();

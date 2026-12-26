@@ -6,7 +6,9 @@ import {
     isBroken,
     isDirectory,
     mainCheckout,
+    mergeEnabled,
     readObject,
+    readRepositorySettings,
     real,
     record,
 } from './files.ts';
@@ -36,9 +38,9 @@ export function discoverClaude(
     const store =
         env.CLAUDE_CODE_PLUGIN_CACHE_DIR || path.join(config, 'plugins');
     const watched: string[] = [];
-    const read = (file: string) => {
+    const read = (file: string, load = readObject) => {
         watched.push(file);
-        return record(readObject(file));
+        return record(load(file));
     };
 
     const registry = record(
@@ -47,25 +49,32 @@ export function discoverClaude(
     const known = read(path.join(store, 'known_marketplaces.json'));
     const userSettings = read(path.join(config, 'settings.json'));
     const user = record(userSettings.enabledPlugins);
-    const repo: Record<string, unknown> = {};
+    const checkouts = projectDirs.map((directory) => ({
+        directory,
+        main: mainCheckout(directory),
+    }));
     const repoSettings: Record<string, unknown>[] = [];
-    const checkouts = projectDirs.map(
-        (directory) => mainCheckout(directory) ?? directory,
+    const repo = mergeEnabled(
+        checkouts.map(({ directory, main }) => {
+            const enabled: Record<string, unknown> = {};
+            for (const file of [
+                path.join(directory, '.claude', 'settings.json'),
+                path.join(directory, '.claude', 'settings.local.json'),
+                // In a worktree, Claude Code lets the main checkout's local settings win.
+                ...(main
+                    ? [path.join(main, '.claude', 'settings.local.json')]
+                    : []),
+            ]) {
+                // At home, the "project" file is the user's own settings file.
+                if (real(file) === real(path.join(config, 'settings.json')))
+                    continue;
+                const settings = read(file, readRepositorySettings);
+                repoSettings.push(settings);
+                Object.assign(enabled, settings.enabledPlugins);
+            }
+            return enabled;
+        }),
     );
-    for (const [name, directories] of [
-        ['settings.json', projectDirs],
-        // Claude Code reads a worktree's from the main checkout.
-        ['settings.local.json', checkouts],
-    ] as const)
-        for (const directory of directories) {
-            // At home, the "project" file is the user's own settings file.
-            const file = path.join(directory, '.claude', name);
-            if (real(file) === real(path.join(config, 'settings.json')))
-                continue;
-            const settings = read(file);
-            repoSettings.push(settings);
-            Object.assign(repo, settings.enabledPlugins);
-        }
     const result: Discovery = { plugins: [], skipped: [], watched };
     const managedSettings = readManaged(machine, read);
     // Read as empty, a broken file would lose what it turns off.
@@ -88,6 +97,7 @@ export function discoverClaude(
         userSettings,
         managedSettings.map(({ settings }) => settings),
         repoSettings,
+        env,
     );
 
     const keys = new Set([
@@ -106,25 +116,27 @@ export function discoverClaude(
         const records = (
             Array.isArray(registry[key]) ? registry[key] : []
         ).filter(isRecord);
-        const forProject = records.filter(
+        const forProject = records.find(
             ({ projectPath }) =>
                 typeof projectPath === 'string' &&
-                [...projectDirs, ...checkouts].some(
-                    (directory) => real(directory) === real(projectPath),
+                checkouts.some(({ directory, main }) =>
+                    [directory, main ?? directory].some(
+                        (folder) => real(folder) === real(projectPath),
+                    ),
                 ),
         );
         const installed =
-            forProject[0] ??
+            forProject ??
             records.find(
                 ({ scope }) => scope === 'user' || scope === 'managed',
             );
 
-        // Claude Code adds a local record by itself when it runs in a repository whose local settings
-        // enable the plugin, so that record alone doesn't undo the user's off switch.
-        const chosen =
-            forProject.some(({ scope }) => scope !== 'local') ||
-            (forProject.length > 0 && user[key] !== false);
-        const own = chosen ? (repo[key] ?? user[key]) : user[key];
+        // Claude Code adds a record for the project by itself when it runs in a repository whose settings
+        // enable the plugin. So a record doesn't undo the user's own off switch.
+        const own =
+            forProject && user[key] !== false
+                ? (repo[key] ?? user[key])
+                : user[key];
         const wanted = managed[key] ?? (repo[key] === false ? false : own);
         if (wanted === false) {
             skip(
