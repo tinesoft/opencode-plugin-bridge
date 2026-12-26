@@ -238,7 +238,8 @@ function marketplaceEntry(value: unknown): MarketplaceEntry {
             : { mcpServers: entry.mcpServers }),
         ...(entry.strict === false ? { strict: false } : {}),
         isMarketplaceRoot:
-            typeof source === 'string' && path.normalize(`${source}/`) === './',
+            typeof source === 'string' &&
+            path.posix.normalize(`${source}/`) === './',
     };
 }
 
