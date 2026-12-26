@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import type { Plugin } from '@opencode/plugin';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import plugin from '../src/index.ts';
@@ -202,4 +203,42 @@ it('goes on following the servers after an error', async () => {
     host.emit();
     await vi.waitFor(() => expect(may('late_*')).toBe(true));
     expect(may('later_*')).toBe(false);
+}, 10_000);
+
+it.each([
+    ['uninstalled', () => enable('p')],
+    [
+        'updated to one without the agent',
+        () => rmSync(home.at('q/agents/y.md')),
+    ],
+])(
+    'keeps the limits of a plugin that is %s, for later servers too',
+    async (_how, change) => {
+        agent('q:y', 'disallowedTools: "mcp__*"');
+        enable('p', 'q');
+        await start();
+        change();
+        // Something the bridge watches.
+        home.write('managed/managed-settings.json', { x: 1 });
+        await vi.waitFor(
+            () => expect(host.agents.has('q:y')).toBe(false),
+            5000,
+        );
+        host.servers = ['late'];
+        expect(await host.refuses('q:y', 'late_hello')).toBe(true);
+        expect(await host.refuses('p:free', 'late_hello')).toBe(false);
+    },
+    10_000,
+);
+
+it('adds new agents when the servers and agents both failed to reload once', async () => {
+    await start();
+    const { agentReload } = host;
+    let failures = 0;
+    host.mcpReload = () => Promise.reject(new Error('no'));
+    host.agentReload = () =>
+        failures++ ? agentReload() : Promise.reject(new Error('no'));
+    agent('q:y', 'model: opus');
+    enable('p', 'q');
+    await vi.waitFor(() => expect(host.agents.has('q:y')).toBe(true), 5000);
 }, 10_000);

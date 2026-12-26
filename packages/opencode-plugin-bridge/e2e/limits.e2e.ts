@@ -373,6 +373,8 @@ describe.each([
             ro: 'tools: Read',
             mine: 'tools: Read',
             file: 'tools: Read',
+            b: 'tools: Read',
+            c: 'tools: Read',
             unfit: 'disallowedTools: 5',
         });
         await install(rig, 'alpha');
@@ -405,8 +407,16 @@ describe.each([
         });
         expect(answer).toContain('a file');
         rig.write('project/.opencode/agents/alpha:file.md', 'Mine');
+        for (const [folder, name] of [
+            ['mode', 'b'],
+            ['modes', 'c'],
+        ])
+            rig.write(`project/.opencode/${folder}/alpha:${name}.md`, 'Mine');
+        // opencode names an agent after its folders, so this one isn't the plugin's.
+        rig.write('project/.opencode/agents/deep/alpha:ro.md', 'Mine');
         const listed = await rig.bridge('list');
-        expect(listed).toContain('your own agent alpha:file keeps');
+        for (const name of ['file', 'b', 'c'])
+            expect(listed).toContain(`your own agent alpha:${name} keeps`);
         expect(listed).toContain(
             'your own agent alpha:mine keeps the tool limits',
         );
@@ -416,5 +426,9 @@ describe.each([
         const all = await ids(rig);
         expect(all).toContain('alpha:mine');
         expect(all).not.toContain('alpha:ro');
+        // Links that lead back would take for ever to follow.
+        for (let link = 0; link < 30; link++)
+            symlinkSync('.', `${rig.project}/.opencode/agents/link${link}`);
+        expect(await rig.bridge('list')).toBe(listed);
     });
 });

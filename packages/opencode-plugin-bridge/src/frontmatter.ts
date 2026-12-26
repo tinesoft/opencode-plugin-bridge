@@ -54,7 +54,7 @@ function parseFrontmatter(source: string): Omit<Markdown, 'body'> {
 
 /** An anchor, a tag, a merge, a `? key` or a key with an escape, which `repair` would take for text. */
 const BEYOND_REPAIR =
-    /^(?:\?\s|["']?<<["']?\s*:|"[^"\n]*\\)|(?::[ \t]|^\s*-[ \t]|^)[ \t]*(?:&\w|![\w!<])/m;
+    /^(?:\?\s|["']?<<["']?\s*:|"[^"\n]*\\)|(?::[ \t]|^\s*-[ \t]|^)[ \t]*(?:&\w|![\s\w!<])/m;
 
 /** Quotes each text that YAML would reject, together with the lines it goes on for. */
 function repair(source: string): string {

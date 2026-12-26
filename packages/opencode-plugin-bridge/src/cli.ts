@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { withLimits } from './agents.ts';
 import { discover } from './discover.ts';
-import { entries, isDirectory, readObject, record } from './files.ts';
+import { isFile, readObject, record } from './files.ts';
 import { isRecord } from './frontmatter.ts';
 import { withoutTaken } from './mcp.ts';
 import { readOptions, type Options } from './options.ts';
@@ -23,7 +23,8 @@ const NAME = 'opencode-plugin-bridge';
 function configured(projectDirs: string[]): {
     options: Options;
     servers: string[];
-    agents: Set<string>;
+    /** Whether the user has an agent of this id. */
+    hasAgent: (id: string) => boolean;
 } {
     const { env } = process;
     const global = path.join(
@@ -32,7 +33,7 @@ function configured(projectDirs: string[]): {
     );
     let options: unknown;
     const servers: string[] = [];
-    const agents = new Map<string, boolean>();
+    const agents: ((id: string) => boolean | undefined)[] = [];
     const folders = projectDirs.flatMap((folder) => [
         folder,
         path.join(folder, '.opencode'),
@@ -45,8 +46,12 @@ function configured(projectDirs: string[]): {
                 agents: own,
             } = record(readObject(path.join(folder, file)));
             servers.push(...Object.keys(record(record(mcp).servers)));
-            for (const [name, agent] of Object.entries(record(own)))
-                agents.set(name, record(agent).disabled !== true);
+            const configs = record(own);
+            agents.push((id) =>
+                Object.hasOwn(configs, id)
+                    ? record(configs[id]).disabled !== true
+                    : undefined,
+            );
             for (const item of Array.isArray(plugins) ? plugins : []) {
                 const entry: Record<string, unknown> = isRecord(item)
                     ? item
@@ -60,41 +65,35 @@ function configured(projectDirs: string[]): {
                     options = entry.options;
             }
         }
-        for (const name of ['agent', 'agents'])
-            for (const id of markdownIn(path.join(folder, name)))
-                agents.set(id, true);
+        // Not by going through the folders: links in them could make that take for ever.
+        agents.push(
+            (id) =>
+                ['agent', 'agents', 'mode', 'modes'].some((name) =>
+                    isFile(path.join(folder, name, `${id}.md`)),
+                ) || undefined,
+        );
     }
     const result = readOptions(options);
     return {
         options: { ...result, userConfig: fillIn(result.userConfig) },
         servers,
-        agents: new Set([...agents].flatMap(([name, on]) => (on ? name : []))),
+        hasAgent: (id) =>
+            agents.map((find) => find(id)).findLast((on) => on !== undefined) ??
+            false,
     };
-}
-
-/** The agents of a folder, named as opencode does: after the file, and the folders it is in. */
-function markdownIn(folder: string, prefix = ''): string[] {
-    return entries(folder).flatMap((name) => {
-        const file = path.join(folder, name);
-        if (isDirectory(file))
-            return prefix.split('/').length < 6
-                ? markdownIn(file, `${prefix}${name}/`)
-                : [];
-        return name.endsWith('.md') ? [prefix + name.slice(0, -3)] : [];
-    });
 }
 
 /** The user's own agents that have the name of a plugin's, although that one isn't added. */
 function limited(
     { plugins, off }: Discovery,
-    own: Set<string>,
+    hasAgent: (id: string) => boolean,
 ): SkippedComponent[] {
     const found = new Map<string, string>();
     const active = new Set(
         plugins.flatMap(({ agents }) => agents.map(({ id }) => id)),
     );
     const add = (id: string, reason: string) => {
-        if (own.has(id) && !active.has(id) && !found.has(id))
+        if (!active.has(id) && !found.has(id) && hasAgent(id))
             found.set(id, reason);
     };
     for (const [index, plugin] of [...plugins, ...off].entries()) {
@@ -207,12 +206,12 @@ function main(args: string[]): number {
     }
     const target = path.resolve(directory);
     const folders = foldersTo(target);
-    const { options, servers, agents } = configured(folders);
+    const { options, servers, hasAgent } = configured(folders);
     // As in opencode: the root of the project, and the folder it was opened in.
     const projectDirs = [...new Set([folders[0] ?? target, target])];
     const result = discover(projectDirs, options);
     result.plugins = withLimits(withoutTaken(result.plugins, servers), servers);
-    const yours = limited(result, agents);
+    const yours = limited(result, hasAgent);
     if (flags.length) {
         const plugins = result.plugins.map((plugin) => ({
             ...plugin,

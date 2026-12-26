@@ -10,7 +10,13 @@ import { asString } from './frontmatter.ts';
 import { toolPrefix, withoutTaken } from './mcp.ts';
 import { readOptions } from './options.ts';
 import { isDynamic, render, runShell, type Shell } from './render.ts';
-import type { BridgedPlugin, CommandDef, Rule, SkillDef } from './types.ts';
+import type {
+    BridgedPlugin,
+    CommandDef,
+    Discovery,
+    Rule,
+    SkillDef,
+} from './types.ts';
 import { substitute } from './variables.ts';
 
 type Context = Plugin.Context;
@@ -88,8 +94,11 @@ const plugin: Plugin.Plugin = {
         let configured: string[] = [];
         // All that were ever there: a server goes on for a while after its plugin was turned off.
         const bridged = new Set<string>();
+        // Agents that are gone from their plugin, or with it: a session can go on with one.
+        let former: BridgedPlugin[] = [];
         const agents = await limitAgents(ctx, (running) => {
-            const { plugins, off } = current;
+            const { plugins } = current;
+            const off = [...current.off, ...former];
             const kept = withoutTaken(plugins, configured);
             for (const { mcpServers } of kept)
                 for (const { id } of mcpServers) bridged.add(id);
@@ -124,6 +133,11 @@ const plugin: Plugin.Plugin = {
             const next = discover(projectDirs, options);
             follow(next.watched);
             if (isDeepStrictEqual(next, current)) return;
+            former = withoutAgentsOf(next, [
+                ...current.plugins,
+                ...current.off,
+                ...former,
+            ]);
             current = next;
             // At once: reloading the servers waits for the slowest of them.
             agents.limit();
@@ -131,7 +145,7 @@ const plugin: Plugin.Plugin = {
                 ctx.skill.reload(),
                 ctx.command.reload(),
                 ctx.agent.reload(),
-                ctx.mcp.reload().then(agents.follow),
+                ctx.mcp.reload().finally(agents.follow),
             ]);
         };
         const onChange = () =>
@@ -159,6 +173,30 @@ const plugin: Plugin.Plugin = {
 };
 
 export default plugin;
+
+/** What these plugins have in agents that the discovery doesn't know. */
+function withoutAgentsOf(
+    { plugins, off }: Discovery,
+    others: BridgedPlugin[],
+): BridgedPlugin[] {
+    const known = new Set(
+        [...plugins, ...off].flatMap(({ agents, skippedAgents }) =>
+            [...agents, ...skippedAgents].map(({ id }) => id),
+        ),
+    );
+    const isGone = ({ id }: { id: string }) =>
+        !known.has(id) && Boolean(known.add(id));
+    return others
+        .map((plugin) => ({
+            ...plugin,
+            agents: plugin.agents.filter(isGone),
+            skippedAgents: plugin.skippedAgents.filter(isGone),
+            mcpServers: [],
+        }))
+        .filter(({ agents, skippedAgents }) =>
+            Boolean(agents.length + skippedAgents.length),
+        );
+}
 
 interface Agents {
     /** Those to add. */

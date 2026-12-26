@@ -290,6 +290,8 @@ describe('Claude Code', () => {
         'disallowedTools: !!str Bash',
         'disallowedTools:\n  !!str Bash',
         '!!str disallowedTools: Bash',
+        '! disallowedTools: Bash',
+        'disallowedTools: ! Bash',
         String.raw`"disallowed\x54ools": Bash`,
     ])('skips one it would have to repair, and reads otherwise: %j', (rest) => {
         x(rest);
