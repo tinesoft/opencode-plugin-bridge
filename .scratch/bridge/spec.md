@@ -1,6 +1,6 @@
 # Bridge Claude Code and Copilot CLI plugins into opencode v2
 
-**Status:** needs-info. Stage 1 is built. Stage 2 waits for the open questions under Further Notes; then this becomes `ready-for-agent`.
+**Status:** needs-info. Stage 1 is built. MCP servers (ticket 01) are ready to build. Agents and hooks wait for the open questions under Further Notes.
 
 ## Problem Statement
 
@@ -79,6 +79,7 @@ Hooks
 - An MCP server's id is `plugin:server`. opencode turns `:` into `_` in tool names, so the model sees `plugin_server_tool`.
 - A plugin's server whose tool prefix equals that of another server is skipped, with the reason in `list`.
 - The bridge never reads a harness's credential store (ADR 0004). The user gives a sensitive `user_config` value in the bridge's `userConfig` option, by plugin key; opencode's `{env:VAR}` keeps it out of the config file. A server that lacks one is skipped, and `list` names the missing value.
+- A remote server whose headers come from a command (`headersHelper`) is skipped, with the reason in `list`. opencode takes fixed headers only, and a token fetched once would expire in the middle of a session.
 - MIT-licensed code of other bridges may be reused, with attribution.
 - The bridge is a public npm package.
 
@@ -107,7 +108,6 @@ Stages: skills and commands (done), MCP servers and agents (tickets 01 and 02), 
 
 Open questions:
 
-- MCP servers: what to do with a remote server whose headers come from a command (`headersHelper`).
 - Agents: what becomes of a `model` alias, and of an unknown tool name.
 - Hooks: whether a hook that can't run or times out blocks the tool call. The answer gets an ADR.
 
