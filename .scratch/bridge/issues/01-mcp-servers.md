@@ -4,24 +4,24 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A stdio server of a Claude Code plugin and one of a Copilot CLI plugin each answer a tool call in opencode, end to end
-- [ ] Remote servers are registered with their URL and headers
-- [ ] Servers are found wherever each harness looks: its MCP files, the manifest and the marketplace entry, and the Agent Plugins layout
-- [ ] Path variables, environment variables and `${VAR:-default}` are filled in as each harness does, and the server gets the environment variables its harness sets
-- [ ] A server's id is `plugin:server`
-- [ ] A server the user configured in opencode keeps its definition
-- [ ] A server whose tool prefix equals another server's is skipped, with a reason
-- [ ] A remote server with a `headersHelper` is skipped, with a reason, and its command never runs
-- [ ] A sensitive `user_config` value comes from the `userConfig` option, by plugin key, and `{env:VAR}` works there, end to end
-- [ ] A server that lacks a sensitive value is skipped, and `list` names the missing one
-- [ ] A sensitive value never appears in `list`, in a skill or in a command
-- [ ] The bridge never opens a harness's credential store (ADR 0004)
-- [ ] Disabling a plugin in its harness stops its servers, without a restart
-- [ ] A repository can't start a server of a plugin that the user didn't enable (ADR 0002)
-- [ ] `mcp: false` starts none
-- [ ] MCP servers leave the README's "Not yet" row and `list`'s "not carried over"
+- [x] A stdio server of a Claude Code plugin and one of a Copilot CLI plugin each answer a tool call in opencode, end to end
+- [x] Remote servers are registered with their URL and headers
+- [x] Servers are found wherever each harness looks: its MCP files, the manifest and the marketplace entry, and the Agent Plugins layout
+- [x] Path variables, environment variables and `${VAR:-default}` are filled in as each harness does, and the server gets the environment variables its harness sets
+- [x] A server's id is `plugin:server`
+- [x] A server the user configured in opencode keeps its definition
+- [x] A server whose tool prefix equals another server's is skipped, with a reason
+- [x] A remote server with a `headersHelper` is skipped, with a reason, and its command never runs
+- [x] A sensitive `user_config` value comes from the `userConfig` option, by plugin key, and `{env:VAR}` works there, end to end
+- [x] A server that lacks a sensitive value is skipped, and `list` names the missing one
+- [x] A sensitive value never appears in `list`, in a skill or in a command
+- [x] The bridge never opens a harness's credential store (ADR 0004)
+- [x] Disabling a plugin in its harness stops its servers, without a restart
+- [x] A repository can't start a server of a plugin that the user didn't enable (ADR 0002)
+- [x] `mcp: false` starts none
+- [x] MCP servers leave the README's "Not yet" row and `list`'s "not carried over"
 
 ## Comments
 
@@ -33,10 +33,30 @@ Decided: a remote server whose headers come from a command (`headersHelper`) is 
 
 `list` reads the config itself, so it sees `{env:VAR}` as text: it must count that as given and never print it.
 
-Copilot CLI 1.0.129, observed in real sessions with a stub model:
+For later tickets: `Loaded.declared` holds what a plugin declares, `resolveServers` (`src/mcp.ts`) makes it ready to start, `withoutTaken` removes collisions, and `Rig` (`e2e/rig.ts`) takes extra environment variables, opencode config and a `done` callback that keeps a harness session open.
 
-- A server starts in its plugin's directory.
-- A legacy plugin's server gets the plugin root under its three names, both as `${...}` in arguments and environment values and as environment variables. The data directory isn't filled in. `${VAR:-default}` is.
-- An Agent Plugin's server gets root and data under all names as environment variables. In arguments only `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` are filled in; the aliases and `${VAR:-default}` stay as text, although the docs promise the data aliases.
+Decided while building, from what the CLIs do:
 
-opencode's own config step leaves a server alone when that name is already registered. So a plugin's definition could win over the user's: check the order end to end.
+- Claude Code's `deniedMcpServers` and `allowedMcpServers`, and Copilot CLI's `disabledMcpServers`, count. In Claude Code a plugin's server is `plugin:<plugin>:<server>` in the deny list, and only a command or URL allows one.
+- Skipped, with a reason: SSE and WebSocket servers (opencode has neither), and a Copilot CLI server limited to some of its `tools`, since opencode would offer them all.
+- One server is turned off or changed by configuring its id in opencode.
+
+Claude Code 2.1.358, observed in real sessions:
+
+- A server starts in the project directory. Its `cwd` is ignored.
+- `.mcp.json` and the manifest's `mcpServers` are merged, and the manifest wins. The marketplace entry counts only without a manifest.
+- A variable without a value stays as text; an empty one counts as set. A declared option nobody set is empty. A server that names an option its plugin doesn't declare is left out, if the plugin declares others.
+
+Copilot CLI 1.0.129, observed in real sessions:
+
+- A server starts in its plugin's directory, unless it sets `cwd`.
+- Only the first place with servers counts: `.mcp.json`, `.github/mcp.json`, the manifest, the marketplace entry.
+- Legacy plugins get the plugin root under three names, `${VAR:-default}` and `$VAR`. A value in `env` that is just a variable's name becomes that variable's value.
+- An Agent Plugin gets root and data under all names as environment variables. In arguments only `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` are filled in; the URL and headers stay as written. A command is a bare name or a `./` path.
+
+Known limits:
+
+- The bridge doesn't create a plugin's data directory, because it never writes to a store.
+- A server switched off with `/mcp` in Claude Code still starts here.
+- For a Copilot CLI plugin that isn't in a local marketplace, servers written only in the marketplace entry aren't found.
+- Not tested end to end: Claude Code's allow list, managed settings (unit tests only) and OAuth.

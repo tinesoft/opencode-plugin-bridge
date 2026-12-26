@@ -21,7 +21,7 @@ A plugin's id in its harness's `enabledPlugins`, `name@marketplace`.
 _Avoid_: Id (that is a component's)
 
 **Component**:
-A part of a plugin: a skill, a command, and later an agent, an MCP server or a hook.
+A part of a plugin: a skill, a command or an MCP server, and later an agent or a hook.
 
 **Id**:
 What the host calls a component: `plugin:component`.
@@ -32,6 +32,10 @@ A plugin of a local marketplace, which its harness reads in place rather than fr
 **Start**:
 What the user does to a skill or command, with `/` or `@`. The model **loads** a skill.
 _Avoid_: Invoke, trigger, activate
+
+**Sensitive value**:
+An option of a plugin that its harness keeps apart as a secret, such as a token. The user gives it to the bridge.
+_Avoid_: Credential (that is the harness's own sign-in)
 
 **Skipped**:
 Found, and left out for a reason that `list` shows.

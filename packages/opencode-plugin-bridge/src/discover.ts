@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { discoverClaude } from './claude.ts';
 import { discoverCopilot } from './copilot.ts';
+import { withoutTaken } from './mcp.ts';
 import { DEFAULTS, type Options } from './options.ts';
 import type { BridgedPlugin, Discovery, Harness, Machine } from './types.ts';
 
@@ -15,7 +16,9 @@ export function discover(
     machine: Machine = thisMachine(),
 ): Discovery {
     const found = [
-        ...(options.claude ? [discoverClaude(machine, projectDirs)] : []),
+        ...(options.claude
+            ? [discoverClaude(machine, projectDirs, options)]
+            : []),
         ...(options.copilot ? [discoverCopilot(machine, projectDirs)] : []),
     ];
     const result: Discovery = {
@@ -42,8 +45,11 @@ export function discover(
             ...plugin,
             skills: options.skills ? plugin.skills : [],
             commands: options.commands ? plugin.commands : [],
+            mcpServers: options.mcp ? plugin.mcpServers : [],
+            skippedServers: options.mcp ? plugin.skippedServers : [],
         });
     }
+    result.plugins = withoutTaken(result.plugins);
     return result;
 }
 

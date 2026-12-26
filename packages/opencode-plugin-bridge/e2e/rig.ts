@@ -29,7 +29,8 @@ interface ModelRequest {
     tools?: unknown[];
 }
 
-/** An OpenAI-compatible model that records requests. `CALL <id>` makes it use the skill tool. */
+/** An OpenAI-compatible model that records requests. `CALL <id>` makes it use the skill tool, and
+ * `RUN <code>` the execute tool, through which opencode offers MCP tools. */
 class StubModel {
     readonly requests: ModelRequest[] = [];
     private readonly server: Server = createServer((request, response) => {
@@ -39,10 +40,10 @@ class StubModel {
             const parsed = JSON.parse(body) as ModelRequest;
             this.requests.push(parsed);
             const last = parsed.messages.at(-1);
-            const id = /CALL ([\w:-]+)/.exec(
-                JSON.stringify(last?.content),
-            )?.[1];
-            const call = parsed.tools && last?.role === 'user' && id;
+            const text = JSON.stringify(last?.content);
+            const id = /CALL ([\w:-]+)/.exec(text)?.[1];
+            const code = /RUN ([^"\\]+)/.exec(text)?.[1];
+            const call = parsed.tools && last?.role === 'user' && (id ?? code);
             const delta = call
                 ? {
                       tool_calls: [
@@ -51,8 +52,10 @@ class StubModel {
                               id: 'call_1',
                               type: 'function',
                               function: {
-                                  name: 'skill',
-                                  arguments: JSON.stringify({ id }),
+                                  name: id ? 'skill' : 'execute',
+                                  arguments: JSON.stringify(
+                                      id ? { id } : { code },
+                                  ),
                               },
                           },
                       ],
@@ -109,7 +112,8 @@ export class Rig {
     private url = '';
     private password = '';
 
-    constructor() {
+    /** `extra` is added to the environment of every CLI. */
+    constructor(extra: NodeJS.ProcessEnv = {}) {
         const home = path.join(this.root, 'home');
         this.env = {
             PATH: process.env.PATH,
@@ -117,6 +121,7 @@ export class Rig {
             DISABLE_AUTOUPDATER: '1',
             CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
             COPILOT_AUTO_UPDATE: 'false',
+            ...extra,
         };
         for (const directory of [home, this.project])
             mkdirSync(directory, { recursive: true });
@@ -148,8 +153,12 @@ export class Rig {
         return stdout;
     }
 
-    /** What Claude Code itself lists at the start of a session. It never reaches a model. */
-    async claudeInit(): Promise<{
+    /**
+     * What Claude Code itself lists at the start of a session. It never reaches a model. The session
+     * goes on until `done`.
+     */
+    async claudeInit(done?: () => Promise<unknown>): Promise<{
+        mcp_servers: { name: string }[];
         skills: string[];
         slash_commands: string[];
     }> {
@@ -162,6 +171,7 @@ export class Rig {
                     ...this.env,
                     ANTHROPIC_API_KEY: 'sk-ant-not-a-key',
                     ANTHROPIC_BASE_URL: 'http://127.0.0.1:9',
+                    STARTED_BY: 'claude',
                 },
                 stdio: ['ignore', 'pipe', 'ignore'],
                 detached: true,
@@ -175,7 +185,10 @@ export class Rig {
                     .split('\n')
                     .slice(0, -1)
                     .find((line) => line.includes('"subtype":"init"'));
-                if (init) return JSON.parse(init);
+                if (init) {
+                    await done?.();
+                    return JSON.parse(init);
+                }
             }
         } finally {
             stopGroup(child);
@@ -191,6 +204,7 @@ export class Rig {
             COPILOT_PROVIDER_BASE_URL: this.modelUrl,
             COPILOT_PROVIDER_API_KEY: 'x',
             COPILOT_MODEL: 'gpt-4.1',
+            STARTED_BY: 'copilot',
         };
     }
 
@@ -205,8 +219,14 @@ export class Rig {
         return JSON.stringify(this.model.requests.slice(before));
     }
 
-    /** Types a slash command in a real Copilot session, and returns the message its model got. */
-    async copilotSlash(text: string): Promise<string> {
+    /**
+     * Types a slash command in a real Copilot session, and returns the message its model got. The
+     * session goes on until `done`.
+     */
+    async copilotSlash(
+        text: string,
+        done?: () => Promise<unknown>,
+    ): Promise<string> {
         const child = spawn(
             path.join(BIN, 'copilot'),
             ['--acp', '--allow-all-tools'],
@@ -251,6 +271,7 @@ export class Rig {
                 sessionId: session.result?.sessionId,
                 prompt: [{ type: 'text', text }],
             });
+            await done?.();
         } finally {
             stopGroup(child);
         }
@@ -261,7 +282,10 @@ export class Rig {
         );
     }
 
-    async startOpencode(plugin = PACKAGE): Promise<void> {
+    async startOpencode(
+        plugin: string | object = PACKAGE,
+        config: object = {},
+    ): Promise<void> {
         this.modelUrl = `http://127.0.0.1:${await this.model.start()}/v1`;
         this.write('home/.config/opencode/opencode.json', {
             plugins: [plugin],
@@ -277,13 +301,14 @@ export class Rig {
                 },
             },
             model: 'stub/m',
+            ...config,
         });
         const child = spawn(
             path.join(BIN, 'opencode'),
             ['serve', '--port', '0', '--print-logs'],
             {
                 cwd: this.project,
-                env: this.env,
+                env: { ...this.env, STARTED_BY: 'opencode' },
                 detached: true,
             },
         );

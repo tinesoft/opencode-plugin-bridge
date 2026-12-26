@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Use the plugins you installed with Claude Code and GitHub Copilot CLI in
-[opencode](https://opencode.ai) v2. Their skills and commands show up as if they were opencode's own.
+[opencode](https://opencode.ai) v2. Their skills, commands and MCP servers show up as if they were opencode's own.
 
 - **Nothing to install twice.** The bridge reads plugins where Claude Code and Copilot CLI keep them.
   It copies nothing and never writes to their folders.
@@ -38,6 +38,8 @@ Everything is named `plugin:name`, as in Claude Code:
 | `/my-plugin:deploy staging`             | Runs a command of the plugin                               |
 | Nothing                                 | The model picks a skill when its description fits the task |
 
+The MCP servers of your enabled plugins start with opencode, and the model can call their tools.
+
 To see what is available, where it comes from and why something is missing:
 
 ```sh
@@ -57,16 +59,43 @@ npx opencode-plugin-bridge list
 }
 ```
 
-| Option     | Default | What it does                                                                              |
-| ---------- | ------- | ----------------------------------------------------------------------------------------- |
-| `claude`   | `true`  | Load Claude Code plugins                                                                  |
-| `copilot`  | `true`  | Load Copilot CLI plugins                                                                  |
-| `skills`   | `true`  | Load skills                                                                               |
-| `commands` | `true`  | Load the plugins' commands. Skills keep their `/` form                                    |
-| `shell`    | `true`  | Run the shell commands a Claude Code skill or command embeds (see [Security](#security))  |
-| `disable`  | `[]`    | Plugins to leave out: `name`, `name@marketplace`, or either after `claude:` or `copilot:` |
+| Option       | Default | What it does                                                                              |
+| ------------ | ------- | ----------------------------------------------------------------------------------------- |
+| `claude`     | `true`  | Load Claude Code plugins                                                                  |
+| `copilot`    | `true`  | Load Copilot CLI plugins                                                                  |
+| `skills`     | `true`  | Load skills                                                                               |
+| `commands`   | `true`  | Load the plugins' commands. Skills keep their `/` form                                    |
+| `mcp`        | `true`  | Start the plugins' MCP servers                                                            |
+| `shell`      | `true`  | Run the shell commands a Claude Code skill or command embeds (see [Security](#security))  |
+| `disable`    | `[]`    | Plugins to leave out: `name`, `name@marketplace`, or either after `claude:` or `copilot:` |
+| `userConfig` | `{}`    | Sensitive plugin options, such as tokens (see below)                                      |
 
 An unknown option or a wrong type is an error, so a misspelt switch never leaves something on.
+
+### Secrets
+
+Some MCP servers need a token that you gave to Claude Code. The bridge never opens the file where Claude
+Code keeps it, since your sign-in is there too. Give the token to the bridge once, under the plugin's
+`name@marketplace`:
+
+```json
+"options": {
+    "userConfig": { "github@my-marketplace": { "token": "{env:GITHUB_TOKEN}" } }
+}
+```
+
+opencode replaces `{env:GITHUB_TOKEN}` with that environment variable. Until the value is there, the
+server is skipped, and `list` names what is missing. Options that are not sensitive need no such step.
+
+### One server
+
+To turn off or change a single server, configure one with its name in opencode. Yours always wins:
+
+```json
+"mcp": {
+    "servers": { "some-plugin:server": { "type": "local", "command": ["none"], "disabled": true } }
+}
+```
 
 ## What is supported
 
@@ -80,7 +109,9 @@ An unknown option or a wrong type is an error, so a misspelt switch never leaves
 | `${user_config.KEY}`                                 | Yes, except sensitive values                   | No                                                 |
 | `disable-model-invocation`                           | Yes                                            | Yes                                                |
 | `user-invocable: false`                              | No `/` form. opencode still offers it with `@` | Same                                               |
-| Agents, MCP servers, hooks                           | Not yet                                        | Not yet                                            |
+| Local MCP servers                                    | Yes                                            | Yes                                                |
+| Remote MCP servers                                   | HTTP only                                      | HTTP only                                          |
+| Agents, hooks                                        | Not yet                                        | Not yet                                            |
 
 Good to know:
 
@@ -89,6 +120,10 @@ Good to know:
 - `allowed-tools`, `model` and similar frontmatter is ignored, and skills that name Claude Code's tools
   are not rewritten.
 - Embedded shell with `shell: powershell` runs in `pwsh`, or in Windows' own `powershell` without it.
+- opencode has no support for MCP servers over SSE or WebSocket, or whose headers come from a command
+  (`headersHelper`). They are skipped, and so is a server that Copilot CLI limits to some of its `tools`.
+- Claude Code's `deniedMcpServers` and `allowedMcpServers` and Copilot CLI's `disabledMcpServers` count here
+  too. A server you turned off with `/mcp` in Claude Code does not: use `mcp.servers` as above.
 - A plugin installed in both tools is loaded once, from Claude Code.
 - Plugins synced from claude.ai, session-only plugins (`--plugin-dir`) and VS Code's own agent plugins
   are not read. Neither is Claude Code policy delivered by MDM or a server, only
@@ -105,6 +140,8 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
 - **Embedded shell runs only when you start it.** Typing `/plugin:name` runs the `` !`command` ``
   parts of that Claude Code skill or command, as Claude Code does. They run as you, **without an
   opencode permission prompt**. Set `"shell": false` to keep them as text.
+- **MCP servers start by themselves**, as in the tool you installed the plugin with. They are programs that
+  run as you. Set `"mcp": false` to start none.
 - What you type after the slash is quoted, and never becomes a command.
 - Paths in a manifest may not lead outside the plugin.
 

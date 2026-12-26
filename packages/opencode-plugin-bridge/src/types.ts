@@ -25,6 +25,39 @@ export interface CommandDef {
     frontmatter: Record<string, unknown>;
 }
 
+/** An MCP server as opencode configures one. */
+export type McpConfig =
+    | {
+          type: 'local';
+          command: string[];
+          cwd?: string;
+          environment: Record<string, string>;
+      }
+    | {
+          type: 'remote';
+          url: string;
+          headers?: Record<string, string>;
+          oauth?: {
+              client_id?: string;
+              callback_port?: number;
+              scope?: string;
+              auth_server_metadata_url?: string;
+          };
+      };
+
+export interface McpServerDef {
+    /** What opencode calls it: `<plugin>:<server>`. */
+    id: string;
+    /** Ready to start, so it can hold secrets: never print it. */
+    config: McpConfig;
+}
+
+/** An MCP server the bridge found and left out, and why. */
+export interface SkippedServer {
+    id: string;
+    reason: string;
+}
+
 /** The skills and commands found in one plugin directory. */
 export interface Components {
     /** The plugin's own name, which prefixes every skill and command. */
@@ -37,7 +70,7 @@ export interface Components {
     issues: string[];
 }
 
-/** A plugin whose skills and commands are available in opencode. */
+/** A plugin whose components are available in opencode. */
 export interface BridgedPlugin extends Components {
     harness: Harness;
     /** The id its harness uses in `enabledPlugins`: `<plugin>@<marketplace>`. */
@@ -48,6 +81,8 @@ export interface BridgedPlugin extends Components {
     dataDir: string;
     /** Saved, non-sensitive `userConfig` values. */
     userConfig: Record<string, unknown>;
+    mcpServers: McpServerDef[];
+    skippedServers: SkippedServer[];
 }
 
 /** A plugin the bridge found and left out, and why. */

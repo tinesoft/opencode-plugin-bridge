@@ -106,7 +106,6 @@ describe('names and components', () => {
         expect(home.discover().plugins[0]?.notCarriedOver).toEqual([
             'agents',
             'hooks',
-            'MCP servers',
         ]);
     });
 });

@@ -1,6 +1,6 @@
 # Bridge Claude Code and Copilot CLI plugins into opencode v2
 
-**Status:** needs-info. Stage 1 is built. MCP servers (ticket 01) are ready to build. Agents and hooks wait for the open questions under Further Notes.
+**Status:** needs-info. Stage 1 is built. MCP servers (ticket 01) are built. Agents and hooks wait for the open questions under Further Notes.
 
 ## Problem Statement
 
@@ -80,6 +80,11 @@ Hooks
 - A plugin's server whose tool prefix equals that of another server is skipped, with the reason in `list`.
 - The bridge never reads a harness's credential store (ADR 0004). The user gives a sensitive `user_config` value in the bridge's `userConfig` option, by plugin key; opencode's `{env:VAR}` keeps it out of the config file. A server that lacks one is skipped, and `list` names the missing value.
 - A remote server whose headers come from a command (`headersHelper`) is skipped, with the reason in `list`. opencode takes fixed headers only, and a token fetched once would expire in the middle of a session.
+- A server is started as its harness starts it: same command, directory and variables. Claude Code always uses the project's directory, Copilot CLI the plugin's.
+- A server that opencode can't run is skipped: one over SSE or WebSocket. So is one its plugin limits to some of its tools (`tools`), since opencode would offer them all.
+- Claude Code's `deniedMcpServers` and `allowedMcpServers` and Copilot CLI's `disabledMcpServers` count, managed settings included. A repository's lists can only take servers away.
+- A server switched off with `/mcp` in Claude Code isn't followed: that lives in `~/.claude.json`, which can hold an API key (ADR 0004).
+- The user turns off or changes one server by configuring its id in opencode.
 - MIT-licensed code of other bridges may be reused, with attribution.
 - The bridge is a public npm package.
 
@@ -104,7 +109,7 @@ Hooks
 
 ## Further Notes
 
-Stages: skills and commands (done), MCP servers and agents (tickets 01 and 02), hooks (ticket 03).
+Stages: skills and commands (done), MCP servers (ticket 01, done), agents (ticket 02), hooks (ticket 03).
 
 Open questions:
 

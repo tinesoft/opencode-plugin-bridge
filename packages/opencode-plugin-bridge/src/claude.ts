@@ -10,6 +10,9 @@ import {
 } from './files.ts';
 import { asBoolean, isRecord } from './frontmatter.ts';
 import { localSource, openMarketplace } from './marketplace.ts';
+import { resolveServers } from './mcp.ts';
+import { DEFAULTS, type Options } from './options.ts';
+import { mcpPolicy } from './policy.ts';
 import type { BridgedPlugin, Discovery, Machine } from './types.ts';
 
 const MARKETPLACE = ['.claude-plugin/marketplace.json'];
@@ -24,6 +27,7 @@ const MARKETPLACE = ['.claude-plugin/marketplace.json'];
 export function discoverClaude(
     machine: Machine,
     projectDirs: string[],
+    options: Options = DEFAULTS,
 ): Discovery {
     const { env, home } = machine;
     const config = env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
@@ -42,14 +46,23 @@ export function discoverClaude(
     const userSettings = read(path.join(config, 'settings.json'));
     const user = record(userSettings.enabledPlugins);
     const repo: Record<string, unknown> = {};
+    const repoSettings: Record<string, unknown>[] = [];
     for (const name of ['settings.json', 'settings.local.json'])
         for (const directory of projectDirs) {
             // At home, the "project" file is the user's own settings file.
             const file = path.join(directory, '.claude', name);
-            if (real(file) !== real(path.join(config, 'settings.json')))
-                Object.assign(repo, read(file).enabledPlugins);
+            if (real(file) === real(path.join(config, 'settings.json')))
+                continue;
+            const settings = read(file);
+            repoSettings.push(settings);
+            Object.assign(repo, settings.enabledPlugins);
         }
-    const managed = managedPlugins(machine, read);
+    const managedSettings = readManaged(machine, read);
+    const managed: Record<string, unknown> = Object.assign(
+        {},
+        ...managedSettings.map((settings) => settings.enabledPlugins),
+    );
+    const policy = mcpPolicy([userSettings, ...managedSettings], repoSettings);
 
     const result: Discovery = { plugins: [], skipped: [], watched };
     const keys = new Set([
@@ -133,8 +146,16 @@ export function discoverClaude(
             skip('disabled by default, and you have not enabled it');
             continue;
         }
-        result.plugins.push({
-            harness: 'claude',
+        const { declared, ...components } = loadClaudePlugin(
+            root,
+            name,
+            entry,
+            live && marketplace && contains(marketplace.root, root)
+                ? marketplace.root
+                : root,
+        );
+        const plugin = {
+            ...components,
             key,
             root,
             dataDir: path.join(
@@ -143,14 +164,27 @@ export function discoverClaude(
                 key.replace(/[^A-Za-z0-9_-]/g, '-'),
             ),
             userConfig: savedConfig(userSettings, key, manifest),
-            ...loadClaudePlugin(
-                root,
-                name,
-                entry,
-                live && marketplace && contains(marketplace.root, root)
-                    ? marketplace.root
-                    : root,
-            ),
+        };
+        const sensitive = Object.entries(record(manifest.userConfig))
+            .filter(([, spec]) => record(spec).sensitive === true)
+            .map(([field]) => field);
+        const secrets = record(options.userConfig[key]);
+        for (const field of Object.keys(secrets))
+            if (!sensitive.includes(field))
+                plugin.issues.push(
+                    `the bridge option userConfig has "${field}", which is not a sensitive value of this plugin`,
+                );
+        result.plugins.push({
+            harness: 'claude',
+            ...plugin,
+            ...resolveServers(plugin, declared, {
+                env,
+                projectDir: projectDirs.at(-1) ?? '',
+                sensitive,
+                secrets,
+                blocked: (server, config) =>
+                    policy(`plugin:${plugin.name}:${server}`, config),
+            }),
         });
     }
     return result;
@@ -162,17 +196,20 @@ function marketplaceEntry(value: unknown): MarketplaceEntry {
     return {
         ...(entry.skills === undefined ? {} : { skills: entry.skills }),
         ...(entry.commands === undefined ? {} : { commands: entry.commands }),
+        ...(entry.mcpServers === undefined
+            ? {}
+            : { mcpServers: entry.mcpServers }),
         ...(entry.strict === false ? { strict: false } : {}),
         isMarketplaceRoot:
             typeof source === 'string' && path.normalize(`${source}/`) === './',
     };
 }
 
-/** `enabledPlugins` from the managed settings files. Policy delivered any other way isn't visible here. */
-function managedPlugins(
+/** The managed settings files. Policy delivered any other way isn't visible here. */
+function readManaged(
     { platform, env }: Machine,
     read: (file: string) => Record<string, unknown>,
-): Record<string, unknown> {
+): Record<string, unknown>[] {
     const directory =
         env.OPENCODE_PLUGIN_BRIDGE_MANAGED_DIR ??
         (platform === 'darwin'
@@ -187,7 +224,7 @@ function managedPlugins(
             .filter((name) => name.endsWith('.json'))
             .map((name) => path.join(dropIns, name)),
     ];
-    return Object.assign({}, ...files.map((file) => read(file).enabledPlugins));
+    return files.map(read);
 }
 
 /** Saved options over the manifest's defaults. Sensitive ones are left out: they never reach text. */

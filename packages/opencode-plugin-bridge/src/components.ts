@@ -10,6 +10,7 @@ import {
     record,
 } from './files.ts';
 import { asBoolean, asString, isRecord, parseMarkdown } from './frontmatter.ts';
+import type { DeclaredServers } from './mcp.ts';
 import type { CommandDef, Components, SkillDef } from './types.ts';
 
 /** What a marketplace says about a plugin, on top of the plugin's own manifest. */
@@ -20,6 +21,12 @@ export interface MarketplaceEntry {
     name?: unknown;
     skills?: unknown;
     commands?: unknown;
+    mcpServers?: unknown;
+}
+
+/** A plugin's files, before its MCP servers are made ready to start. */
+export interface Loaded extends Components {
+    declared: DeclaredServers;
 }
 
 interface Target {
@@ -43,7 +50,7 @@ export function loadClaudePlugin(
     fallbackName: string,
     entry: MarketplaceEntry = {},
     boundary = root,
-): Components {
+): Loaded {
     const manifestFile = path.join(root, '.claude-plugin', 'plugin.json');
     const own = readObject(manifestFile);
     const target = createTarget(
@@ -60,7 +67,7 @@ export function loadClaudePlugin(
         (entry.skills !== undefined || entry.commands !== undefined);
     if (conflict) {
         target.issues.push('plugin.json and the marketplace entry conflict');
-        return finish(target, own);
+        return finish(target, own, { rules: 'claude', servers: {} });
     }
 
     const defaultSkills = path.join(root, 'skills');
@@ -80,7 +87,18 @@ export function loadClaudePlugin(
     if (commands.length === 0)
         commandsIn(target, path.join(root, 'commands'), true);
     for (const item of commands) declaredCommands(target, item);
-    return finish(target, own);
+
+    // Without a manifest, the marketplace entry takes its place.
+    const servers = [
+        defaultServers(target, '.mcp.json') ?? {},
+        ...list((own ?? entry).mcpServers).map((item) =>
+            declaredServers(target, item),
+        ),
+    ];
+    return finish(target, own, {
+        rules: 'claude',
+        servers: Object.assign({}, ...servers),
+    });
 }
 
 const COPILOT_MANIFESTS = [
@@ -98,8 +116,9 @@ const COPILOT_MANIFESTS = [
 export function loadCopilotPlugin(
     root: string,
     fallbackName: string,
+    entry: MarketplaceEntry = {},
     boundary = root,
-): Components {
+): Loaded {
     const standard = readObject(path.join(root, 'plugin.json'));
     if (
         /^https:\/\/agent-plugins\.org\/schemas\/1\./.test(
@@ -126,7 +145,12 @@ export function loadCopilotPlugin(
             path.join(root, 'com.github.copilot', 'commands'),
             false,
         );
-        return finish(target, undefined, 'com.github.copilot');
+        return finish(
+            target,
+            undefined,
+            { rules: 'standard', servers: standardServers(target) },
+            'com.github.copilot',
+        );
     }
 
     const file = COPILOT_MANIFESTS.map((name) => path.join(root, name)).find(
@@ -158,7 +182,14 @@ export function loadCopilotPlugin(
             addCommandFile(target, found, [stem(found)]);
         else if (found) commandsIn(target, found, false);
     }
-    return finish(target, own);
+
+    // Copilot CLI takes the first place that has servers, and ignores the others.
+    const declared = own?.mcpServers ?? entry.mcpServers;
+    const servers =
+        defaultServers(target, '.mcp.json') ??
+        defaultServers(target, '.github/mcp.json') ??
+        (declared === undefined ? {} : declaredServers(target, declared));
+    return finish(target, own, { rules: 'copilot', servers });
 }
 
 function createTarget(root: string, boundary: string, name: string): Target {
@@ -175,18 +206,12 @@ function createTarget(root: string, boundary: string, name: string): Target {
 function finish(
     target: Target,
     manifest: Record<string, unknown> | undefined,
+    declared: DeclaredServers,
     base = '.',
-): Components {
+): Loaded {
     const parts: [name: string, field: string, ...files: string[]][] = [
         ['agents', 'agents', 'agents'],
         ['hooks', 'hooks', 'hooks/hooks.json', 'hooks.json'],
-        [
-            'MCP servers',
-            'mcpServers',
-            '.mcp.json',
-            'mcp.json',
-            '.github/mcp.json',
-        ],
         [
             'LSP servers',
             'lspServers',
@@ -213,7 +238,47 @@ function finish(
             )
             .map(([name]) => name),
         issues: target.issues,
+        declared,
     };
+}
+
+/** The servers of an MCP file in its usual place. Undefined when there is no such file. */
+function defaultServers(
+    target: Target,
+    name: string,
+): Record<string, unknown> | undefined {
+    const file = path.join(target.root, name);
+    if (!isFile(file)) return undefined;
+    if (contains(target.boundary, file)) return serversIn(target, file);
+    target.issues.push(`${name} leads outside the plugin`);
+    return {};
+}
+
+/** The servers a manifest or marketplace entry gives: themselves, or the path of an MCP file. */
+function declaredServers(
+    target: Target,
+    value: unknown,
+): Record<string, unknown> {
+    if (isRecord(value)) return value;
+    const file = inside(target, value, 'mcpServers');
+    return file === undefined ? {} : serversIn(target, file);
+}
+
+/** Reads `{ "mcpServers": {...} }`, or the servers without that key around them. */
+function serversIn(target: Target, file: string): Record<string, unknown> {
+    const content = readObject(file);
+    if (!content) target.issues.push(`${file} is not a valid MCP file`);
+    return record(content?.mcpServers ?? content);
+}
+
+/** The Agent Plugins standard has one place, and wants its schema named there. */
+function standardServers(target: Target): Record<string, unknown> {
+    const servers = defaultServers(target, 'mcp.json');
+    if (servers === undefined) return {};
+    const { $schema } = record(readObject(path.join(target.root, 'mcp.json')));
+    if (typeof $schema === 'string') return servers;
+    target.issues.push('mcp.json has no "$schema"');
+    return {};
 }
 
 function list(value: unknown): unknown[] {

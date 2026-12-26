@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Plugin } from '@opencode/plugin';
 import { discover } from './discover.ts';
 import { asString } from './frontmatter.ts';
+import { withoutTaken } from './mcp.ts';
 import { readOptions } from './options.ts';
 import { isDynamic, render, runShell, type Shell } from './render.ts';
 import type { BridgedPlugin, CommandDef, SkillDef } from './types.ts';
@@ -74,6 +75,14 @@ const plugin: Plugin.Plugin = {
             }
         });
 
+        await ctx.mcp.transform((editor) => {
+            // The user's own servers are there already, and keep their definition.
+            const configured = editor.list().map(([name]) => name);
+            for (const owner of withoutTaken(current.plugins, configured))
+                for (const { id, config } of owner.mcpServers)
+                    editor.set(id, config);
+        });
+
         // watchFile polls, which also covers a file that doesn't exist yet and one that is replaced
         // rather than written to, on every platform.
         let watched = new Set<string>();
@@ -82,7 +91,11 @@ const plugin: Plugin.Plugin = {
             follow(next.watched);
             if (isDeepStrictEqual(next, current)) return;
             current = next;
-            await Promise.all([ctx.skill.reload(), ctx.command.reload()]);
+            await Promise.all([
+                ctx.skill.reload(),
+                ctx.command.reload(),
+                ctx.mcp.reload(),
+            ]);
         };
         const onChange = () =>
             void refresh().catch((error: unknown) =>

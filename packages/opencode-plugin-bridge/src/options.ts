@@ -7,10 +7,14 @@ export interface Options {
     copilot: boolean;
     skills: boolean;
     commands: boolean;
+    /** Start the plugins' MCP servers. */
+    mcp: boolean;
     /** Run the shell commands a skill or command embeds, when the user starts it. */
     shell: boolean;
     /** Plugins to leave out: `name`, `name@marketplace`, or either after `claude:` or `copilot:`. */
     disable: string[];
+    /** Sensitive `userConfig` values, by plugin key and name (docs/adr/0004). */
+    userConfig: Record<string, Record<string, unknown>>;
 }
 
 export const DEFAULTS: Options = {
@@ -18,8 +22,10 @@ export const DEFAULTS: Options = {
     copilot: true,
     skills: true,
     commands: true,
+    mcp: true,
     shell: true,
     disable: [],
+    userConfig: {},
 };
 
 /**
@@ -40,11 +46,18 @@ export function readOptions(value: unknown): Options {
                     'option "disable" must be a list of plugin names',
                 );
             options.disable = item;
+        } else if (key === 'userConfig') {
+            if (!isRecord(item) || !Object.values(item).every(isValues))
+                throw new Error(
+                    'option "userConfig" must hold, by plugin key, an object of texts, numbers or booleans',
+                );
+            options.userConfig = item as Options['userConfig'];
         } else if (
             key === 'claude' ||
             key === 'copilot' ||
             key === 'skills' ||
             key === 'commands' ||
+            key === 'mcp' ||
             key === 'shell'
         ) {
             if (typeof item !== 'boolean')
@@ -55,4 +68,13 @@ export function readOptions(value: unknown): Options {
         }
     }
     return options;
+}
+
+function isValues(value: unknown): boolean {
+    return (
+        isRecord(value) &&
+        Object.values(value).every((item) =>
+            ['string', 'number', 'boolean'].includes(typeof item),
+        )
+    );
 }

@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { loadCopilotPlugin } from './components.ts';
+import { loadCopilotPlugin, type MarketplaceEntry } from './components.ts';
 import { isDirectory, readObject, record } from './files.ts';
 import { isRecord } from './frontmatter.ts';
 import { localSource, openMarketplace } from './marketplace.ts';
+import { resolveServers } from './mcp.ts';
 import type { Discovery, Machine } from './types.ts';
 
 const MARKETPLACE = [
@@ -40,12 +41,13 @@ export function discoverCopilot(
     const enabled = record(settings.enabledPlugins);
     const { installedPlugins } = read(path.join(store, 'config.json'));
     const repo: Record<string, unknown> = {};
+    const serversOff = [settings.disabledMcpServers];
     for (const name of REPOSITORY_SETTINGS)
-        for (const directory of projectDirs)
-            Object.assign(
-                repo,
-                read(path.join(directory, name)).enabledPlugins,
-            );
+        for (const directory of projectDirs) {
+            const found = read(path.join(directory, name));
+            Object.assign(repo, found.enabledPlugins);
+            serversOff.push(found.disabledMcpServers);
+        }
 
     const result: Discovery = { plugins: [], skipped: [], watched };
     const seen = new Set<string>();
@@ -55,6 +57,7 @@ export function discoverCopilot(
         root: string | undefined,
         on: boolean,
         data: [marketplace: string, plugin: string],
+        entry: MarketplaceEntry = {},
         boundary = root,
     ) => {
         seen.add(key);
@@ -63,13 +66,32 @@ export function discoverCopilot(
         if (!on || repo[key] === false) return skip('disabled in Copilot CLI');
         if (root === undefined) return skip('enabled but not installed');
         if (!isDirectory(root)) return skip(`its files are missing: ${root}`);
-        result.plugins.push({
-            harness: 'copilot',
+        const { declared, ...components } = loadCopilotPlugin(
+            root,
+            name,
+            entry,
+            boundary,
+        );
+        const plugin = {
+            ...components,
             key,
             root,
             dataDir: path.join(store, 'plugin-data', ...data),
             userConfig: {},
-            ...loadCopilotPlugin(root, name, boundary),
+        };
+        result.plugins.push({
+            harness: 'copilot',
+            ...plugin,
+            ...resolveServers(plugin, declared, {
+                env,
+                projectDir: projectDirs.at(-1) ?? '',
+                sensitive: [],
+                secrets: {},
+                blocked: (server) =>
+                    serversOff.flat().includes(server)
+                        ? 'disabled in Copilot CLI'
+                        : undefined,
+            }),
         });
     };
 
@@ -103,15 +125,15 @@ export function discoverCopilot(
             typeof source.path === 'string'
                 ? openMarketplace(source.path, MARKETPLACE)
                 : undefined;
-        const root =
-            marketplace &&
-            localSource(marketplace, marketplace.entries.get(name));
+        const entry = marketplace?.entries.get(name);
+        const root = marketplace && localSource(marketplace, entry);
         add(
             key,
             name,
             root,
             value !== false,
             [market, name],
+            { mcpServers: entry?.mcpServers },
             marketplace?.root ?? root,
         );
     }
