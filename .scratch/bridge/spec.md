@@ -101,6 +101,8 @@ Hooks
 - Tool limits leave opencode's rules for folders outside the project and for `.env` files alone.
 - Of an agent's other fields only `description`, the prompt and `maxTurns` (opencode's `steps`) are carried over. Path variables in the prompt are filled in, as in skills.
 - A hook that can't run or times out before a tool call does what its harness does in that case (ADR 0007).
+- A hook's `allow` never skips an `ask` rule of the user, nor lifts a `deny`.
+- All hook types are carried over: `command`, `http`, `prompt`, `agent` and `mcp_tool`. The portable hooks of Agent Plugins 1.1 come later (ticket 04).
 - MIT-licensed code of other bridges may be reused, with attribution.
 - The bridge is a public npm package.
 
