@@ -1,0 +1,46 @@
+{
+  "name": "opencode-plugin-bridge-workspace",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.10",
+  "description": "Use your installed Claude Code and Copilot CLI plugins in opencode",
+  "author": {
+    "name": "Tine Kondo",
+    "email": "kondotine@gmail.com"
+  },
+  "license": "MIT",
+  "scripts": {
+    "prepare": "husky && git config merge.ff only && git config pull.ff only",
+    "build": "nx run-many -t build",
+    "test": "nx run-many -t test",
+    "e2e": "nx run-many -t e2e",
+    "lint": "nx run-many -t lint",
+    "typecheck": "nx run-many -t typecheck",
+    "format": "nx format",
+    "format:check": "prettier --check .",
+    "migrate": "nx migrate latest",
+    "run-migrations": "nx migrate --run-migrations --if-exists",
+    "ci": "pnpm install --frozen-lockfile",
+    "reset": "nx reset && rm -rf packages/*/dist",
+    "release": "nx release",
+    "release:dry": "nx release --dry-run",
+    "smoke:npm": "node tools/scripts/npm-smoke.mjs",
+    "release:promote": "node tools/scripts/release-promote.mjs"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.0.2",
+    "@eslint/js": "^10.0.0",
+    "@nx/js": "24.2.1",
+    "@types/node": "^24.0.0",
+    "eslint": "^10.17.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.7.1",
+    "nx": "24.2.1",
+    "prettier": "~3.6.2",
+    "typescript": "~6.0.0",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,57 @@
+import { homedir } from 'node:os';
+import { discoverClaude } from './claude.ts';
+import { discoverCopilot } from './copilot.ts';
+import { DEFAULTS, type Options } from './options.ts';
+import type { BridgedPlugin, Discovery, Harness, Machine } from './types.ts';
+
+export function thisMachine(): Machine {
+    return { home: homedir(), env: process.env, platform: process.platform };
+}
+
+/** Finds every plugin to bridge into the project, and says why any other one is left out. */
+export function discover(
+    projectDirs: string[],
+    options: Options = DEFAULTS,
+    machine: Machine = thisMachine(),
+): Discovery {
+    const found = [
+        ...(options.claude ? [discoverClaude(machine, projectDirs)] : []),
+        ...(options.copilot ? [discoverCopilot(machine, projectDirs)] : []),
+    ];
+    const result: Discovery = {
+        plugins: [],
+        skipped: found.flatMap((item) => item.skipped),
+        watched: [...new Set(found.flatMap((item) => item.watched))],
+    };
+    // Claude Code comes first, so its copy of a plugin installed in both is the one that stays.
+    const owner = new Map<string, Harness>();
+    for (const plugin of found.flatMap((item) => item.plugins)) {
+        const { harness, key, name } = plugin;
+        const skip = (reason: string) =>
+            result.skipped.push({ harness, key, reason });
+        if (isDisabled(plugin, options.disable)) {
+            skip('disabled in the bridge options');
+            continue;
+        }
+        if ((owner.get(name) ?? harness) !== harness) {
+            skip('already loaded from Claude Code');
+            continue;
+        }
+        owner.set(name, harness);
+        result.plugins.push({
+            ...plugin,
+            skills: options.skills ? plugin.skills : [],
+            commands: options.commands ? plugin.commands : [],
+        });
+    }
+    return result;
+}
+
+function isDisabled(
+    { harness, key, name }: BridgedPlugin,
+    disable: string[],
+): boolean {
+    return [name, key, key.split('@')[0] ?? key].some(
+        (id) => disable.includes(id) || disable.includes(`${harness}:${id}`),
+    );
+}

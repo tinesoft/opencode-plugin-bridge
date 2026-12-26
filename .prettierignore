@@ -1,0 +1,19 @@
+# Add files here to ignore them from prettier formatting
+dist
+/coverage
+/.nx/cache
+/.nx/workspace-data
+
+# Docs and tracker files - not formatted by prettier
+/docs
+/.scratch
+/tmp
+/CHANGELOG.md
+
+# Copied from the root at build time
+/packages/*/README.md
+/packages/*/THIRD_PARTY_NOTICES.md
+
+# Lockfile has its own formatting; prettier's YAML style diverges and would
+# rewrite the whole file on every dependency change
+/pnpm-lock.yaml

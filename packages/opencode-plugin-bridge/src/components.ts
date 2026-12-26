@@ -1,0 +1,385 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import {
+    contains,
+    entries,
+    isDirectory,
+    isFile,
+    readObject,
+    readText,
+    record,
+} from './files.ts';
+import { asBoolean, asString, isRecord, parseMarkdown } from './frontmatter.ts';
+import type { CommandDef, Components, SkillDef } from './types.ts';
+
+/** What a marketplace says about a plugin, on top of the plugin's own manifest. */
+export interface MarketplaceEntry {
+    /** True when the plugin's source is the marketplace's own root directory. */
+    isMarketplaceRoot?: boolean;
+    strict?: boolean;
+    name?: unknown;
+    skills?: unknown;
+    commands?: unknown;
+}
+
+interface Target {
+    root: string;
+    /** Paths may not lead outside this directory: the plugin, or its local marketplace. */
+    boundary: string;
+    name: string;
+    skills: Map<string, SkillDef>;
+    commands: Map<string, CommandDef>;
+    issues: string[];
+}
+
+const DEPTH = 6;
+
+/**
+ * Reads a plugin the way Claude Code does: `skills/<folder>/SKILL.md` named after the folder, the
+ * manifest's `skills` added to that default, and its `commands` replacing the default folder.
+ */
+export function loadClaudePlugin(
+    root: string,
+    fallbackName: string,
+    entry: MarketplaceEntry = {},
+    boundary = root,
+): Components {
+    const manifestFile = path.join(root, '.claude-plugin', 'plugin.json');
+    const own = readObject(manifestFile);
+    const target = createTarget(
+        root,
+        boundary,
+        asString(own?.name) ?? fallbackName,
+    );
+    if (!own && existsSync(manifestFile))
+        target.issues.push(`${manifestFile} is not valid JSON`);
+
+    const conflict =
+        own !== undefined &&
+        entry.strict === false &&
+        (entry.skills !== undefined || entry.commands !== undefined);
+    if (conflict) {
+        target.issues.push('plugin.json and the marketplace entry conflict');
+        return finish(target, own);
+    }
+
+    const defaultSkills = path.join(root, 'skills');
+    const declared = [own?.skills, entry.skills].flatMap(list);
+    const onlyDeclared = entry.isMarketplaceRoot && entry.skills !== undefined;
+    if (!onlyDeclared) skillsIn(target, defaultSkills, folderName);
+    for (const item of declared) {
+        const directory = inside(target, item, 'skills');
+        if (directory) skillsIn(target, directory, folderName);
+    }
+    if (declared.length === 0 && !isDirectory(defaultSkills))
+        addSkill(target, path.join(root, 'SKILL.md'), rootName(target));
+
+    const commands = [own?.commands, entry.commands].filter(
+        (item) => item !== undefined,
+    );
+    if (commands.length === 0)
+        commandsIn(target, path.join(root, 'commands'), true);
+    for (const item of commands) declaredCommands(target, item);
+    return finish(target, own);
+}
+
+const COPILOT_MANIFESTS = [
+    '.plugin/plugin.json',
+    'plugin.json',
+    '.github/plugin/plugin.json',
+    '.claude-plugin/plugin.json',
+];
+
+/**
+ * Reads a plugin the way Copilot CLI does: skills found at any depth and named by their `name`
+ * field, with the manifest's `skills` replacing the default folder. An Agent Plugins 1.x package
+ * (a root `plugin.json` that declares the standard's `$schema`) follows that standard instead.
+ */
+export function loadCopilotPlugin(
+    root: string,
+    fallbackName: string,
+    boundary = root,
+): Components {
+    const standard = readObject(path.join(root, 'plugin.json'));
+    if (
+        /^https:\/\/agent-plugins\.org\/schemas\/1\./.test(
+            String(standard?.$schema),
+        )
+    ) {
+        const target = createTarget(
+            root,
+            boundary,
+            asString(standard?.name) ?? fallbackName,
+        );
+        const skills = path.join(root, 'skills');
+        for (const folder of entries(skills))
+            addSkill(
+                target,
+                path.join(skills, folder, 'SKILL.md'),
+                (_file, data) =>
+                    data.name === folder && asString(data.description)
+                        ? folder
+                        : undefined,
+            );
+        commandsIn(
+            target,
+            path.join(root, 'com.github.copilot', 'commands'),
+            false,
+        );
+        return finish(target, undefined, 'com.github.copilot');
+    }
+
+    const file = COPILOT_MANIFESTS.map((name) => path.join(root, name)).find(
+        isFile,
+    );
+    const own = file === undefined ? undefined : readObject(file);
+    const target = createTarget(
+        root,
+        boundary,
+        asString(own?.name) ?? fallbackName,
+    );
+    if (file && !own) target.issues.push(`${file} is not valid JSON`);
+
+    if (own?.skills === undefined) {
+        const directory = path.join(root, 'skills');
+        if (isDirectory(directory))
+            skillsIn(target, directory, givenName, DEPTH);
+        else addSkill(target, path.join(root, 'SKILL.md'), givenName);
+    }
+    for (const item of list(own?.skills)) {
+        const directory = inside(target, item, 'skills');
+        if (directory) skillsIn(target, directory, givenName, DEPTH);
+    }
+    if (own?.commands === undefined)
+        commandsIn(target, path.join(root, 'commands'), false);
+    for (const item of list(own?.commands)) {
+        const found = inside(target, item, 'commands');
+        if (found && isFile(found))
+            addCommandFile(target, found, [stem(found)]);
+        else if (found) commandsIn(target, found, false);
+    }
+    return finish(target, own);
+}
+
+function createTarget(root: string, boundary: string, name: string): Target {
+    return {
+        root,
+        boundary,
+        name,
+        skills: new Map(),
+        commands: new Map(),
+        issues: [],
+    };
+}
+
+function finish(
+    target: Target,
+    manifest: Record<string, unknown> | undefined,
+    base = '.',
+): Components {
+    const parts: [name: string, field: string, ...files: string[]][] = [
+        ['agents', 'agents', 'agents'],
+        ['hooks', 'hooks', 'hooks/hooks.json', 'hooks.json'],
+        [
+            'MCP servers',
+            'mcpServers',
+            '.mcp.json',
+            'mcp.json',
+            '.github/mcp.json',
+        ],
+        [
+            'LSP servers',
+            'lspServers',
+            '.lsp.json',
+            'lsp.json',
+            '.github/lsp.json',
+        ],
+        ['output styles', 'outputStyles', 'output-styles'],
+        ['executables', 'bin', 'bin'],
+    ];
+    return {
+        name: target.name,
+        skills: [...target.skills.values()],
+        commands: [...target.commands.values()],
+        notCarriedOver: parts
+            .filter(
+                ([, field, ...files]) =>
+                    manifest?.[field] !== undefined ||
+                    files.some(
+                        (file) =>
+                            existsSync(path.join(target.root, file)) ||
+                            existsSync(path.join(target.root, base, file)),
+                    ),
+            )
+            .map(([name]) => name),
+        issues: target.issues,
+    };
+}
+
+function list(value: unknown): unknown[] {
+    if (value === undefined) return [];
+    return Array.isArray(value) ? value : [value];
+}
+
+/** Resolves a manifest path, which must exist and stay inside the plugin. */
+function inside(
+    target: Target,
+    value: unknown,
+    field: string,
+): string | undefined {
+    if (typeof value !== 'string') {
+        target.issues.push(`"${field}" has an entry that is not a path`);
+        return undefined;
+    }
+    const resolved = path.resolve(target.root, value);
+    if (!existsSync(resolved)) {
+        target.issues.push(`"${field}" path not found: ${value}`);
+        return undefined;
+    }
+    if (!contains(target.boundary, resolved)) {
+        target.issues.push(
+            `"${field}" path leads outside the plugin: ${value}`,
+        );
+        return undefined;
+    }
+    return resolved;
+}
+
+type Naming = (
+    file: string,
+    data: Record<string, unknown>,
+) => string | undefined;
+
+const folderName: Naming = (file) => path.basename(path.dirname(file));
+const givenName: Naming = (file, data) =>
+    asString(data.name) ?? folderName(file, data);
+/** A plugin that is itself one skill: its folder is a version number, so prefer the given name. */
+const rootName =
+    (target: Target): Naming =>
+    (_file, data) =>
+        asString(data.name) ?? target.name;
+
+function skillsIn(
+    target: Target,
+    directory: string,
+    naming: Naming,
+    depth = 1,
+): void {
+    const own = path.join(directory, 'SKILL.md');
+    if (isFile(own)) return addSkill(target, own, naming);
+    if (depth === 0) return;
+    for (const name of entries(directory)) {
+        const child = path.join(directory, name);
+        if (isDirectory(child)) skillsIn(target, child, naming, depth - 1);
+    }
+}
+
+function addSkill(target: Target, file: string, naming: Naming): void {
+    if (!isFile(file)) return;
+    if (!contains(target.boundary, file)) {
+        target.issues.push(`skill leads outside the plugin: ${file}`);
+        return;
+    }
+    const text = readText(file);
+    if (text === undefined) {
+        target.issues.push(`skill cannot be read: ${file}`);
+        return;
+    }
+    const { data, body } = parseMarkdown(text);
+    const leaf = naming(file, data);
+    if (leaf === undefined || /[\\/\0]/.test(leaf)) {
+        target.issues.push(`skill name is not valid: ${file}`);
+        return;
+    }
+    const id = `${target.name}:${leaf}`;
+    if (target.skills.has(id)) return;
+    const description = [asString(data.description), asString(data.when_to_use)]
+        .filter(Boolean)
+        .join(' ');
+    target.skills.set(id, {
+        id,
+        ...(description ? { description } : {}),
+        path: file,
+        body,
+        frontmatter: data,
+        modelInvocable: asBoolean(data['disable-model-invocation']) !== true,
+        userInvocable: asBoolean(data['user-invocable']) !== false,
+    });
+}
+
+function stem(file: string): string {
+    return path.basename(file).replace(/\.md$/i, '');
+}
+
+/** Adds every Markdown file of a folder. `nested` names subfolders too: `plugin:sub:command`. */
+function commandsIn(
+    target: Target,
+    directory: string,
+    nested: boolean,
+    prefix: string[] = [],
+): void {
+    for (const name of entries(directory)) {
+        const file = path.join(directory, name);
+        if (isDirectory(file)) {
+            if (nested && prefix.length < DEPTH)
+                commandsIn(target, file, nested, [...prefix, name]);
+        } else if (/\.md$/i.test(name))
+            addCommandFile(target, file, [...prefix, stem(name)]);
+    }
+}
+
+function declaredCommands(target: Target, value: unknown): void {
+    if (isRecord(value)) {
+        for (const [name, item] of Object.entries(value)) {
+            const spec = record(item);
+            if (typeof spec.content === 'string')
+                addCommand(target, [name], spec.content, undefined, spec);
+            else {
+                const file = inside(target, spec.source, 'commands');
+                if (file) addCommandFile(target, file, [name], spec);
+            }
+        }
+        return;
+    }
+    for (const item of list(value)) {
+        const found = inside(target, item, 'commands');
+        if (!found) continue;
+        if (isDirectory(found)) commandsIn(target, found, true);
+        else addCommandFile(target, found, [stem(found)]);
+    }
+}
+
+function addCommandFile(
+    target: Target,
+    file: string,
+    names: string[],
+    overrides: Record<string, unknown> = {},
+): void {
+    const text = contains(target.boundary, file) ? readText(file) : undefined;
+    if (text === undefined) {
+        target.issues.push(`command cannot be read: ${file}`);
+        return;
+    }
+    addCommand(target, names, text, file, overrides);
+}
+
+function addCommand(
+    target: Target,
+    names: string[],
+    text: string,
+    file: string | undefined,
+    overrides: Record<string, unknown>,
+): void {
+    const id = [target.name, ...names].join(':');
+    if (target.commands.has(id)) return;
+    const { data, body } = parseMarkdown(text);
+    const description =
+        asString(overrides.description) ?? asString(data.description);
+    target.commands.set(id, {
+        id,
+        ...(description ? { description } : {}),
+        ...(file ? { path: file } : {}),
+        body,
+        frontmatter: data,
+    });
+}

@@ -1,0 +1,160 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  # The first release (no v* tag yet) only runs from here, with first_release ticked, so pushing
+  # main can never ship by accident. Later releases run on push. See tools/scripts/check-release.sh.
+  workflow_dispatch:
+    inputs:
+      first_release:
+        description: 'Cut the first release (0.1.0). Only needed once.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # ── 1. Test the exact tree being released ─────────────────────────────────────
+  # CI only runs on develop, so this is the only test gate before a release.
+  test:
+    name: Check & Test
+    runs-on: ubuntu-latest
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint, type-check, test and build
+        run: pnpm nx run-many -t lint typecheck test build
+
+      - name: npm package smoke test
+        run: pnpm smoke:npm
+
+      - name: End-to-end tests
+        run: pnpm e2e
+
+  # ── 2. Version bump, changelog, tag ───────────────────────────────────────────
+  version:
+    name: Version & changelog
+    needs: test
+    # A dispatch can pick any branch; releases only ever come from main.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # The back-merge opens a PR when develop has moved on since main.
+      pull-requests: write
+    outputs:
+      released: ${{ steps.release.outputs.released }}
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      # Version bump, changelog, git tag/push, GitHub Release, and the released/tag step outputs.
+      - name: Run nx release
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # nx release commits the version bump itself: the "test" job already gated this tree.
+          HUSKY: 0
+          FIRST_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.first_release }}
+        run: tools/scripts/check-release.sh
+
+      # History is linear, so main is never merged into develop: develop is fast-forwarded to main
+      # when it can be, or else a PR brings main's release commit and tag over to rebase onto.
+      - name: Back-merge main into develop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git fetch origin main develop
+          if git merge-base --is-ancestor origin/main origin/develop; then
+            echo "develop already contains main"
+            exit 0
+          fi
+          if git merge-base --is-ancestor origin/develop origin/main; then
+            git push origin origin/main:develop
+            exit 0
+          fi
+          git push origin origin/main:refs/heads/chore/back-merge-main --force
+          gh pr create --base develop --head chore/back-merge-main \
+            --title "chore(release): back-merge main into develop" \
+            --body "Brings the release commits and tags from main back into develop." \
+            || gh pr list --head chore/back-merge-main --base develop
+
+  # ── 3. Publish to npm ─────────────────────────────────────────────────────────
+  npm-publish:
+    name: Publish to npm
+    needs: version
+    if: needs.version.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # npm provenance, and trusted publishing (OIDC) once npm has it set up.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm nx run-many -t build
+
+      # npm uses trusted publishing (OIDC) when it is set up for the package. NPM_TOKEN is only for
+      # the first publish, before the package exists: delete the secret once trusted publishing is on.
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: 'true'
+        run: pnpm nx release publish

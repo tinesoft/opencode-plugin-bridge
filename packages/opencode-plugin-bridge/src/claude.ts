@@ -1,0 +1,205 @@
+import path from 'node:path';
+import { loadClaudePlugin, type MarketplaceEntry } from './components.ts';
+import {
+    contains,
+    entries,
+    isDirectory,
+    readObject,
+    real,
+    record,
+} from './files.ts';
+import { asBoolean, isRecord } from './frontmatter.ts';
+import { localSource, openMarketplace } from './marketplace.ts';
+import type { BridgedPlugin, Discovery, Machine } from './types.ts';
+
+const MARKETPLACE = ['.claude-plugin/marketplace.json'];
+
+/**
+ * Finds the Claude Code plugins that are installed on this machine and enabled for the project.
+ *
+ * A repository's own settings can turn a plugin off, never on: opencode has no trust prompt in
+ * front of them. The one exception is a plugin the user installed for this very project, which
+ * Claude Code records in the user's home (docs/adr/0002).
+ */
+export function discoverClaude(
+    machine: Machine,
+    projectDirs: string[],
+): Discovery {
+    const { env, home } = machine;
+    const config = env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
+    const store =
+        env.CLAUDE_CODE_PLUGIN_CACHE_DIR || path.join(config, 'plugins');
+    const watched: string[] = [];
+    const read = (file: string) => {
+        watched.push(file);
+        return record(readObject(file));
+    };
+
+    const registry = record(
+        read(path.join(store, 'installed_plugins.json')).plugins,
+    );
+    const known = read(path.join(store, 'known_marketplaces.json'));
+    const userSettings = read(path.join(config, 'settings.json'));
+    const user = record(userSettings.enabledPlugins);
+    const repo: Record<string, unknown> = {};
+    for (const name of ['settings.json', 'settings.local.json'])
+        for (const directory of projectDirs) {
+            // At home, the "project" file is the user's own settings file.
+            const file = path.join(directory, '.claude', name);
+            if (real(file) !== real(path.join(config, 'settings.json')))
+                Object.assign(repo, read(file).enabledPlugins);
+        }
+    const managed = managedPlugins(machine, read);
+
+    const result: Discovery = { plugins: [], skipped: [], watched };
+    const keys = new Set([
+        ...Object.keys(registry),
+        ...Object.keys(managed),
+        ...Object.keys(user),
+        ...Object.keys(repo),
+    ]);
+    for (const key of [...keys].sort()) {
+        const skip = (reason: string) =>
+            result.skipped.push({ harness: 'claude', key, reason });
+        const at = key.lastIndexOf('@');
+        const name = at > 0 ? key.slice(0, at) : key;
+        const origin = record(known[key.slice(at + 1)]);
+
+        const records = (
+            Array.isArray(registry[key]) ? registry[key] : []
+        ).filter(isRecord);
+        const forProject = records.find(
+            ({ projectPath }) =>
+                typeof projectPath === 'string' &&
+                projectDirs.some(
+                    (directory) => real(directory) === real(projectPath),
+                ),
+        );
+        const installed =
+            forProject ??
+            records.find(
+                ({ scope }) => scope === 'user' || scope === 'managed',
+            );
+
+        const own = forProject ? (repo[key] ?? user[key]) : user[key];
+        const wanted = managed[key] ?? (repo[key] === false ? false : own);
+        if (wanted === false) {
+            skip(
+                managed[key] === false
+                    ? 'blocked by managed settings'
+                    : 'disabled in Claude Code',
+            );
+            continue;
+        }
+
+        const marketplace =
+            typeof origin.installLocation === 'string'
+                ? openMarketplace(origin.installLocation, MARKETPLACE)
+                : undefined;
+        const listed = marketplace?.entries.get(name);
+        const kind = record(origin.source).source;
+        const live =
+            marketplace && (kind === 'directory' || kind === 'file')
+                ? localSource(marketplace, listed)
+                : undefined;
+        // Claude Code loads a plugin of a local marketplace in place, with nothing to install.
+        const root =
+            (installed || wanted === true) && live
+                ? live
+                : installed?.installPath;
+        if (typeof root !== 'string') {
+            if (records.length > 0) skip('installed for another project only');
+            else if (repo[key] === true)
+                skip('enabled by this repository but not installed by you');
+            else skip('enabled but not installed');
+            continue;
+        }
+        if (!isDirectory(root)) {
+            skip(`its files are missing: ${root}`);
+            continue;
+        }
+        // The registry's snapshot describes the installed version; the marketplace may have moved on.
+        const entry = marketplaceEntry(
+            live ? listed : (installed?.entryDeclarations ?? listed),
+        );
+        const manifest = record(
+            readObject(path.join(root, '.claude-plugin', 'plugin.json')),
+        );
+        if (
+            wanted === undefined &&
+            asBoolean(listed?.defaultEnabled ?? manifest.defaultEnabled) ===
+                false
+        ) {
+            skip('disabled by default, and you have not enabled it');
+            continue;
+        }
+        result.plugins.push({
+            harness: 'claude',
+            key,
+            root,
+            dataDir: path.join(
+                store,
+                'data',
+                key.replace(/[^A-Za-z0-9_-]/g, '-'),
+            ),
+            userConfig: savedConfig(userSettings, key, manifest),
+            ...loadClaudePlugin(
+                root,
+                name,
+                entry,
+                live && marketplace && contains(marketplace.root, root)
+                    ? marketplace.root
+                    : root,
+            ),
+        });
+    }
+    return result;
+}
+
+function marketplaceEntry(value: unknown): MarketplaceEntry {
+    const entry = record(value);
+    const source = entry.relativeSource ?? entry.source;
+    return {
+        ...(entry.skills === undefined ? {} : { skills: entry.skills }),
+        ...(entry.commands === undefined ? {} : { commands: entry.commands }),
+        ...(entry.strict === false ? { strict: false } : {}),
+        isMarketplaceRoot:
+            typeof source === 'string' && path.normalize(`${source}/`) === './',
+    };
+}
+
+/** `enabledPlugins` from the managed settings files. Policy delivered any other way isn't visible here. */
+function managedPlugins(
+    { platform, env }: Machine,
+    read: (file: string) => Record<string, unknown>,
+): Record<string, unknown> {
+    const directory =
+        env.OPENCODE_PLUGIN_BRIDGE_MANAGED_DIR ??
+        (platform === 'darwin'
+            ? '/Library/Application Support/ClaudeCode'
+            : platform === 'win32'
+              ? 'C:\\Program Files\\ClaudeCode'
+              : '/etc/claude-code');
+    const dropIns = path.join(directory, 'managed-settings.d');
+    const files = [
+        path.join(directory, 'managed-settings.json'),
+        ...entries(dropIns)
+            .filter((name) => name.endsWith('.json'))
+            .map((name) => path.join(dropIns, name)),
+    ];
+    return Object.assign({}, ...files.map((file) => read(file).enabledPlugins));
+}
+
+/** Saved options over the manifest's defaults. Sensitive ones are left out: they never reach text. */
+function savedConfig(
+    settings: Record<string, unknown>,
+    key: string,
+    manifest: Record<string, unknown>,
+): BridgedPlugin['userConfig'] {
+    const saved = record(record(record(settings.pluginConfigs)[key]).options);
+    return Object.fromEntries(
+        Object.entries(record(manifest.userConfig))
+            .filter(([, spec]) => record(spec).sensitive !== true)
+            .map(([name, spec]) => [name, saved[name] ?? record(spec).default]),
+    );
+}

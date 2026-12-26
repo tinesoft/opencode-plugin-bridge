@@ -1,0 +1,7 @@
+packages:
+  - packages/*
+allowBuilds:
+  nx: true
+  # The real CLIs the end-to-end tests drive.
+  '@anthropic-ai/claude-code': true
+  '@opencode/cli': true

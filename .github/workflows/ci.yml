@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check history is linear
+        if: runner.os == 'Linux'
+        env:
+          RANGE: ${{ github.event_name == 'pull_request' && format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || format('{0}..{1}', github.event.before, github.sha) }}
+        run: node tools/scripts/check-linear.mjs "$RANGE"
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: pnpm format:check
+
+      - name: Lint, type-check and test
+        run: pnpm nx run-many -t lint typecheck test
+
+      # Packs the npm package, installs it in an empty project and runs it.
+      - name: npm package smoke test
+        run: pnpm nx run-many -t build && pnpm smoke:npm
+        shell: bash
+
+      # Drives the real opencode, Claude Code and Copilot CLIs, signed in to nothing.
+      - name: End-to-end tests
+        if: runner.os != 'Windows'
+        run: pnpm e2e

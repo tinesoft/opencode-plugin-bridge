@@ -1,0 +1,37 @@
+# opencode-plugin-bridge
+
+The bridge makes plugins installed with other AI coding tools usable in opencode, without copying them.
+
+## Language
+
+**Harness**:
+An AI coding tool whose plugins the bridge reads: Claude Code or Copilot CLI. opencode is the **host**.
+_Avoid_: Agent, tool, provider, source
+
+**Plugin**:
+A package installed with a harness. The bridge itself is "the bridge", never "the plugin".
+_Avoid_: Extension, package
+
+**Store**:
+The files where a harness keeps its plugins and records them (`~/.claude/plugins`, `~/.copilot`). Read-only.
+_Avoid_: Registry, cache
+
+**Key**:
+A plugin's id in its harness's `enabledPlugins`, `name@marketplace`.
+_Avoid_: Id (that is a component's)
+
+**Component**:
+A part of a plugin: a skill, a command, and later an agent, an MCP server or a hook.
+
+**Id**:
+What the host calls a component: `plugin:component`.
+
+**Live plugin**:
+A plugin of a local marketplace, which its harness reads in place rather than from a copy.
+
+**Start**:
+What the user does to a skill or command, with `/` or `@`. The model **loads** a skill.
+_Avoid_: Invoke, trigger, activate
+
+**Skipped**:
+Found, and left out for a reason that `list` shows.

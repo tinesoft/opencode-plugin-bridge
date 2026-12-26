@@ -1,0 +1,285 @@
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import {
+    mkdirSync,
+    mkdtempSync,
+    realpathSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const PACKAGE = path.resolve(fileURLToPath(import.meta.url), '../..');
+const BIN = path.join(PACKAGE, 'node_modules', '.bin');
+const run = promisify(execFile);
+
+interface ModelRequest {
+    messages: { role: string; content: unknown }[];
+    tools?: unknown[];
+}
+
+/** An OpenAI-compatible model that records requests. `CALL <id>` makes it use the skill tool. */
+class StubModel {
+    readonly requests: ModelRequest[] = [];
+    private readonly server: Server = createServer((request, response) => {
+        let body = '';
+        request.on('data', (chunk) => (body += chunk));
+        request.on('end', () => {
+            const parsed = JSON.parse(body) as ModelRequest;
+            this.requests.push(parsed);
+            const last = parsed.messages.at(-1);
+            const id = /CALL ([\w:-]+)/.exec(
+                JSON.stringify(last?.content),
+            )?.[1];
+            const call = parsed.tools && last?.role === 'user' && id;
+            const delta = call
+                ? {
+                      tool_calls: [
+                          {
+                              index: 0,
+                              id: 'call_1',
+                              type: 'function',
+                              function: {
+                                  name: 'skill',
+                                  arguments: JSON.stringify({ id }),
+                              },
+                          },
+                      ],
+                  }
+                : { content: 'done' };
+            const chunk = (choice: object) =>
+                `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, ...choice }] })}\n\n`;
+            response.writeHead(200, { 'content-type': 'text/event-stream' });
+            response.end(
+                chunk({
+                    delta: { role: 'assistant', ...delta },
+                    finish_reason: null,
+                }) +
+                    chunk({
+                        delta: {},
+                        finish_reason: call ? 'tool_calls' : 'stop',
+                    }) +
+                    'data: [DONE]\n\n',
+            );
+        });
+    });
+
+    async start(): Promise<number> {
+        await new Promise<void>((resolve) =>
+            this.server.listen(0, '127.0.0.1', resolve),
+        );
+        return (this.server.address() as AddressInfo).port;
+    }
+
+    stop(): void {
+        this.server.close();
+    }
+}
+
+/** The npm launchers start the real binary as a child, so stop the whole process group. */
+function stopGroup(child: ChildProcess): void {
+    try {
+        if (child.pid) process.kill(-child.pid);
+    } catch {
+        // It has already stopped.
+    }
+}
+
+/** A throwaway home where the real CLIs install plugins and a real opencode server runs. */
+export class Rig {
+    readonly root = realpathSync(
+        mkdtempSync(path.join(tmpdir(), 'bridge-e2e-')),
+    );
+    readonly project = path.join(this.root, 'project');
+    readonly model = new StubModel();
+    private readonly env: NodeJS.ProcessEnv;
+    private server?: ChildProcess;
+    private url = '';
+    private password = '';
+
+    constructor() {
+        const home = path.join(this.root, 'home');
+        this.env = {
+            PATH: process.env.PATH,
+            HOME: home,
+            DISABLE_AUTOUPDATER: '1',
+            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+            COPILOT_AUTO_UPDATE: 'false',
+        };
+        for (const directory of [home, this.project])
+            mkdirSync(directory, { recursive: true });
+    }
+
+    write(file: string, content: string | object): void {
+        const target = path.join(this.root, file);
+        mkdirSync(path.dirname(target), { recursive: true });
+        writeFileSync(
+            target,
+            typeof content === 'string' ? content : JSON.stringify(content),
+        );
+    }
+
+    async cli(name: 'claude' | 'copilot', ...args: string[]): Promise<string> {
+        const { stdout } = await run(path.join(BIN, name), args, {
+            cwd: this.project,
+            env: this.env,
+        });
+        return stdout;
+    }
+
+    async bridge(...args: string[]): Promise<string> {
+        const { stdout } = await run(
+            process.execPath,
+            [path.join(PACKAGE, 'dist', 'cli.js'), ...args],
+            { cwd: this.project, env: this.env },
+        );
+        return stdout;
+    }
+
+    /** What Claude Code itself lists at the start of a session. It never reaches a model. */
+    async claudeInit(): Promise<{
+        skills: string[];
+        slash_commands: string[];
+    }> {
+        const child = spawn(
+            path.join(BIN, 'claude'),
+            ['-p', 'hi', '--output-format', 'stream-json', '--verbose'],
+            {
+                cwd: this.project,
+                env: {
+                    ...this.env,
+                    ANTHROPIC_API_KEY: 'sk-ant-not-a-key',
+                    ANTHROPIC_BASE_URL: 'http://127.0.0.1:9',
+                },
+                stdio: ['ignore', 'pipe', 'ignore'],
+                detached: true,
+            },
+        );
+        let output = '';
+        try {
+            for await (const chunk of child.stdout) {
+                output += chunk;
+                const init = output
+                    .split('\n')
+                    .slice(0, -1)
+                    .find((line) => line.includes('"subtype":"init"'));
+                if (init) return JSON.parse(init);
+            }
+        } finally {
+            stopGroup(child);
+        }
+        throw new Error(`Claude Code sent no init message: ${output}`);
+    }
+
+    async startOpencode(): Promise<void> {
+        const port = await this.model.start();
+        this.write('home/.config/opencode/opencode.json', {
+            plugins: [PACKAGE],
+            providers: {
+                stub: {
+                    name: 'stub',
+                    package: '@opencode/ai/providers/openai-compatible',
+                    settings: {
+                        baseURL: `http://127.0.0.1:${port}/v1`,
+                        apiKey: 'x',
+                    },
+                    models: { m: { name: 'm' } },
+                },
+            },
+            model: 'stub/m',
+        });
+        const child = spawn(
+            path.join(BIN, 'opencode'),
+            ['serve', '--port', '0', '--print-logs'],
+            {
+                cwd: this.project,
+                env: this.env,
+                detached: true,
+            },
+        );
+        this.server = child;
+        await new Promise<void>((resolve, reject) => {
+            let output = '';
+            const read = (chunk: Buffer) => {
+                output += chunk;
+                this.url = /listening on (http\S+)/.exec(output)?.[1] ?? '';
+                this.password = /server password (\S+)/.exec(output)?.[1] ?? '';
+                if (this.url && this.password) resolve();
+            };
+            child.stdout.on('data', read);
+            child.stderr.on('data', read);
+            child.on('exit', () =>
+                reject(new Error(`opencode stopped: ${output}`)),
+            );
+        });
+    }
+
+    async api<T>(method: string, route: string, body?: object): Promise<T> {
+        const url = new URL(route, this.url);
+        url.searchParams.set('location[directory]', this.project);
+        const response = await fetch(url, {
+            method,
+            headers: {
+                authorization: `Basic ${Buffer.from(`opencode:${this.password}`).toString('base64')}`,
+                'content-type': 'application/json',
+            },
+            ...(body ? { body: JSON.stringify(body) } : {}),
+        });
+        const text = await response.text();
+        if (!response.ok)
+            throw new Error(`${method} ${route}: ${response.status} ${text}`);
+        return (text ? JSON.parse(text).data : undefined) as T;
+    }
+
+    async skills(): Promise<string[]> {
+        const skills = await this.api<{ id: string }[]>('GET', '/api/skill');
+        return skills.map(({ id }) => id).filter((id) => id.includes(':'));
+    }
+
+    async commands(): Promise<string[]> {
+        const commands = await this.api<{ name: string }[]>(
+            'GET',
+            '/api/command',
+        );
+        return commands
+            .map(({ name }) => name)
+            .filter((name) => name.includes(':'));
+    }
+
+    /** Sends a prompt or a command in a new session, and returns the text of the last request. */
+    async send(
+        route: 'prompt' | 'command',
+        body: object,
+        requests = 1,
+    ): Promise<string> {
+        const { id } = await this.api<{ id: string }>('POST', '/api/session', {
+            location: { directory: this.project },
+        });
+        const seen = () =>
+            this.model.requests.filter(({ tools }) => tools?.length);
+        const before = seen().length;
+        await this.api('POST', `/api/session/${id}/${route}`, body);
+        while (seen().length < before + requests)
+            await new Promise((resolve) => setTimeout(resolve, 50));
+        return (seen().at(-1)?.messages ?? [])
+            .map(({ content }) =>
+                typeof content === 'string' ? content : JSON.stringify(content),
+            )
+            .join('\n');
+    }
+
+    stop(): void {
+        this.model.stop();
+        if (this.server) stopGroup(this.server);
+        rmSync(this.root, {
+            recursive: true,
+            force: true,
+            maxRetries: 5,
+            retryDelay: 200,
+        });
+    }
+}
