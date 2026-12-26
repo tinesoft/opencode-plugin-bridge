@@ -1,16 +1,113 @@
 # Bridge Claude Code and Copilot CLI plugins into opencode v2
 
-## Decisions
+**Status:** needs-info. Stage 1 is built. Stage 2 waits for the open questions under Further Notes; then this becomes `ready-for-agent`.
 
-- Read plugins from the harnesses' own stores, in place (ADR 0001).
-- Ids are `plugin:component` for both harnesses.
-- Anything installed and enabled in its harness is active in opencode, hooks and MCP servers included. A repository can't enable a plugin (ADR 0002).
+## Problem Statement
+
+I installed plugins with Claude Code and Copilot CLI, and I also work in opencode. opencode sees none of them. To use them there I would have to install or copy everything a second time, keep the copies up to date, and switch each plugin on and off in several places.
+
+## Solution
+
+I add the bridge to opencode once. Every plugin I installed and enabled in a harness is then usable in opencode, read from where the harness keeps it, under the name `plugin:component`. My switches in the harness keep working. A command lists what is available, where it comes from and why anything is skipped.
+
+## User Stories
+
+Every component
+
+1. As an opencode user, I want the plugins I installed with a harness to work in opencode, so that I don't install them twice.
+2. As an opencode user, I want nothing copied, so that a plugin update in its harness is all it takes.
+3. As a plugin author, I want live plugins read in place, so that my edits show up without a reinstall.
+4. As an opencode user, I want a plugin I disable in its harness to be off in opencode too, so that I have one switch.
+5. As an opencode user, I want such a change to apply without a restart, so that my session goes on.
+6. As an opencode user, I want ids of the form `plugin:component`, so that equal names in two plugins don't clash.
+7. As a user of both harnesses, I want a plugin installed in both to load once, so that I don't see everything double.
+8. As an opencode user, I want `list` to show every component and why one is skipped, so that I can tell what is missing.
+9. As an opencode user, I want an off switch per harness, per component type and per plugin, so that I choose what the bridge adds.
+10. As an opencode user, I want a misspelt option to be an error, so that a switch never silently fails.
+11. As a security-conscious user, I want a cloned repository to be unable to turn a plugin on, so that opening it runs no third-party code.
+12. As a team member, I want a repository to be able to turn a plugin off, so that a project can opt out.
+13. As an administrator, I want managed settings to win, so that a blocked plugin stays blocked.
+14. As a harness user, I want the bridge never to write to a store, so that it can't break my harness.
+
+Skills and commands (built)
+
+15. As an opencode user, I want the model to load a plugin's skill when it fits the task, so that skills work unprompted.
+16. As an opencode user, I want to start a skill with `@` or `/`, so that I can pick it myself.
+17. As an opencode user, I want arguments filled in as the harness does, so that commands behave the same.
+18. As a Claude Code user, I want embedded shell to run when I start a skill or command, so that its prompt is complete.
+19. As a security-conscious user, I want embedded shell never to run because the model loaded a skill, so that no code runs unasked.
+
+MCP servers
+
+20. As an opencode user, I want the MCP servers of my enabled plugins to start in opencode, so that their tools are there without configuration.
+21. As an opencode user, I want local and remote servers to work, so that it doesn't matter how a plugin reaches its service.
+22. As a plugin author, I want path variables, environment variables and their defaults filled in as the harness does, so that my server starts unchanged.
+23. As a Claude Code user, I want the plugin options I saved to reach the server, so that I don't enter them again.
+24. As an opencode user, I want a server I configured in opencode to keep its definition, so that the bridge never overrides me.
+25. As an opencode user, I want a server whose tools would collide with another server's to be skipped with a reason, so that no tool is silently replaced.
+26. As an opencode user, I want servers to stop when their plugin is disabled, so that nothing keeps running.
+27. As an opencode user, I want to turn off every plugin's MCP servers with one option, so that I can keep only text components.
+28. As a security-conscious user, I want secrets kept out of `list` and of logs, so that I can share their output.
+
+Agents
+
+29. As an opencode user, I want a plugin's agents available as subagents, so that the model can delegate to them.
+30. As a security-conscious user, I want an agent's tool limits kept, so that a read-only agent stays read-only.
+31. As a security-conscious user, I want a tool name the bridge doesn't know to deny rather than allow, so that a gap never widens access.
+32. As an opencode user, I want an agent to work when its model has no counterpart in opencode, so that it isn't lost.
+33. As an opencode user, I want an agent I defined myself to keep its definition, so that the bridge never overrides me.
+34. As an opencode user, I want to turn off every plugin's agents with one option, so that my agent list stays short.
+
+Hooks
+
+35. As a plugin user, I want a plugin's hooks to run on the matching opencode events, so that its automation and checks work.
+36. As a plugin author, I want hooks to get the tool names and fields of their harness, so that they run unchanged.
+37. As a plugin user, I want `list` to name each event that isn't carried over, so that I don't rely on a check that never runs.
+38. As an opencode user, I want to turn off every plugin's hooks with one option, so that no hook runs.
+
+## Implementation Decisions
+
+- Plugins are read from the stores in place, from their files (ADR 0001).
+- A repository can turn a plugin off, never on (ADR 0002). The off switch counts even in a folder the harness doesn't trust.
+- Embedded shell runs only when the user starts the skill or command (ADR 0003).
+- Everything installed and enabled in its harness is active by default, MCP servers and hooks included.
 - When both harnesses have a plugin, Claude Code's copy wins.
-- Public npm package. Code from MIT-licensed bridges may be reused, with attribution.
-- Copilot means Copilot CLI. VS Code's own agent plugins are out of scope for now.
+- When a harness's docs and its CLI disagree, the CLI is followed.
+- Discovery is one module: it takes the project directories, the options and the machine, and returns the plugins, the skipped ones and the files to watch. The host adapter and `list` both use only that result. MCP servers and agents are added to it as further components.
+- Each component type has an option to turn it off, appears in `list`, and leaves the README's "Not yet" row.
+- Data is loaded before the host's synchronous transform callbacks run; a change reloads the domains it touches.
+- An MCP server's id is `plugin:server`. opencode turns `:` into `_` in tool names, so the model sees `plugin_server_tool`.
+- A plugin's server whose tool prefix equals that of another server is skipped, with the reason in `list`.
+- MIT-licensed code of other bridges may be reused, with attribution.
+- The bridge is a public npm package.
 
-## Stages
+## Testing Decisions
 
-1. Skills and commands. Done.
-2. MCP servers and agents: tickets 01 and 02.
-3. Hooks: ticket 03.
+- A good test checks what a user or the host sees: ids, reasons, prompts, tool calls. It doesn't check how files are read.
+- Two seams, both existing. No new one is planned.
+    - **Discovery on a fake home**, for every rule about stores, names, switches and variables.
+    - **The real CLIs through the end-to-end rig**, for what a harness really does and what the host really offers. opencode is driven over its HTTP API. Copilot CLI runs real sessions against the stub model, without a sign-in.
+- Rendering of arguments and embedded shell keeps its own unit tests.
+- For MCP servers and agents, each harness's own behaviour is pinned end to end first, then matched.
+- Prior art: the existing tests that compare the bridge's names, command text and data directories with what each CLI gives.
+- ADR 0002 gets a test for each component type.
+
+## Out of Scope
+
+- VS Code's own agent plugins. "Copilot" means Copilot CLI.
+- Installing, updating or configuring plugins. Their harness does that.
+- Plugins synced from claude.ai, session-only plugins, and Claude Code policy delivered by MDM or a server.
+- LSP servers, output styles and executables. `list` names them as not carried over.
+- opencode 1.
+
+## Further Notes
+
+Stages: skills and commands (done), MCP servers and agents (tickets 01 and 02), hooks (ticket 03).
+
+Open questions:
+
+- MCP servers: what to do with a sensitive `user_config` value, which lives in Claude Code's credential store.
+- Agents: what becomes of a `model` alias, and of an unknown tool name.
+- Hooks: whether a hook that can't run or times out blocks the tool call. The answer gets an ADR.
+
+Before the first npm release, check whether opencode supports this natively by then (anomalyco/opencode issues 40629 and 40993).

@@ -1,14 +1,21 @@
-# Hooks
+# 03: Hooks
 
-Status: needs-triage
-Blocked by: 01, 02
+**What to build:** the hooks of my enabled plugins run on the matching opencode events, as their harness would run them. `list` names every event that isn't carried over. A `hooks` option turns them all off.
 
-Run the plugins' hooks from opencode's `tool`, `session`, `permission` and `shell` hooks, off with a `hooks` option.
+**Blocked by:** 01, 02
 
-- [ ] Claude Code format first, then Copilot's (camelCase events, PascalCase aliases)
-- [ ] Tool names and input fields translated to the harness's vocabulary, both ways
-- [ ] A hook that can't run or times out before a tool call: decide between blocking and carrying on, and write an ADR
-- [ ] `list` names every event that is not carried over
-- [ ] Remove "hooks" from the README's "Not yet"
+**Status:** needs-triage
 
-Prior art: claude-4-opencode (`src/runtime/hooks`) and @harnesstap/opencode-agent-plugin-support, both MIT.
+- [ ] Hooks in Claude Code's format run, then hooks in Copilot CLI's (camelCase events, PascalCase aliases)
+- [ ] Tool names and input fields are translated to the harness's vocabulary, both ways
+- [ ] A hook that can't run or times out before a tool call is handled as an ADR decides
+- [ ] `list` names every event that isn't carried over
+- [ ] A repository can't run a hook of a plugin that the user didn't enable (ADR 0002)
+- [ ] `hooks: false` runs none
+- [ ] Hooks leave the README's "Not yet" row and `list`'s "not carried over"
+
+## Comments
+
+Open: does a hook that can't run or times out before a tool call block it?
+
+Prior art, both MIT: claude-4-opencode and @harnesstap/opencode-agent-plugin-support.
