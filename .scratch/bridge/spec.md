@@ -102,7 +102,8 @@ Hooks
 - Of an agent's other fields only `description`, the prompt and `maxTurns` (opencode's `steps`) are carried over. Path variables in the prompt are filled in, as in skills.
 - A hook that can't run or times out before a tool call does what its harness does in that case (ADR 0007).
 - A hook's `allow` never skips an `ask` rule of the user, nor lifts a `deny`.
-- All hook types are carried over: `command`, `http`, `prompt`, `agent` and `mcp_tool`. The portable hooks of Agent Plugins 1.1 come later (ticket 04).
+- All hook types are carried over: `command`, `http`, `prompt`, `agent` and `mcp_tool`. The portable hooks of Agent Plugins 1.1 (ticket 04) and hooks in frontmatter (ticket 05) come later.
+- A `prompt` or `agent` hook uses the model it names if exactly one of the user's own providers has it, else the session's. It never picks one of opencode's free models by itself.
 - MIT-licensed code of other bridges may be reused, with attribution.
 - The bridge is a public npm package.
 

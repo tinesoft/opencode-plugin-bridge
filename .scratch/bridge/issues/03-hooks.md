@@ -26,4 +26,8 @@ Decided: all hook types are carried over, not only `command`.
 
 Decided: the portable hooks of Agent Plugins 1.1 (a root `hooks.json` with its own schema) are ticket 04. Until then `list` names them as not carried over.
 
+Decided: a `prompt` or `agent` hook uses the model it names if exactly one of the user's own providers has it, else the session's model. It never uses one of opencode's free models that the user didn't choose, since the tool's input is sent to it.
+
+Decided: hooks in the frontmatter of skills and agents are ticket 05. Until then `list` names them as not carried over.
+
 Prior art, both MIT: claude-4-opencode and @harnesstap/opencode-agent-plugin-support.
