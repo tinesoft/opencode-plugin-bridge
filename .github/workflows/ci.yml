@@ -58,3 +58,8 @@ jobs:
       - name: End-to-end tests
         if: runner.os != 'Windows'
         run: pnpm e2e
+
+      # The allow and deny lists against the real Claude Code.
+      - name: Compare with Claude Code
+        if: runner.os == 'Linux'
+        run: pnpm compare

@@ -50,6 +50,15 @@
         "cwd": "{projectRoot}"
       }
     },
+    "compare": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "cache": false,
+      "options": {
+        "command": "vitest run --config e2e/vitest.compare.config.mts",
+        "cwd": "{projectRoot}"
+      }
+    },
     "lint": {
       "executor": "nx:run-commands",
       "options": {
