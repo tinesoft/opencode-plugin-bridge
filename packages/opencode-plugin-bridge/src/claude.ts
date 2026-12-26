@@ -3,12 +3,13 @@ import { loadClaudePlugin, type MarketplaceEntry } from './components.ts';
 import {
     contains,
     entries,
+    isBroken,
     isDirectory,
     readObject,
     real,
     record,
 } from './files.ts';
-import { asBoolean, isRecord } from './frontmatter.ts';
+import { isRecord } from './frontmatter.ts';
 import { localSource, openMarketplace } from './marketplace.ts';
 import { resolveServers } from './mcp.ts';
 import { DEFAULTS, type Options } from './options.ts';
@@ -57,14 +58,30 @@ export function discoverClaude(
             repoSettings.push(settings);
             Object.assign(repo, settings.enabledPlugins);
         }
+    const result: Discovery = { plugins: [], skipped: [], watched };
     const managedSettings = readManaged(machine, read);
+    // Read as empty, a broken file would lose what it turns off.
+    for (const file of [
+        path.join(config, 'settings.json'),
+        ...managedSettings.map((managed) => managed.file),
+    ])
+        if (isBroken(file))
+            result.skipped.push({
+                harness: 'claude',
+                key: file,
+                reason: 'not valid JSON, so nothing is loaded from Claude Code',
+            });
+    if (result.skipped.length > 0) return result;
     const managed: Record<string, unknown> = Object.assign(
         {},
-        ...managedSettings.map((settings) => settings.enabledPlugins),
+        ...managedSettings.map(({ settings }) => settings.enabledPlugins),
     );
-    const policy = mcpPolicy([userSettings, ...managedSettings], repoSettings);
+    const policy = mcpPolicy(
+        userSettings,
+        managedSettings.map(({ settings }) => settings),
+        repoSettings,
+    );
 
-    const result: Discovery = { plugins: [], skipped: [], watched };
     const keys = new Set([
         ...Object.keys(registry),
         ...Object.keys(managed),
@@ -116,15 +133,17 @@ export function discoverClaude(
                 ? localSource(marketplace, listed)
                 : undefined;
         // Claude Code loads a plugin of a local marketplace in place, with nothing to install.
-        const root =
-            (installed || wanted === true) && live
-                ? live
-                : installed?.installPath;
+        const root = wanted === true && live ? live : installed?.installPath;
         if (typeof root !== 'string') {
             if (records.length > 0) skip('installed for another project only');
             else if (repo[key] === true)
                 skip('enabled by this repository but not installed by you');
             else skip('enabled but not installed');
+            continue;
+        }
+        // Installing a plugin also enables it, unless it is off by default.
+        if (wanted !== true) {
+            skip('not enabled in Claude Code');
             continue;
         }
         if (!isDirectory(root)) {
@@ -136,16 +155,9 @@ export function discoverClaude(
             live ? listed : (installed?.entryDeclarations ?? listed),
         );
         const manifest = record(
-            readObject(path.join(root, '.claude-plugin', 'plugin.json')),
+            readObject(path.join(root, '.claude-plugin', 'plugin.json')) ??
+                listed,
         );
-        if (
-            wanted === undefined &&
-            asBoolean(listed?.defaultEnabled ?? manifest.defaultEnabled) ===
-                false
-        ) {
-            skip('disabled by default, and you have not enabled it');
-            continue;
-        }
         const { declared, ...components } = loadClaudePlugin(
             root,
             name,
@@ -209,7 +221,7 @@ function marketplaceEntry(value: unknown): MarketplaceEntry {
 function readManaged(
     { platform, env }: Machine,
     read: (file: string) => Record<string, unknown>,
-): Record<string, unknown>[] {
+): { file: string; settings: Record<string, unknown> }[] {
     const directory =
         env.OPENCODE_PLUGIN_BRIDGE_MANAGED_DIR ??
         (platform === 'darwin'
@@ -224,7 +236,7 @@ function readManaged(
             .filter((name) => name.endsWith('.json'))
             .map((name) => path.join(dropIns, name)),
     ];
-    return files.map(read);
+    return files.map((file) => ({ file, settings: read(file) }));
 }
 
 /** Saved options over the manifest's defaults. Sensitive ones are left out: they never reach text. */

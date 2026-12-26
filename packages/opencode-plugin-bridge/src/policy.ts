@@ -9,48 +9,108 @@ type Settings = Record<string, unknown>;
  * `plugin:<plugin>:<server>` there, and only a command or a URL can allow one. A repository can deny a
  * server, and never allow more than the user and the managed settings do (docs/adr/0002).
  */
-export function mcpPolicy(own: Settings[], repository: Settings[]) {
-    const denied = [...own, ...repository].flatMap(
-        (settings) => lists(settings, 'deniedMcpServers') ?? [],
+export function mcpPolicy(
+    user: Settings,
+    managed: Settings[],
+    repository: Settings[],
+) {
+    const denied = [user, ...managed, ...repository].flatMap(
+        (settings) => entriesOf(settings, 'deniedMcpServers') ?? [],
     );
-    const allowed = [own, repository]
+    const managedOnly = managed.some(
+        (settings) => settings.allowManagedMcpServersOnly === true,
+    );
+    const allowed = [managedOnly ? managed : [user, ...managed], repository]
         .map((files) =>
             files.flatMap((settings) => {
-                const list = lists(settings, 'allowedMcpServers');
-                return list ? [list] : [];
+                const found = entriesOf(settings, 'allowedMcpServers');
+                return found ? [found] : [];
             }),
         )
         .filter((found) => found.length > 0)
         .map((found) => found.flat());
     return (name: string, config: McpConfig): string | undefined => {
-        if (
-            denied.some(
-                (entry) => entry.serverName === name || matches(entry, config),
-            )
-        )
-            return 'blocked by deniedMcpServers in Claude Code';
-        if (!allowed.every((list) => list.some((e) => matches(e, config))))
-            return 'not in allowedMcpServers in Claude Code';
-        return undefined;
+        const isDenied = denied.some(
+            (entry) =>
+                entry.serverName === name || matches(entry, config, denies),
+        );
+        if (isDenied) return 'blocked by deniedMcpServers in Claude Code';
+        const isAllowed = allowed.every((list) =>
+            list.some((entry) => matches(entry, config, allows)),
+        );
+        return isAllowed
+            ? undefined
+            : 'not in allowedMcpServers in Claude Code';
     };
 }
 
-function lists(settings: Settings, field: string): Settings[] | undefined {
+function entriesOf(settings: Settings, field: string): Settings[] | undefined {
     const value = settings[field];
     return Array.isArray(value) ? value.filter(isRecord) : undefined;
 }
 
-function matches(entry: Settings, config: McpConfig): boolean {
+function matches(
+    { serverCommand, serverUrl }: Settings,
+    config: McpConfig,
+    matchesUrl: (pattern: string, url: string) => boolean,
+): boolean {
     if (config.type === 'local')
-        return isDeepStrictEqual(entry.serverCommand, config.command);
-    if (typeof entry.serverUrl !== 'string') return false;
-    const pattern = new RegExp(
-        `^${entry.serverUrl
-            .split('*')
-            .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-            .join('.*')}$`,
-        'i',
+        return isDeepStrictEqual(serverCommand, config.command);
+    return (
+        typeof serverUrl === 'string' &&
+        matchesUrl(serverUrl, URL.parse(config.url)?.href ?? config.url)
     );
-    const url = URL.parse(config.url)?.href ?? config.url;
-    return pattern.test(url) || pattern.test(config.url);
+}
+
+/**
+ * A pattern without a query also blocks the URL with any query, with a trailing slash added or, if its
+ * path has no wildcard, with one removed.
+ */
+function denies(pattern: string, url: string): boolean {
+    const text = pattern.toLowerCase();
+    const target = url.toLowerCase();
+    if (wildcard(text, target)) return true;
+    if (text.includes('?')) return false;
+    const bare = target.replace(/[?#][^]*$/, '');
+    const [, path = ''] = split(text);
+    return (
+        wildcard(text, bare) ||
+        (bare.endsWith('/') && wildcard(text, bare.slice(0, -1))) ||
+        (!path.includes('*') && wildcard(text, `${bare}/`))
+    );
+}
+
+/** Matches the host by itself: `https://*.example.com/*` must not allow `https://evil.com/.example.com/`. */
+function allows(pattern: string, url: string): boolean {
+    const [host, path] = split(pattern);
+    const [urlHost, urlPath] = split(url);
+    return (
+        wildcard(host.toLowerCase(), urlHost) &&
+        wildcard(path || (host.endsWith('*') ? '*' : '/'), urlPath)
+    );
+}
+
+/** `https://host` and `/path?query`. */
+function split(url: string): [host: string, path: string] {
+    const start = url.indexOf('://');
+    const slash = url.indexOf('/', start < 0 ? 0 : start + 3);
+    return slash < 0 ? [url, ''] : [url.slice(0, slash), url.slice(slash)];
+}
+
+/** `*` stands for any text. Not a RegExp: a repository's pattern could make one run for hours. */
+function wildcard(pattern: string, text: string): boolean {
+    const parts = pattern.split('*');
+    const first = parts.shift() ?? '';
+    const last = parts.pop();
+    if (last === undefined) return text === first;
+    const end = text.length - last.length;
+    let at = first.length;
+    if (at > end || !text.startsWith(first) || !text.endsWith(last))
+        return false;
+    for (const part of parts) {
+        const found = text.indexOf(part, at);
+        if (found < 0 || found + part.length > end) return false;
+        at = found + part.length;
+    }
+    return true;
 }

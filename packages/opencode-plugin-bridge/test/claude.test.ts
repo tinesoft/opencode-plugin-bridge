@@ -44,7 +44,7 @@ describe('names and components', () => {
             'p/commands/sub/two.md',
             'hi',
         );
-        home.claude({ 'c@m': [user('p')] }, {});
+        home.claude({ 'c@m': [user('p')] });
         expect(home.ids()).toEqual(['c:say', 'c:sub:two']);
         home.write('p/.claude-plugin/plugin.json', {
             name: 'c',
@@ -57,10 +57,9 @@ describe('names and components', () => {
     });
 
     it('loads a plugin that is a single skill', () => {
-        home.skill('cache/1.0.0', 'description: d').claude(
-            { 'solo@m': [user('cache/1.0.0')] },
-            {},
-        );
+        home.skill('cache/1.0.0', 'description: d').claude({
+            'solo@m': [user('cache/1.0.0')],
+        });
         expect(home.ids()).toEqual(['solo:solo']);
     });
 
@@ -70,7 +69,7 @@ describe('names and components', () => {
             'description: Use when: always\ndisable-model-invocation: true',
         )
             .skill('p/skills/b', 'user-invocable: false')
-            .claude({ 'x@m': [user('p')] }, {});
+            .claude({ 'x@m': [user('p')] });
         expect(home.discover().plugins[0]?.skills).toMatchObject([
             {
                 description: 'Use when: always',
@@ -88,7 +87,7 @@ describe('names and components', () => {
                 name: 'x',
                 skills: ['../outside'],
             })
-            .claude({ 'x@m': [user('p')] }, {});
+            .claude({ 'x@m': [user('p')] });
         symlinkSync(
             home.at('outside/secret'),
             home.at('p/skills/link'),
@@ -102,7 +101,7 @@ describe('names and components', () => {
         home.write('p/hooks/hooks.json', {})
             .write('p/.mcp.json', {})
             .write('p/agents/a.md', '');
-        home.claude({ 'x@m': [user('p')] }, {});
+        home.claude({ 'x@m': [user('p')] });
         expect(home.discover().plugins[0]?.notCarriedOver).toEqual([
             'agents',
             'hooks',
@@ -119,8 +118,9 @@ it('reads saved options over defaults, and never a sensitive one', () => {
             token: { sensitive: true },
         },
     })
-        .claude({ 'x@m': [user('p')] }, {})
+        .claude({ 'x@m': [user('p')] })
         .write('home/.claude/settings.json', {
+            enabledPlugins: { 'x@m': true },
             pluginConfigs: {
                 'x@m': { options: { url: 'https://a', token: 'secret' } },
             },
@@ -139,6 +139,47 @@ describe('what is enabled', () => {
         expect(home.reasons()).toEqual({
             'claude:x@m': 'disabled in Claude Code',
         });
+    });
+
+    it.each([{}, { enabledPlugins: {} }])(
+        'leaves out an installed plugin the settings do not mention: %j',
+        (settings) => {
+            home.claude({ 'x@m': [user('p')] })
+                .write('p/.claude-plugin/plugin.json', { defaultEnabled: true })
+                .write('home/.claude/settings.json', settings);
+            expect(home.reasons()).toEqual({
+                'claude:x@m': 'not enabled in Claude Code',
+            });
+        },
+    );
+
+    it.each(['home/.claude/settings.json', 'managed/managed-settings.json'])(
+        'loads nothing while %s is broken, and says so',
+        (file) => {
+            home.claude({ 'x@m': [user('p')] }).write(
+                file,
+                '{ "enabledPlugins": { "x@m": true',
+            );
+            expect(home.ids()).toEqual([]);
+            expect(home.reasons()).toEqual({
+                [`claude:${home.at(file)}`]:
+                    'not valid JSON, so nothing is loaded from Claude Code',
+            });
+        },
+    );
+
+    it('survives a repository that breaks the JSON parser', () => {
+        home.claude({ 'x@m': [user('p')] }).write(
+            'project/.claude/settings.json',
+            '['.repeat(300_000),
+        );
+        expect(home.ids()).toEqual(['x:s']);
+    });
+
+    it('survives a file that links to itself', () => {
+        home.claude({ 'x@m': [user('p')] });
+        symlinkSync(home.at('p/.mcp.json'), home.at('p/.mcp.json'));
+        expect(home.ids()).toEqual(['x:s']);
     });
 
     it('lets a repository turn a plugin off', () => {
@@ -195,9 +236,9 @@ describe('what is enabled', () => {
         home.write('project/.claude/settings.json', {
             enabledPlugins: { 'x@m': true },
         });
-        home.claude({ 'x@m': [installed(home.project)] }, {});
+        home.claude({ 'x@m': [installed(home.project)] });
         expect(home.ids()).toEqual(['x:s']);
-        home.claude({ 'x@m': [installed(home.at('other'))] }, {});
+        home.claude({ 'x@m': [installed(home.at('other'))] });
         expect(home.reasons()).toEqual({
             'claude:x@m': 'installed for another project only',
         });
@@ -221,7 +262,7 @@ describe('what is enabled', () => {
 
     it('survives missing files and broken JSON', () => {
         expect(home.discover()).toMatchObject({ plugins: [], skipped: [] });
-        home.claude({ 'x@m': [user('gone')] }, {});
+        home.claude({ 'x@m': [user('gone')] });
         expect(home.reasons()['claude:x@m']).toMatch('its files are missing');
         home.write(
             'home/.claude/plugins/installed_plugins.json',

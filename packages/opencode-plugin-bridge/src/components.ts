@@ -268,7 +268,10 @@ function declaredServers(
 function serversIn(target: Target, file: string): Record<string, unknown> {
     const content = readObject(file);
     if (!content) target.issues.push(`${file} is not a valid MCP file`);
-    return record(content?.mcpServers ?? content);
+    if (content?.mcpServers !== undefined) return record(content.mcpServers);
+    return Object.fromEntries(
+        Object.entries(record(content)).filter(([key]) => key !== '$schema'),
+    );
 }
 
 /** The Agent Plugins standard has one place, and wants its schema named there. */

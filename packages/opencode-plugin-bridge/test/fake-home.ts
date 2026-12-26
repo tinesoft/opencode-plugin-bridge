@@ -53,7 +53,10 @@ export class FakeHome {
     /** Installs `name@market` in Claude Code's store. Returns the plugin's directory. */
     claude(
         records: Record<string, object[]>,
-        enabledPlugins: Record<string, boolean>,
+        // Installing a plugin also enables it there.
+        enabledPlugins: Record<string, boolean> = Object.fromEntries(
+            Object.keys(records).map((key) => [key, true]),
+        ),
     ): this {
         return this.write('home/.claude/plugins/installed_plugins.json', {
             version: 2,

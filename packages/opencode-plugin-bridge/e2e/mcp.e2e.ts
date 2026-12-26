@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -49,6 +49,12 @@ const VARIABLES = [
     '${SET}|${SET:-d}|${EMPTY:-d}|${NO:-d}|${NO}|$SET|$NO',
     '${user_config.plain}|${user_config.preset}',
 ];
+/** A deny pattern, and a URL that Claude Code blocks with it. */
+const DENIED_URLS = [
+    ['q', 'q?x=1'],
+    ['s', 's/'],
+    ['n/', 'n'],
+] as const;
 const schema = 'https://agent-plugins.org/schemas/1.0.0';
 const plugins = {
     claude: {
@@ -135,6 +141,15 @@ beforeAll(async () => {
             },
         });
     }
+    Object.assign(
+        plugins.claude.alpha['.mcp.json'].mcpServers,
+        Object.fromEntries(
+            DENIED_URLS.map(([, url], index) => [
+                `url-${index}`,
+                { type: 'http', url: `http://127.0.0.1:${port}/${url}` },
+            ]),
+        ),
+    );
 
     await Promise.all(
         (['claude', 'copilot'] as const).map(async (cli) => {
@@ -188,14 +203,22 @@ beforeAll(async () => {
     await rig.cli('copilot', 'mcp', 'disable', 'off');
     rig.write('project/.claude/settings.json', {
         enabledPlugins: { 'unwanted@from-claude': true },
-        deniedMcpServers: [{ serverName: 'plugin:alpha:denied' }],
+        deniedMcpServers: [
+            { serverName: 'plugin:alpha:denied' },
+            ...DENIED_URLS.map(([pattern]) => ({
+                serverUrl: `http://127.0.0.1:${port}/${pattern}`,
+            })),
+        ],
     });
     await rig.startOpencode(
         {
             package: PACKAGE,
             options: {
                 userConfig: {
-                    'alpha@from-claude': { token: '{env:A_SECRET}' },
+                    'alpha@from-claude': {
+                        token: '{env:A_SECRET}',
+                        missing: '{env:NOT_SET}',
+                    },
                 },
             },
         },
@@ -245,6 +268,15 @@ const status = async () =>
         ).map(({ name, status }) => [name, status.status]),
     );
 
+/** Whether a server's process is still there. */
+const runs = (id: number) => {
+    try {
+        return process.kill(id, 0);
+    } catch {
+        return false;
+    }
+};
+
 it('starts servers as Claude Code does', async () => {
     const { mcp_servers } = await rig.claudeInit(async () => {
         await start('alpha-vars', 'claude');
@@ -258,9 +290,12 @@ it('starts servers as Claude Code does', async () => {
     await start('alpha-manifest', 'opencode');
     expect(existsSync(file('alpha-file', 'opencode'))).toBe(false);
     expect(existsSync(file('alpha-file', 'claude'))).toBe(false);
-    expect(mcp_servers.map(({ name }) => name)).not.toContain(
-        'plugin:alpha:denied',
-    );
+    const names = mcp_servers.map(({ name }) => name);
+    const ours = Object.keys(await status());
+    for (const name of ['denied', 'url-0', 'url-1', 'url-2']) {
+        expect(names).not.toContain(`plugin:alpha:${name}`);
+        expect(ours).not.toContain(`alpha:${name}`);
+    }
     for (const by of ['claude', 'opencode'])
         expect(await sent('/alpha', by)).toBe('set|d|yes');
 });
@@ -310,6 +345,7 @@ it('gives a server the secret from the options, and prints it nowhere', async ()
     expect(output).not.toContain('s3cret');
     expect(output).not.toContain('A_SECRET');
     const [alpha] = await list();
+    expect(alpha?.mcpServers).toContainEqual({ id: 'alpha:secret' });
     expect(alpha?.skippedServers).toContainEqual({
         id: 'alpha:missing',
         reason: expect.stringContaining('the sensitive value "missing"'),
@@ -336,16 +372,46 @@ it('lets a repository deny a server, and never start one', async () => {
     expect(existsSync(file('missing', 'opencode'))).toBe(false);
 });
 
+it('starts nothing for an installed plugin the settings do not mention, as in Claude Code', async () => {
+    const settings = `${rig.root}/home/.claude/settings.json`;
+    const before = readFileSync(settings, 'utf8');
+    const { pid } = await start('alpha-secret', 'opencode');
+    const alphas = async () =>
+        Object.keys(await status()).filter((name) => /^alpha:v/.test(name));
+    try {
+        for (const content of [
+            JSON.stringify({ ...JSON.parse(before), enabledPlugins: {} }),
+            before.slice(0, -10),
+        ]) {
+            writeFileSync(settings, content);
+            const { mcp_servers } = await rig.claudeInit();
+            expect(
+                mcp_servers.filter(({ name }) => name.includes(':alpha:')),
+            ).toEqual([]);
+            expect(await rig.bridge('list')).not.toContain('+ alpha');
+            await vi.waitFor(async () => expect(await alphas()).toEqual([]), {
+                timeout: 10_000,
+                interval: 200,
+            });
+        }
+        await vi.waitFor(() => expect(runs(pid)).toBe(false), {
+            timeout: 10_000,
+        });
+    } finally {
+        writeFileSync(settings, before);
+    }
+    await vi.waitFor(
+        async () => expect(await alphas()).toEqual(['alpha:vars']),
+        {
+            timeout: 10_000,
+            interval: 200,
+        },
+    );
+});
+
 it("stops a plugin's servers when it is disabled, without a restart", async () => {
     const { pid } = await start('beta-vars', 'opencode');
     const other = await start('alpha-vars', 'opencode');
-    const runs = (id: number) => {
-        try {
-            return process.kill(id, 0);
-        } catch {
-            return false;
-        }
-    };
     expect(runs(pid)).toBe(true);
     await rig.cli('copilot', 'plugin', 'disable', 'beta@from-copilot');
     await vi.waitFor(() => expect(runs(pid)).toBe(false), {

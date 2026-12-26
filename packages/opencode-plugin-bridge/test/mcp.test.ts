@@ -2,6 +2,7 @@ import { symlinkSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { withoutTaken } from '../src/mcp.ts';
 import type { Options } from '../src/options.ts';
+import { substitute } from '../src/variables.ts';
 import { FakeHome } from './fake-home.ts';
 
 let home: FakeHome;
@@ -38,10 +39,7 @@ const skipped = (options: Partial<Options> = {}) =>
 describe('Claude Code', () => {
     const install = (settings: object = {}) =>
         home
-            .claude(
-                { 'p@m': [{ scope: 'user', installPath: home.at('p') }] },
-                {},
-            )
+            .claude({ 'p@m': [{ scope: 'user', installPath: home.at('p') }] })
             .write('home/.claude/settings.json', {
                 enabledPlugins: { 'p@m': true },
                 ...settings,
@@ -68,6 +66,12 @@ describe('Claude Code', () => {
         home.write('p/.mcp.json', { flat: run('x') });
         install();
         expect(servers()).toEqual({ 'p:flat': 'x' });
+    });
+
+    it('ignores the schema of a file without the mcpServers key', () => {
+        home.write('p/.mcp.json', { $schema: 'x', flat: run('x') });
+        install();
+        expect(skipped()).toEqual({});
     });
 
     it('uses the servers of a marketplace entry only without a manifest', () => {
@@ -138,6 +142,12 @@ describe('Claude Code', () => {
         expect(skipped()).toEqual({
             'p:a': 'it needs the option "other", which its plugin does not declare',
         });
+    });
+
+    it('knows no variable that is only a property of every object', () => {
+        mcp({ a: run('${constructor}') });
+        install();
+        expect(servers()).toEqual({ 'p:a': '${constructor}' });
     });
 
     it('does not fill in a value twice', () => {
@@ -211,7 +221,8 @@ describe('Claude Code', () => {
                 environment: { T: 'given' },
             });
             const [plugin] = home.discover({ userConfig }).plugins;
-            expect(JSON.stringify(plugin?.userConfig)).not.toContain('given');
+            const text = '${user_config.token}';
+            expect(plugin && substitute(text, plugin, '/')).toBe(text);
         });
 
         it.each<Options['userConfig']>([
@@ -263,6 +274,50 @@ describe('Claude Code', () => {
             expect(Object.values(skipped())).toEqual(
                 Array(3).fill('blocked by deniedMcpServers in Claude Code'),
             );
+        });
+
+        // The rules of Claude Code's own settings schema.
+        it.each([
+            ['https://x.dev/a', 'https://x.dev/a?q=1', true],
+            ['https://x.dev/a', 'https://x.dev/a/', true],
+            ['https://x.dev/a/', 'https://x.dev/a', true],
+            ['https://X.dev/*', 'https://x.dev/a?q=1', true],
+            ['https://x.dev/a?q=1', 'https://x.dev/a', false],
+            ['https://x.dev/a?q=1', 'https://x.dev/a?q=2', false],
+            ['https://x.dev/a', 'https://x.dev/ab', false],
+            ['https://x.dev/*/', 'https://x.dev/a', false],
+        ])('denies with %s the URL %s: %s', (serverUrl, url, denied) => {
+            mcp({ a: { type: 'http', url } });
+            install({ deniedMcpServers: [{ serverUrl }] });
+            expect(Object.keys(servers())).toEqual(denied ? [] : ['p:a']);
+        });
+
+        it('allows no other host through a wildcard', () => {
+            mcp({ a: { type: 'http', url: 'https://evil.com/.x.dev/a' } });
+            install({
+                allowedMcpServers: [{ serverUrl: 'https://*.x.dev/*' }],
+            });
+            expect(servers()).toEqual({});
+        });
+
+        it('is quick with any pattern a repository brings', () => {
+            install().write('project/.claude/settings.json', {
+                deniedMcpServers: [
+                    { serverUrl: '*'.repeat(3_000_000) + '!' },
+                    { serverUrl: '*m'.repeat(1000) + '!' },
+                ],
+            });
+            const before = performance.now();
+            expect(Object.keys(servers())).toHaveLength(3);
+            expect(performance.now() - before).toBeLessThan(1000);
+        });
+
+        it('reads allow lists from managed settings only when they say so', () => {
+            install({ allowedMcpServers: [by.cmd] }).write(
+                'managed/managed-settings.json',
+                { allowManagedMcpServersOnly: true, allowedMcpServers: [] },
+            );
+            expect(servers()).toEqual({});
         });
 
         it('does not match a bare server name', () => {
@@ -399,6 +454,25 @@ describe('Copilot CLI', () => {
             url: 'https://x.dev',
             headers: { K: 'set' },
         });
+    });
+
+    it('looks up a value in env only once', () => {
+        Object.assign(home.machine.env, { SET: 'SECRET', SECRET: 'leak' });
+        const env = { A: '$SET', B: 'SET', C: 'constructor' };
+        home.write('p/.mcp.json', { a: { ...run('x'), env } });
+        install();
+        expect(config('p:a')).toMatchObject({
+            environment: { A: 'SECRET', B: 'SECRET', C: 'constructor' },
+        });
+    });
+
+    it('loads nothing while the settings are broken, and says so', () => {
+        home.write('p/.mcp.json', { a: run('x') });
+        install().write('home/.copilot/settings.json', '{ "enabledPlugins"');
+        expect(servers()).toEqual({});
+        expect(Object.values(home.reasons())).toEqual([
+            'not valid JSON, so nothing is loaded from Copilot CLI',
+        ]);
     });
 
     it('follows the Agent Plugins standard', () => {

@@ -81,7 +81,7 @@ it('loads direct installs, and respects off switches of the user and the reposit
 it('keeps the Claude Code copy of a plugin installed in both, unless Claude Code is off', () => {
     home.skill('c/skills/from-claude')
         .skill('p/skills/from-copilot')
-        .claude({ 'x@m': [{ scope: 'user', installPath: home.at('c') }] }, {})
+        .claude({ 'x@m': [{ scope: 'user', installPath: home.at('c') }] })
         .copilot([installed()], {});
     expect(home.ids()).toEqual(['x:from-claude']);
     expect(home.reasons()).toEqual({

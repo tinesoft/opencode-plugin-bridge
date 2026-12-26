@@ -54,7 +54,20 @@ Copilot CLI 1.0.129, observed in real sessions:
 - Legacy plugins get the plugin root under three names, `${VAR:-default}` and `$VAR`. A value in `env` that is just a variable's name becomes that variable's value.
 - An Agent Plugin gets root and data under all names as environment variables. In arguments only `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` are filled in; the URL and headers stay as written. A command is a bare name or a `./` path.
 
+Fixed after the review:
+
+- An installed plugin that Claude Code's settings don't mention was loaded, skills and commands included (since stage 1). Claude Code leaves it off.
+- A broken settings file turned plugins on. A repository could stop discovery with JSON nested too deep, or freeze it with a slow URL pattern.
+- `deniedMcpServers` URL patterns follow Claude Code's rules for queries and trailing slashes, and `allowManagedMcpServersOnly` counts.
+
+For the maintainer to accept or change, both described in the README under Security:
+
+- A server that starts in the project's folder can pick up the repository's code, such as `npx` with a committed `node_modules`. The harness starts it there too, but asks for trust in the folder first.
+- A project's `opencode.json` can replace the bridge's options, `mcp: false` included.
+
 Known limits:
+
+- Copilot CLI keeps its list of installed plugins in `~/.copilot/config.json`. The bridge has to read that file, and uses only `installedPlugins`. Copilot CLI may keep its sign-in there on a machine without a keychain (not verified).
 
 - The bridge doesn't create a plugin's data directory, because it never writes to a store.
 - A server switched off with `/mcp` in Claude Code still starts here.

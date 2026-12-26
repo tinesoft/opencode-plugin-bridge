@@ -142,6 +142,11 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
   opencode permission prompt**. Set `"shell": false` to keep them as text.
 - **MCP servers start by themselves**, as in the tool you installed the plugin with. They are programs that
   run as you. Set `"mcp": false` to start none.
+- **A repository can still influence a server that you enabled.** Claude Code starts its plugins' servers in
+  the project's folder, and so does the bridge. A command such as `npx some-server` can then run a copy of
+  `some-server` from the repository's own `node_modules`.
+- **A project's `opencode.json` can replace the bridge's options**, `"mcp": false` included: opencode uses
+  the last entry for a plugin. Such a file can also start programs without the bridge.
 - What you type after the slash is quoted, and never becomes a command.
 - Paths in a manifest may not lead outside the plugin.
 

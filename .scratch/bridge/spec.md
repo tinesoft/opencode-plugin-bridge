@@ -84,6 +84,7 @@ Hooks
 - A server that opencode can't run is skipped: one over SSE or WebSocket. So is one its plugin limits to some of its tools (`tools`), since opencode would offer them all.
 - Claude Code's `deniedMcpServers` and `allowedMcpServers` and Copilot CLI's `disabledMcpServers` count, managed settings included. A repository's lists can only take servers away.
 - A server switched off with `/mcp` in Claude Code isn't followed: that lives in `~/.claude.json`, which can hold an API key (ADR 0004).
+- An installed plugin counts as enabled only when its harness's settings say so. While a user's or a managed settings file is broken, nothing is loaded from that harness: read as empty, the file would lose what it turns off.
 - The user turns off or changes one server by configuring its id in opencode.
 - MIT-licensed code of other bridges may be reused, with attribution.
 - The bridge is a public npm package.

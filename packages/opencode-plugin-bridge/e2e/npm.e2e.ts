@@ -69,6 +69,9 @@ it('loads by its npm name', async () => {
             'alpha@m': [{ scope: 'user', installPath: `${rig.root}/plugin` }],
         },
     });
+    rig.write('home/.claude/settings.json', {
+        enabledPlugins: { 'alpha@m': true },
+    });
     await rig.startOpencode(NAME);
     await vi.waitFor(
         async () => expect(await rig.skills()).toEqual(['alpha:greet']),

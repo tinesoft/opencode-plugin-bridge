@@ -116,7 +116,6 @@ function toConfig(
             : fill(spec.command),
         ...args.map(fill),
     ];
-    const own = each(spec.env);
     if (rules === 'claude')
         return {
             type: 'local',
@@ -126,7 +125,7 @@ function toConfig(
                 CLAUDE_PLUGIN_ROOT: root,
                 CLAUDE_PLUGIN_DATA: dataDir,
                 CLAUDE_PROJECT_DIR: surroundings.projectDir,
-                ...own,
+                ...each(spec.env),
             },
         };
     return {
@@ -142,14 +141,13 @@ function toConfig(
                       PLUGIN_DATA: dataDir,
                       CLAUDE_PLUGIN_DATA: dataDir,
                       COPILOT_PLUGIN_DATA: dataDir,
-                      ...own,
+                      ...each(spec.env),
                   }
                 : // Copilot CLI also takes a value that is just the name of a variable as that variable.
-                  Object.fromEntries(
-                      Object.entries(own).map(([key, value]) => [
-                          key,
-                          surroundings.env[value] ?? value,
-                      ]),
+                  each(
+                      spec.env,
+                      (value) =>
+                          lookUp(surroundings.env, asIs(value)) ?? fill(value),
                   )),
         },
     };
@@ -242,7 +240,8 @@ const FILL: Record<DeclaredServers['rules'], Fill> = {
         text.replace(
             /\$\{([^}]*)\}|\$([A-Za-z_]\w*)/g,
             (whole, inner: string | undefined, bare: string | undefined) => {
-                if (inner === undefined) return env[bare ?? ''] ?? whole;
+                if (inner === undefined)
+                    return lookUp(env, bare ?? '') ?? whole;
                 return /^(CLAUDE_|COPILOT_)?PLUGIN_ROOT$/.test(inner)
                     ? root
                     : fromEnv(whole, inner, env);
@@ -254,10 +253,14 @@ const FILL: Record<DeclaredServers['rules'], Fill> = {
         ),
 };
 
+function lookUp(env: Machine['env'], name: string): string | undefined {
+    return Object.hasOwn(env, name) ? env[name] : undefined;
+}
+
 /** `NAME` or `NAME:-default`. Unlike in a shell, an empty variable counts as set. */
 function fromEnv(whole: string, inner: string, env: Machine['env']): string {
     const match = /^([A-Za-z_]\w*)(?::-([^]*))?$/.exec(inner);
-    return match?.[1] ? (env[match[1]] ?? match[2] ?? whole) : whole;
+    return match?.[1] ? (lookUp(env, match[1]) ?? match[2] ?? whole) : whole;
 }
 
 /** What opencode makes of a server's name in front of its tools' names. */

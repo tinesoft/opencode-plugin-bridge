@@ -1,10 +1,18 @@
-import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import {
+    existsSync,
+    readdirSync,
+    readFileSync,
+    realpathSync,
+    statSync,
+} from 'node:fs';
 import path from 'node:path';
 import { parse, type ParseError } from 'jsonc-parser';
 import { isRecord } from './frontmatter.ts';
 
 /** Every read is best effort: a store another tool owns can be missing, partial or mid-write. */
 export function readText(file: string): string | undefined {
+    // A link to a device could be read forever.
+    if (!isFile(file)) return undefined;
     try {
         return readFileSync(file, 'utf8');
     } catch {
@@ -17,10 +25,20 @@ export function readObject(file: string): Record<string, unknown> | undefined {
     const text = readText(file);
     if (text === undefined) return undefined;
     const errors: ParseError[] = [];
-    const value: unknown = parse(text.replace(/^\uFEFF/, ''), errors, {
-        allowTrailingComma: true,
-    });
-    return errors.length === 0 && isRecord(value) ? value : undefined;
+    try {
+        const value: unknown = parse(text.replace(/^\uFEFF/, ''), errors, {
+            allowTrailingComma: true,
+        });
+        return errors.length === 0 && isRecord(value) ? value : undefined;
+    } catch {
+        // Nesting that is too deep for the parser.
+        return undefined;
+    }
+}
+
+/** True when a JSON file is there, and doesn't hold an object that can be read. */
+export function isBroken(file: string): boolean {
+    return existsSync(file) && readObject(file) === undefined;
 }
 
 export function record(value: unknown): Record<string, unknown> {
@@ -28,11 +46,20 @@ export function record(value: unknown): Record<string, unknown> {
 }
 
 export function isDirectory(target: string): boolean {
-    return statSync(target, { throwIfNoEntry: false })?.isDirectory() ?? false;
+    return stat(target)?.isDirectory() ?? false;
 }
 
 export function isFile(target: string): boolean {
-    return statSync(target, { throwIfNoEntry: false })?.isFile() ?? false;
+    return stat(target)?.isFile() ?? false;
+}
+
+function stat(target: string) {
+    try {
+        return statSync(target, { throwIfNoEntry: false });
+    } catch {
+        // No permission, or a link that leads to itself.
+        return undefined;
+    }
 }
 
 /** Entry names in a stable order, without hidden ones. */

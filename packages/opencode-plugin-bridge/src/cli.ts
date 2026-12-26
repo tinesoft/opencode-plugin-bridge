@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { discover } from './discover.ts';
@@ -18,7 +19,7 @@ const NAME = 'opencode-plugin-bridge';
  * What the opencode config says, global first, then the project: the options of the last entry for the
  * bridge, and the names of the user's own MCP servers.
  */
-function configured(directory: string): {
+function configured(projectDirs: string[]): {
     options: Options;
     servers: string[];
 } {
@@ -29,7 +30,11 @@ function configured(directory: string): {
     );
     let options: unknown;
     const servers: string[] = [];
-    for (const folder of [global, directory, path.join(directory, '.opencode')])
+    const folders = projectDirs.flatMap((folder) => [
+        folder,
+        path.join(folder, '.opencode'),
+    ]);
+    for (const folder of [global, ...folders])
         for (const file of ['opencode.json', 'opencode.jsonc']) {
             const { plugins, mcp } = record(
                 readObject(path.join(folder, file)),
@@ -48,7 +53,44 @@ function configured(directory: string): {
                     options = entry.options;
             }
         }
-    return { options: readOptions(options), servers };
+    const result = readOptions(options);
+    return {
+        options: { ...result, userConfig: fillIn(result.userConfig) },
+        servers,
+    };
+}
+
+/** Fills in `{env:NAME}` as opencode does, so a secret that isn't set counts as missing. */
+function fillIn(userConfig: Options['userConfig']): Options['userConfig'] {
+    const filled = (value: unknown) =>
+        typeof value === 'string'
+            ? value.replace(
+                  /\{env:([^}]+)\}/g,
+                  (_whole, name: string) => process.env[name] ?? '',
+              )
+            : value;
+    return Object.fromEntries(
+        Object.entries(userConfig).map(([key, values]) => [
+            key,
+            Object.fromEntries(
+                Object.entries(values).map(([name, value]) => [
+                    name,
+                    filled(value),
+                ]),
+            ),
+        ]),
+    );
+}
+
+/** The folders from the repository's root down to the given one. Only that one outside a repository. */
+function foldersTo(directory: string): string[] {
+    const folders = [directory];
+    for (let at = directory; !existsSync(path.join(at, '.git')); ) {
+        const parent = path.dirname(at);
+        if (parent === at) return [directory];
+        folders.unshift((at = parent));
+    }
+    return folders;
 }
 
 function describe({ plugins, skipped }: Discovery): string {
@@ -98,8 +140,11 @@ function main(args: string[]): number {
         return 2;
     }
     const target = path.resolve(directory);
-    const { options, servers } = configured(target);
-    const result = discover([target], options);
+    const folders = foldersTo(target);
+    const { options, servers } = configured(folders);
+    // As in opencode: the root of the project, and the folder it was opened in.
+    const projectDirs = [...new Set([folders[0] ?? target, target])];
+    const result = discover(projectDirs, options);
     result.plugins = withoutTaken(result.plugins, servers);
     if (flags.length) {
         const plugins = result.plugins.map((plugin) => ({

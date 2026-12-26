@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { loadCopilotPlugin, type MarketplaceEntry } from './components.ts';
-import { isDirectory, readObject, record } from './files.ts';
+import { isBroken, isDirectory, readObject, record } from './files.ts';
 import { isRecord } from './frontmatter.ts';
 import { localSource, openMarketplace } from './marketplace.ts';
 import { resolveServers } from './mcp.ts';
@@ -38,6 +38,19 @@ export function discoverCopilot(
         return record(readObject(file));
     };
     const settings = read(path.join(store, 'settings.json'));
+    if (isBroken(path.join(store, 'settings.json')))
+        return {
+            plugins: [],
+            skipped: [
+                {
+                    harness: 'copilot',
+                    key: path.join(store, 'settings.json'),
+                    // Read as empty, it would lose what it turns off.
+                    reason: 'not valid JSON, so nothing is loaded from Copilot CLI',
+                },
+            ],
+            watched,
+        };
     const enabled = record(settings.enabledPlugins);
     const { installedPlugins } = read(path.join(store, 'config.json'));
     const repo: Record<string, unknown> = {};
