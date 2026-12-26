@@ -299,6 +299,18 @@ describe('Claude Code', () => {
             ['https://x.dev:8/a', 'https://x.dev/a', false],
             ['https://x.dev/*', 'https://u:p@x.dev/a', true],
             ['*//x.dev/*', 'https://u:p@x.dev/a', true],
+            // A wildcard in the host covers every port, unless the pattern names one.
+            ['https://*.dev', 'https://x.dev:8/a', true],
+            ['https://*.dev/*', 'https://x.dev:8/a', true],
+            ['https://*.dev:443', 'https://x.dev:8/a', true],
+            ['https://*.dev:8', 'https://x.dev:9/a', false],
+            ['https://x*.dev/a', 'https://x.dev:8/a', true],
+            ['https://x.dev/*', 'https://x.dev:8/a', false],
+            ['http://*.dev/*', 'https://x.dev/a', false],
+            ['https://x.dev#z', 'https://x.dev/a', true],
+            ['https://x.dev/#z', 'https://x.dev/a', true],
+            ['https:/x.dev/a', 'https://x.dev/a', true],
+            ['https:x.dev/a', 'https://x.dev/a', true],
             ['https://*/*', 'https://x.dev:8/a', true],
             [' https://x.dev/b/../a#z ', 'https://x.dev/a', true],
             ['https://${NONE:-x.dev}/a', 'https://x.dev/a', true],
@@ -335,6 +347,20 @@ describe('Claude Code', () => {
                 deniedMcpServers: [{ serverCommand: ['node', '${NONE:-cmd}'] }],
             });
             expect(Object.keys(servers())).not.toContain('p:cmd');
+        });
+
+        it('fills in a variable inside the value of a variable', () => {
+            home.machine.env.OUTER = '${INNER}';
+            home.machine.env.INNER = 'x';
+            mcp({ a: run('${OUTER}') });
+            // Claude Code denies by the value with and without the inner one filled in, and allows by neither.
+            for (const word of ['x', '${OUTER}']) {
+                const entry = { serverCommand: ['node', word] };
+                install({ deniedMcpServers: [entry] });
+                expect(servers()).toEqual({});
+                install({ allowedMcpServers: [entry] });
+                expect(servers()).toEqual({});
+            }
         });
 
         it('is quick with any pattern a repository brings', () => {

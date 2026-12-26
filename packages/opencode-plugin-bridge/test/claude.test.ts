@@ -367,6 +367,13 @@ describe('what is enabled', () => {
             expect(keys()).toEqual([]);
         });
 
+        it('survives a folder it cannot look into', () => {
+            const folder = home.at('x'.repeat(5000));
+            expect(discover([folder], DEFAULTS, home.machine).plugins).toEqual(
+                [],
+            );
+        });
+
         it('does not believe a folder that only claims to be one', () => {
             link(home.at('elsewhere/.git'));
             expect(keys()).toEqual([]);

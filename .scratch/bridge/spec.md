@@ -69,7 +69,7 @@ Hooks
 
 - Plugins are read from the stores in place, from their files (ADR 0001).
 - A repository can turn a plugin off, never on (ADR 0002). The off switch counts even in a folder the harness doesn't trust.
-- A plugin installed for one project counts there and in its Git worktrees. A worktree's local settings are read below those of the main checkout, as in Claude Code. An off switch in any folder of the project counts, subfolder or root.
+- A plugin installed for one project counts there and in its Git worktrees. A worktree's local settings are read below those of the main checkout, as in Claude Code. An off switch in any folder of the project counts, subfolder or root. A repository's settings file over 1 MB is ignored.
 - Embedded shell runs only when the user starts the skill or command (ADR 0003).
 - Everything installed and enabled in its harness is active by default, MCP servers and hooks included.
 - When both harnesses have a plugin, Claude Code's copy wins.

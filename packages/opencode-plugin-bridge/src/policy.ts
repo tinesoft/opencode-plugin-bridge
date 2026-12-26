@@ -37,12 +37,24 @@ export function mcpPolicy(
         .filter((found) => found.length > 0)
         .map((found) => found.flat());
     return (name: string, config: McpConfig): string | undefined => {
+        const server = toServer(config, env);
         const isDenied = denied.some(
-            (entry) => entry.name === name || matches(entry, config, denies),
+            (entry) =>
+                entry.name === name ||
+                server.commands?.some((command) =>
+                    isDeepStrictEqual(entry.command, command),
+                ) ||
+                (entry.url !== undefined && denies(entry.url, server)),
         );
         if (isDenied) return 'blocked by deniedMcpServers in Claude Code';
         const isAllowed = allowed.every((list) =>
-            list.some((entry) => matches(entry, config, allows)),
+            list.some(
+                (entry) =>
+                    server.commands?.every((command) =>
+                        isDeepStrictEqual(entry.command, command),
+                    ) ||
+                    (entry.url !== undefined && allows(entry.url, server)),
+            ),
         );
         return isAllowed
             ? undefined
@@ -83,14 +95,31 @@ const fillIn = (text: string, env: Machine['env']) =>
             whole,
     );
 
-function matches(
-    entry: Entry,
-    config: McpConfig,
-    matchesUrl: (pattern: Pattern, url: string) => boolean,
-): boolean {
+interface Server {
+    /**
+     * The command, and what it becomes when the value of a variable holds another variable. Claude Code
+     * denies a server by either, and allows it only by both.
+     */
+    commands?: string[][];
+    href?: string;
+    address?: string;
+}
+
+function toServer(config: McpConfig, env: Machine['env']): Server {
     if (config.type === 'local')
-        return isDeepStrictEqual(entry.command, config.command);
-    return entry.url !== undefined && matchesUrl(entry.url, config.url);
+        return {
+            commands: [
+                config.command,
+                config.command.map((part) => fillIn(part, env)),
+            ],
+        };
+    const parsed = URL.parse(config.url);
+    if (parsed) parsed.username = parsed.password = '';
+    const found = address(config.url);
+    return {
+        href: parsed?.href ?? config.url,
+        ...(found === undefined ? {} : { address: found }),
+    };
 }
 
 interface Pattern {
@@ -100,14 +129,20 @@ interface Pattern {
 }
 
 function toPattern(text: string): Pattern {
-    const match = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]*)([^]*)$/i.exec(text);
-    if (!match) return { text };
-    const [, start = '', rest = ''] = match;
-    // A host that ends in a wildcard covers its ports too.
-    const anyPort = start.endsWith('*');
+    const match = /^(https?:)[\\/]*([^\\/?#]+)([^#]*)(#?)/i.exec(text);
+    // `https:*` could stand for anything.
+    if (!match || /^https?:\*/i.test(text)) return { text };
+    const [, scheme = '', authority = '', path = '', fragment] = match;
+    const [, host = '', port] = /^([^]*?)(?::(\d*|\*))?$/.exec(authority) ?? [];
+    // A wildcard in the host covers every port, unless the pattern names one.
+    const anyPort =
+        port === '*' ||
+        (host.slice(host.lastIndexOf('@') + 1).includes('*') &&
+            (!port || Number(port) === Number(PORTS[scheme.toLowerCase()])));
+    // Without a path, the pattern is for the whole host.
+    const whole = path === '' || (path === '/' && fragment);
     const found = address(
-        // Without a path, the pattern is for the whole host.
-        start.replace(/:\*$/, '') + (rest || '/*'),
+        `${scheme}//${host}${port && !anyPort ? `:${port}` : ''}${whole ? '/*' : path}`,
         anyPort ? '*' : undefined,
     );
     return found === undefined ? { text } : { text, address: found };
@@ -123,13 +158,12 @@ function address(url: string, port?: string): string | undefined {
     return `${protocol}//${hostname}:${port ?? (parsed.port || PORTS[protocol] || '')}${pathname}${search}`;
 }
 
-function denies({ text, address: known }: Pattern, url: string): boolean {
-    const target = address(url);
-    const parsed = URL.parse(url);
-    if (parsed) parsed.username = parsed.password = '';
+function denies(pattern: Pattern, { href, address }: Server): boolean {
     return (
-        blocks(text, parsed?.href ?? url) ||
-        (known !== undefined && target !== undefined && blocks(known, target))
+        (href !== undefined && blocks(pattern.text, href)) ||
+        (pattern.address !== undefined &&
+            address !== undefined &&
+            blocks(pattern.address, address))
     );
 }
 
@@ -152,12 +186,11 @@ function blocks(pattern: string, url: string): boolean {
 }
 
 /** Matches the host by itself: `https://*.example.com/*` must not allow `https://evil.com/.example.com/`. */
-function allows({ text, address: known }: Pattern, url: string): boolean {
-    if (text === '*') return true;
-    const target = address(url);
-    if (known === undefined || target === undefined) return false;
-    const [host, path] = split(known);
-    const [urlHost, urlPath] = split(target);
+function allows(pattern: Pattern, { href, address }: Server): boolean {
+    if (pattern.text === '*') return href !== undefined;
+    if (pattern.address === undefined || address === undefined) return false;
+    const [host, path] = split(pattern.address);
+    const [urlHost, urlPath] = split(address);
     return wildcard(host, urlHost) && wildcard(path, urlPath);
 }
 

@@ -138,7 +138,7 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
 - **A repository can turn a plugin off, never on.** Its `.claude/settings.json` or
   `.github/copilot/settings.json` cannot activate something you did not install or have disabled.
   Copilot CLI plugins follow both files, as in Copilot CLI. It obeys them only in a folder you trust; the
-  bridge always obeys an off switch.
+  bridge always obeys an off switch, except in a repository's settings file over 1 MB, which it ignores.
 - **Claude Code can enable a plugin for a folder by itself.** If you run it in a repository whose settings
   enable a plugin that you installed only for another project, it can record the plugin as installed there
   too, and the bridge follows. A plugin that you disabled for your user stays off everywhere.

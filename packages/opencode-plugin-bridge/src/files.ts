@@ -76,9 +76,9 @@ export function isFile(target: string): boolean {
     return stat(target)?.isFile() ?? false;
 }
 
-function stat(target: string) {
+function stat(target: string, look: typeof lstatSync = statSync) {
     try {
-        return statSync(target, { throwIfNoEntry: false });
+        return look(target, { throwIfNoEntry: false });
     } catch {
         // No permission, or a link that leads to itself.
         return undefined;
@@ -122,7 +122,7 @@ export function contains(root: string, target: string): boolean {
  */
 export function mainCheckout(directory: string): string | undefined {
     const link = path.join(directory, '.git');
-    if (!lstatSync(link, { throwIfNoEntry: false })?.isFile()) return undefined;
+    if (!stat(link, lstatSync)?.isFile()) return undefined;
     const target = /^gitdir: (.+)$/m.exec(readText(link) ?? '')?.[1]?.trim();
     if (!target) return undefined;
     const gitDir = path.resolve(directory, target);

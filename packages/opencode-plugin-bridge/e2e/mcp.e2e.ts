@@ -144,6 +144,12 @@ beforeAll(async () => {
     }
     Object.assign(
         plugins.claude.alpha['.mcp.json'].mcpServers,
+        {
+            'other-port': {
+                type: 'http',
+                url: `http://m.x.localhost:${port}/a`,
+            },
+        },
         Object.fromEntries(
             DENIED_URLS.map(([, url], index) => [
                 `url-${index}`,
@@ -206,6 +212,8 @@ beforeAll(async () => {
         enabledPlugins: { 'unwanted@from-claude': true },
         deniedMcpServers: [
             { serverName: 'plugin:alpha:denied' },
+            // Every port of the hosts, too.
+            { serverUrl: 'http://*.x.localhost' },
             ...DENIED_URLS.map(([pattern]) => ({
                 serverUrl: `http://127.0.0.1:${port}/${pattern}`,
             })),
@@ -293,7 +301,14 @@ it('starts servers as Claude Code does', async () => {
     expect(existsSync(file('alpha-file', 'claude'))).toBe(false);
     const names = mcp_servers.map(({ name }) => name);
     const ours = Object.keys(await status());
-    for (const name of ['denied', 'url-0', 'url-1', 'url-2', 'url-3']) {
+    for (const name of [
+        'denied',
+        'url-0',
+        'url-1',
+        'url-2',
+        'url-3',
+        'other-port',
+    ]) {
         expect(names).not.toContain(`plugin:alpha:${name}`);
         expect(ours).not.toContain(`alpha:${name}`);
     }
