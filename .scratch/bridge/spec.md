@@ -1,6 +1,6 @@
 # Bridge Claude Code and Copilot CLI plugins into opencode v2
 
-**Status:** needs-info. Stage 1 is built. MCP servers (ticket 01) are built. Agents and hooks wait for the open questions under Further Notes.
+**Status:** needs-info. Stage 1 is built. MCP servers (ticket 01) are built. Agents (ticket 02) are ready to build. Hooks wait for the open question under Further Notes.
 
 ## Problem Statement
 
@@ -54,8 +54,8 @@ Agents
 29. As an opencode user, I want a plugin's agents available as subagents, so that the model can delegate to them.
 30. As a security-conscious user, I want an agent's tool limits kept, so that a read-only agent stays read-only.
 31. As a security-conscious user, I want a tool name the bridge doesn't know to deny rather than allow, so that a gap never widens access.
-32. As an opencode user, I want an agent to work when its model has no counterpart in opencode, so that it isn't lost.
-33. As an opencode user, I want an agent I defined myself to keep its definition, so that the bridge never overrides me.
+32. As an opencode user, I want an agent to run on my session's model whatever model it names, so that it isn't lost.
+33. As an opencode user, I want each field I set for a plugin's agent in opencode to win, except to widen its tool limits, so that I can change its model or turn it off.
 34. As an opencode user, I want to turn off every plugin's agents with one option, so that my agent list stays short.
 
 Hooks
@@ -87,6 +87,19 @@ Hooks
 - A server switched off with `/mcp` in Claude Code isn't followed: that lives in `~/.claude.json`, which can hold an API key (ADR 0004).
 - An installed plugin counts as enabled only when its harness's settings say so. While a user's or a managed settings file is broken, nothing is loaded from that harness: read as empty, the file would lose what it turns off.
 - The user turns off or changes one server by configuring its id in opencode.
+- An agent's id is the name its CLI gives, behind the plugin's name. Claude Code uses the `name` field, or else the file's name, and includes subfolders (`plugin:folder:agent`). Copilot CLI uses the file's name without `.agent`, and ignores `name` and subfolders.
+- An agent runs on the session's model. `list` shows the model it names. opencode fails a subagent whose model it doesn't have, so the bridge never sets one.
+- The user's own definition under an agent's id is merged over the plugin's, field by field, by opencode itself. The bridge can't see it when it adds its agents. `disabled: true` turns one agent off.
+- An agent's tool limits hold even against the user's own rules (ADR 0006).
+- `disallowedTools` counts for both harnesses. Copilot CLI ignores it: this departs from "the CLI is followed", since the author meant a limit.
+- An agent without a `tools` list gets what opencode's `general` subagent gets, minus its `disallowedTools`.
+- A limit on part of a tool, such as `Bash(git *)`, becomes a rule for that part. When it can't be translated, an allowed tool is left out and a disallowed one is denied entirely.
+- opencode has one permission for writing and editing. Allowing `Write` or `Edit` allows both, disallowing either denies both.
+- An MCP tool is translated for the plugin's own servers and for those the user configured: `mcp__plugin_pp_srv__hello` is `pp_srv_hello`, `mcp__github__search` is `github_search`, and `mcp__github` is the whole server. An agent with such a tool also gets `execute`, through which opencode offers MCP tools.
+- `Agent(x)` allows starting only `x`. `Explore` and `general-purpose` are opencode's `explore` and `general`.
+- A tool name the bridge doesn't know, or of an MCP server that isn't there, grants and denies nothing. The agent loads, and `list` reports the name. A known harness tool without a counterpart in opencode isn't reported.
+- Tool limits leave opencode's rules for folders outside the project and for `.env` files alone.
+- Of an agent's other fields only `description`, the prompt and `maxTurns` (opencode's `steps`) are carried over. Path variables in the prompt are filled in, as in skills.
 - MIT-licensed code of other bridges may be reused, with attribution.
 - The bridge is a public npm package.
 
@@ -111,11 +124,10 @@ Hooks
 
 ## Further Notes
 
-Stages: skills and commands (done), MCP servers (ticket 01, done), agents (ticket 02), hooks (ticket 03).
+Stages: skills and commands (done), MCP servers (ticket 01, done), agents (ticket 02, ready to build), hooks (ticket 03).
 
-Open questions:
+Open question:
 
-- Agents: what becomes of a `model` alias, and of an unknown tool name.
 - Hooks: whether a hook that can't run or times out blocks the tool call. The answer gets an ADR.
 
 Before the first npm release, check whether opencode supports this natively by then (anomalyco/opencode issues 40629 and 40993).

@@ -33,6 +33,10 @@ A plugin of a local marketplace, which its harness reads in place rather than fr
 What the user does to a skill or command, with `/` or `@`. The model **loads** a skill.
 _Avoid_: Invoke, trigger, activate
 
+**Tool limits**:
+What an agent's plugin says about the tools it may use: those it allows and those it disallows.
+_Avoid_: Permissions (those are the host's rules)
+
 **Sensitive value**:
 An option of a plugin that its harness keeps apart as a secret, such as a token. The user gives it to the bridge.
 _Avoid_: Credential (that is the harness's own sign-in)
