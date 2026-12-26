@@ -54,11 +54,16 @@ export function discoverCopilot(
     const enabled = record(settings.enabledPlugins);
     const { installedPlugins } = read(path.join(store, 'config.json'));
     const repo: Record<string, unknown> = {};
+    const mentioned = new Set<string>();
     const serversOff = [settings.disabledMcpServers];
     for (const name of REPOSITORY_SETTINGS)
         for (const directory of projectDirs) {
             const found = read(path.join(directory, name));
             Object.assign(repo, found.enabledPlugins);
+            // What `.claude` enables is explained with Claude Code's plugins.
+            if (name.startsWith('.github/'))
+                for (const key of Object.keys(record(found.enabledPlugins)))
+                    mentioned.add(key);
             serversOff.push(found.disabledMcpServers);
         }
 
@@ -150,6 +155,13 @@ export function discoverCopilot(
             marketplace?.root ?? root,
         );
     }
+    for (const key of mentioned)
+        if (repo[key] === true && !seen.has(key))
+            result.skipped.push({
+                harness: 'copilot',
+                key,
+                reason: 'enabled by this repository but not installed by you',
+            });
     return result;
 }
 

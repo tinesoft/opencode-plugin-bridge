@@ -244,6 +244,104 @@ describe('what is enabled', () => {
         });
     });
 
+    const local = (projectPath: string) => ({
+        ...user('p'),
+        scope: 'local',
+        projectPath,
+    });
+
+    it('uses a plugin installed for this project alone, by its local settings', () => {
+        home.claude({ 'x@m': [local(home.project)] }, {});
+        expect(home.reasons()).toEqual({
+            'claude:x@m': 'not enabled in Claude Code',
+        });
+        home.write('project/.claude/settings.local.json', {
+            enabledPlugins: { 'x@m': true },
+        });
+        expect(home.ids()).toEqual(['x:s']);
+        home.claude({ 'x@m': [local(home.at('other'))] }, {});
+        expect(home.reasons()).toEqual({
+            'claude:x@m': 'installed for another project only',
+        });
+    });
+
+    it('keeps a disabled plugin off when Claude Code recorded a repository that enables it', () => {
+        home.write('project/.claude/settings.local.json', {
+            enabledPlugins: { 'x@m': true },
+        });
+        // Claude Code adds the second record by itself when it runs in the project.
+        home.claude(
+            { 'x@m': [user('p'), local(home.project)] },
+            { 'x@m': false },
+        );
+        expect(home.reasons()).toEqual({
+            'claude:x@m': 'disabled in Claude Code',
+        });
+        // It never adds this one: the user did.
+        home.claude(
+            {
+                'x@m': [
+                    local(home.project),
+                    { ...local(home.project), scope: 'project' },
+                ],
+            },
+            { 'x@m': false },
+        );
+        expect(home.ids()).toEqual(['x:s']);
+    });
+
+    describe('in a worktree', () => {
+        const link = (back: string, common = '../..') =>
+            home
+                .write(
+                    'project/.git',
+                    `gitdir: ${home.at('main/.git/worktrees/w')}\n`,
+                )
+                .write('main/.git/worktrees/w/gitdir', `${back}\n`)
+                .write('main/.git/worktrees/w/commondir', `${common}\n`);
+
+        beforeEach(() => {
+            home.claude(
+                {
+                    'x@m': [{ ...local(home.at('main')), scope: 'project' }],
+                    'y@m': [local(home.at('main'))],
+                },
+                {},
+            )
+                .write('project/.claude/settings.json', {
+                    enabledPlugins: { 'x@m': true },
+                })
+                .write('main/.claude/settings.local.json', {
+                    enabledPlugins: { 'y@m': true },
+                });
+        });
+        const keys = () => home.discover().plugins.map(({ key }) => key);
+
+        it("uses the main checkout's plugins and local settings", () => {
+            link(home.at('project/.git'));
+            expect(keys()).toEqual(['x@m', 'y@m']);
+            // Claude Code reads the local settings of the main checkout only.
+            home.write('project/.claude/settings.local.json', {
+                enabledPlugins: { 'y@m': false },
+            });
+            expect(keys()).toEqual(['x@m', 'y@m']);
+            home.write('main/.claude/settings.local.json', {
+                enabledPlugins: { 'x@m': false },
+            });
+            expect(keys()).toEqual([]);
+        });
+
+        it('does not believe a folder that only claims to be one', () => {
+            link(home.at('elsewhere/.git'));
+            expect(keys()).toEqual([]);
+            // Its own files, with a way back, that name another repository.
+            home.write('project/.git', 'gitdir: fake')
+                .write('project/fake/gitdir', home.at('project/.git'))
+                .write('project/fake/commondir', home.at('main/.git'));
+            expect(keys()).toEqual([]);
+        });
+    });
+
     it('follows managed settings over everything else', () => {
         home.claude(
             { 'x@m': [user('p')], 'y@m': [user('p')] },

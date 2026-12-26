@@ -60,10 +60,17 @@ Fixed after the review:
 - A broken settings file turned plugins on. A repository could stop discovery with JSON nested too deep, or freeze it with a slow URL pattern.
 - `deniedMcpServers` URL patterns follow Claude Code's rules for queries and trailing slashes, and `allowManagedMcpServersOnly` counts.
 
-For the maintainer to accept or change, both described in the README under Security:
+Accepted by the maintainer, both described in the README under Security:
 
-- A server that starts in the project's folder can pick up the repository's code, such as `npx` with a committed `node_modules`. The harness starts it there too, but asks for trust in the folder first.
+- A server that starts in the project's folder can pick up the repository's code, such as `npx` with a committed `node_modules` (ADR 0005).
 - A project's `opencode.json` can replace the bridge's options, `mcp: false` included.
+
+Install scopes, checked against Claude Code 2.1.358 and pinned in `e2e/scopes.e2e.ts`:
+
+- A plugin installed for a project was skipped in that project's Git worktrees. It is loaded there now. A folder that only claims to be a worktree isn't believed.
+- Claude Code records a plugin as installed for a folder by itself when it runs there and the folder's `settings.local.json` enables the plugin. That let a repository turn on a plugin the user had disabled; the user's off switch now wins. The cost: a plugin disabled for the user and enabled on purpose with scope `local` stays off here.
+- In a subfolder Claude Code drops a plugin installed with scope `project`. The bridge keeps it, since opencode's project is the whole repository.
+- `list` names a plugin that only a repository's `.github/copilot` settings enable.
 
 Known limits:
 

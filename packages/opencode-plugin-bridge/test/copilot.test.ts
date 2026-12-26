@@ -75,7 +75,27 @@ it('loads direct installs, and respects off switches of the user and the reposit
     expect(Object.keys(home.reasons())).toEqual([
         'copilot:off@m',
         'copilot:repo@m',
+        'copilot:evil@m',
     ]);
+});
+
+it('says why a plugin that only the repository enables is left out', () => {
+    home.write('project/.github/copilot/settings.json', {
+        enabledPlugins: { 'x@m': true, 'off@m': true },
+    })
+        .write('project/.github/copilot/settings.local.json', {
+            enabledPlugins: { 'off@m': false },
+        })
+        // Copilot CLI reads this one too, but it is Claude Code's to explain.
+        .write('project/.claude/settings.json', {
+            enabledPlugins: { 'theirs@m': true },
+        });
+    expect(home.ids()).toEqual([]);
+    expect(home.reasons()).toEqual({
+        'claude:theirs@m':
+            'enabled by this repository but not installed by you',
+        'copilot:x@m': 'enabled by this repository but not installed by you',
+    });
 });
 
 it('keeps the Claude Code copy of a plugin installed in both, unless Claude Code is off', () => {

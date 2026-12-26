@@ -125,6 +125,8 @@ Good to know:
 - Claude Code's `deniedMcpServers` and `allowedMcpServers` and Copilot CLI's `disabledMcpServers` count here
   too. A server you turned off with `/mcp` in Claude Code does not: use `mcp.servers` as above.
 - A plugin installed in both tools is loaded once, from Claude Code.
+- A Claude Code plugin installed for one project (scope `project` or `local`) is loaded in that project and
+  its Git worktrees, not in another clone.
 - Plugins synced from claude.ai, session-only plugins (`--plugin-dir`) and VS Code's own agent plugins
   are not read. Neither is Claude Code policy delivered by MDM or a server, only
   `managed-settings.json`.
@@ -137,6 +139,9 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
   `.github/copilot/settings.json` cannot activate something you did not install or have disabled.
   Copilot CLI plugins follow both files, as in Copilot CLI. It obeys them only in a folder you trust; the
   bridge always obeys an off switch.
+- **Claude Code can enable a plugin for a folder by itself.** If you run it in a repository whose
+  `.claude/settings.local.json` enables a plugin that you installed only for another project, it records
+  the plugin as installed there too, and the bridge follows. A plugin that you disabled stays off.
 - **Embedded shell runs only when you start it.** Typing `/plugin:name` runs the `` !`command` ``
   parts of that Claude Code skill or command, as Claude Code does. They run as you, **without an
   opencode permission prompt**. Set `"shell": false` to keep them as text.

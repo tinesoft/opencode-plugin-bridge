@@ -5,6 +5,7 @@ import {
     entries,
     isBroken,
     isDirectory,
+    mainCheckout,
     readObject,
     real,
     record,
@@ -23,7 +24,7 @@ const MARKETPLACE = ['.claude-plugin/marketplace.json'];
  *
  * A repository's own settings can turn a plugin off, never on: opencode has no trust prompt in
  * front of them. The one exception is a plugin the user installed for this very project, which
- * Claude Code records in the user's home (docs/adr/0002).
+ * Claude Code records in the user's home (docs/adr/0002). A worktree counts as its main checkout.
  */
 export function discoverClaude(
     machine: Machine,
@@ -48,8 +49,15 @@ export function discoverClaude(
     const user = record(userSettings.enabledPlugins);
     const repo: Record<string, unknown> = {};
     const repoSettings: Record<string, unknown>[] = [];
-    for (const name of ['settings.json', 'settings.local.json'])
-        for (const directory of projectDirs) {
+    const checkouts = projectDirs.map(
+        (directory) => mainCheckout(directory) ?? directory,
+    );
+    for (const [name, directories] of [
+        ['settings.json', projectDirs],
+        // Claude Code reads a worktree's from the main checkout.
+        ['settings.local.json', checkouts],
+    ] as const)
+        for (const directory of directories) {
             // At home, the "project" file is the user's own settings file.
             const file = path.join(directory, '.claude', name);
             if (real(file) === real(path.join(config, 'settings.json')))
@@ -98,20 +106,25 @@ export function discoverClaude(
         const records = (
             Array.isArray(registry[key]) ? registry[key] : []
         ).filter(isRecord);
-        const forProject = records.find(
+        const forProject = records.filter(
             ({ projectPath }) =>
                 typeof projectPath === 'string' &&
-                projectDirs.some(
+                [...projectDirs, ...checkouts].some(
                     (directory) => real(directory) === real(projectPath),
                 ),
         );
         const installed =
-            forProject ??
+            forProject[0] ??
             records.find(
                 ({ scope }) => scope === 'user' || scope === 'managed',
             );
 
-        const own = forProject ? (repo[key] ?? user[key]) : user[key];
+        // Claude Code adds a local record by itself when it runs in a repository whose local settings
+        // enable the plugin, so that record alone doesn't undo the user's off switch.
+        const chosen =
+            forProject.some(({ scope }) => scope !== 'local') ||
+            (forProject.length > 0 && user[key] !== false);
+        const own = chosen ? (repo[key] ?? user[key]) : user[key];
         const wanted = managed[key] ?? (repo[key] === false ? false : own);
         if (wanted === false) {
             skip(

@@ -92,3 +92,25 @@ export function contains(root: string, target: string): boolean {
             !path.isAbsolute(relative))
     );
 }
+
+/**
+ * The main checkout of a Git worktree. Undefined for any other folder, and for one that only claims to
+ * be a worktree: the main repository must point back at it.
+ */
+export function mainCheckout(directory: string): string | undefined {
+    const link = path.join(directory, '.git');
+    const target = /^gitdir: (.+)$/m.exec(readText(link) ?? '')?.[1]?.trim();
+    if (!target) return undefined;
+    const gitDir = path.resolve(directory, target);
+    const read = (name: string) => {
+        const text = readText(path.join(gitDir, name))?.trim();
+        return text ? real(path.resolve(gitDir, text)) : undefined;
+    };
+    const common = read('commondir');
+    return common &&
+        path.basename(common) === '.git' &&
+        path.dirname(real(gitDir)) === path.join(common, 'worktrees') &&
+        read('gitdir') === real(link)
+        ? path.dirname(common)
+        : undefined;
+}

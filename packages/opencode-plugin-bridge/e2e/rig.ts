@@ -104,7 +104,8 @@ export class Rig {
     readonly root = realpathSync(
         mkdtempSync(path.join(tmpdir(), 'bridge-e2e-')),
     );
-    readonly project = path.join(this.root, 'project');
+    /** The folder that every CLI runs in. */
+    project = path.join(this.root, 'project');
     readonly model = new StubModel();
     private readonly env: NodeJS.ProcessEnv;
     private server?: ChildProcess;
