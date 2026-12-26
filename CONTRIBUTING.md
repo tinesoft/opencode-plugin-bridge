@@ -45,10 +45,15 @@ history checks in `tools/scripts`.
 ### Try it in opencode
 
 ```sh
-pnpm build
+pnpm opencode                  # in this repository
+pnpm opencode /path/to/project # in another one
 ```
 
-Then list the package's directory in `~/.config/opencode/opencode.json`:
+This builds the bridge, then opens the pinned opencode with it, on a private server. Your opencode
+configuration still applies and is not changed.
+
+To use your build in every opencode session instead, run `pnpm build` and list the package's directory in
+`~/.config/opencode/opencode.json`:
 
 ```json
 {

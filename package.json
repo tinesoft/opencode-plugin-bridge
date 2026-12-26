@@ -16,6 +16,7 @@
     "test": "nx run-many -t test",
     "e2e": "nx run-many -t e2e",
     "compare": "nx run-many -t compare",
+    "opencode": "nx run opencode-plugin-bridge:opencode --outputStyle=stream-without-prefixes",
     "lint": "nx run-many -t lint",
     "typecheck": "nx run-many -t typecheck",
     "format": "nx format",

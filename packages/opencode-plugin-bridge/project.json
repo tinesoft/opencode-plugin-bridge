@@ -59,6 +59,14 @@
         "cwd": "{projectRoot}"
       }
     },
+    "opencode": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "cache": false,
+      "options": {
+        "command": "OPENCODE_CONFIG_CONTENT=\"{\\\"plugins\\\":[\\\"$PWD/{projectRoot}\\\"]}\" {projectRoot}/node_modules/.bin/opencode --standalone"
+      }
+    },
     "lint": {
       "executor": "nx:run-commands",
       "options": {
