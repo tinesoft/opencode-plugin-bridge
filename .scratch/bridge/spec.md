@@ -42,12 +42,12 @@ MCP servers
 20. As an opencode user, I want the MCP servers of my enabled plugins to start in opencode, so that their tools are there without configuration.
 21. As an opencode user, I want local and remote servers to work, so that it doesn't matter how a plugin reaches its service.
 22. As a plugin author, I want path variables, environment variables and their defaults filled in as the harness does, so that my server starts unchanged.
-23. As a Claude Code user, I want the plugin options I saved to reach the server, so that I don't enter them again.
+23. As a Claude Code user, I want the non-sensitive plugin options I saved to reach the server, so that I don't enter them again.
 24. As an opencode user, I want a server I configured in opencode to keep its definition, so that the bridge never overrides me.
 25. As an opencode user, I want a server whose tools would collide with another server's to be skipped with a reason, so that no tool is silently replaced.
 26. As an opencode user, I want servers to stop when their plugin is disabled, so that nothing keeps running.
 27. As an opencode user, I want to turn off every plugin's MCP servers with one option, so that I can keep only text components.
-28. As a security-conscious user, I want secrets kept out of `list` and of logs, so that I can share their output.
+28. As a security-conscious user, I want to give the bridge a plugin's secrets myself, and have them kept out of `list` and of logs, so that it never opens my harness's credentials.
 
 Agents
 
@@ -78,6 +78,7 @@ Hooks
 - Data is loaded before the host's synchronous transform callbacks run; a change reloads the domains it touches.
 - An MCP server's id is `plugin:server`. opencode turns `:` into `_` in tool names, so the model sees `plugin_server_tool`.
 - A plugin's server whose tool prefix equals that of another server is skipped, with the reason in `list`.
+- The bridge never reads a harness's credential store (ADR 0004). The user gives a sensitive `user_config` value in the bridge's `userConfig` option, by plugin key; opencode's `{env:VAR}` keeps it out of the config file. A server that lacks one is skipped, and `list` names the missing value.
 - MIT-licensed code of other bridges may be reused, with attribution.
 - The bridge is a public npm package.
 
@@ -106,7 +107,7 @@ Stages: skills and commands (done), MCP servers and agents (tickets 01 and 02), 
 
 Open questions:
 
-- MCP servers: what to do with a sensitive `user_config` value, which lives in Claude Code's credential store.
+- MCP servers: what to do with a remote server whose headers come from a command (`headersHelper`).
 - Agents: what becomes of a `model` alias, and of an unknown tool name.
 - Hooks: whether a hook that can't run or times out blocks the tool call. The answer gets an ADR.
 

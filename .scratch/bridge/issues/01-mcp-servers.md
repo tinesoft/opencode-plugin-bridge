@@ -13,7 +13,10 @@
 - [ ] A server's id is `plugin:server`
 - [ ] A server the user configured in opencode keeps its definition
 - [ ] A server whose tool prefix equals another server's is skipped, with a reason
-- [ ] Sensitive `user_config` values are handled as decided, and never appear in `list`
+- [ ] A sensitive `user_config` value comes from the `userConfig` option, by plugin key, and `{env:VAR}` works there, end to end
+- [ ] A server that lacks a sensitive value is skipped, and `list` names the missing one
+- [ ] A sensitive value never appears in `list`, in a skill or in a command
+- [ ] The bridge never opens a harness's credential store (ADR 0004)
 - [ ] Disabling a plugin in its harness stops its servers, without a restart
 - [ ] A repository can't start a server of a plugin that the user didn't enable (ADR 0002)
 - [ ] `mcp: false` starts none
@@ -23,7 +26,11 @@
 
 Decided: the id is `plugin:server`, and a colliding server is skipped.
 
-Open: what to do with a sensitive `user_config` value.
+Decided: sensitive `user_config` values come from the bridge's options, never from the harness's credential store (ADR 0004).
+
+Open: a remote server whose headers come from a command (`headersHelper`), which opencode's config has no counterpart for.
+
+`list` reads the config itself, so it sees `{env:VAR}` as text: it must count that as given and never print it.
 
 Copilot CLI 1.0.129, observed in real sessions with a stub model:
 
