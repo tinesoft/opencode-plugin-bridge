@@ -1,12 +1,13 @@
 import { unwatchFile, watchFile } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import type { Plugin } from '@opencode/plugin';
+import { isDenied, isToolDenied, withLimits } from './agents.ts';
 import { discover } from './discover.ts';
 import { asString } from './frontmatter.ts';
 import { withoutTaken } from './mcp.ts';
 import { readOptions } from './options.ts';
 import { isDynamic, render, runShell, type Shell } from './render.ts';
-import type { BridgedPlugin, CommandDef, SkillDef } from './types.ts';
+import type { BridgedPlugin, CommandDef, Rule, SkillDef } from './types.ts';
 import { substitute } from './variables.ts';
 
 type Context = Plugin.Context;
@@ -15,6 +16,15 @@ type SkillInfo = Parameters<
 >[0];
 
 const POLL_MS = 1000;
+
+/**
+ * The last known limits of each agent, for a session that moves to a project where its plugin is off.
+ * opencode loads the bridge anew for each project, so only the global object is shared.
+ */
+const shared = globalThis as {
+    opencodePluginBridgeLimits?: Map<string, Rule[]>;
+};
+const limitsAnywhere = (shared.opencodePluginBridgeLimits ??= new Map());
 
 const plugin: Plugin.Plugin = {
     id: 'opencode-plugin-bridge',
@@ -75,13 +85,38 @@ const plugin: Plugin.Plugin = {
             }
         });
 
+        const reloadAgents = () =>
+            void ctx.agent
+                .reload()
+                .catch((error: unknown) =>
+                    console.warn(
+                        'opencode-plugin-bridge: reload failed:',
+                        error,
+                    ),
+                );
+        // The names of the user's own MCP servers, which only the editor knows.
+        let configured: string[] = [];
+        let started = false;
         await ctx.mcp.transform((editor) => {
-            // The user's own servers are there already, and keep their definition.
-            const configured = editor.list().map(([name]) => name);
+            // They are there already, and keep their definition.
+            const names = editor.list().map(([name]) => name);
+            const changed = !isDeepStrictEqual(names, configured);
+            configured = names;
+            // Tool limits name servers, so they change with them.
+            if (started && changed) queueMicrotask(reloadAgents);
             for (const owner of withoutTaken(current.plugins, configured))
                 for (const { id, config } of owner.mcpServers)
                     editor.set(id, config);
         });
+
+        await limitAgents(ctx, () => ({
+            plugins: withLimits(
+                withoutTaken(current.plugins, configured),
+                configured,
+            ),
+            directory,
+        }));
+        started = true;
 
         // watchFile polls, which also covers a file that doesn't exist yet and one that is replaced
         // rather than written to, on every platform.
@@ -96,6 +131,8 @@ const plugin: Plugin.Plugin = {
                 ctx.command.reload(),
                 ctx.mcp.reload(),
             ]);
+            // After the MCP servers, which their tool limits name.
+            await ctx.agent.reload();
         };
         const onChange = () =>
             void refresh().catch((error: unknown) =>
@@ -119,6 +156,69 @@ const plugin: Plugin.Plugin = {
 };
 
 export default plugin;
+
+/**
+ * Adds the agents, and holds them to their tool limits, whatever the user's rules allow (ADR 0006).
+ * opencode doesn't ask for a permission in every tool, so calls are checked too.
+ */
+async function limitAgents(
+    ctx: Context,
+    now: () => { plugins: BridgedPlugin[]; directory: string },
+): Promise<void> {
+    // An agent stays here when its plugin is disabled: a session can go on with it.
+    const limits = new Map<string, Rule[]>();
+    const limitsOf = (agent: string) =>
+        limits.get(agent) ?? limitsAnywhere.get(agent);
+
+    await ctx.permission.hook('evaluate', async (event) => {
+        const agent =
+            event.agent ??
+            (await ctx.session.get({ sessionID: event.sessionID })).agent;
+        const rules = agent && limitsOf(agent);
+        if (!rules) return;
+        const { action, resources, metadata } = event;
+        // A command that opencode can't take apart is compared as a whole: `git x; eval y` is a `git *`.
+        const unclear = action === 'shell' && metadata?.reason !== undefined;
+        if (!isDenied(rules, action, unclear ? ['*'] : resources)) return;
+        event.effect = 'deny';
+        event.message = refusal(agent, action);
+    });
+    await ctx.tool.hook('execute.before', ({ agent, tool, info }) => {
+        const action = info?.options?.permission ?? tool;
+        if (isToolDenied(limitsOf(agent) ?? [], action))
+            throw new Error(refusal(agent, action));
+    });
+
+    await ctx.agent.transform((editor) => {
+        const { plugins, directory } = now();
+        for (const owner of plugins)
+            for (const agent of owner.agents) {
+                // Two marketplaces can hold a plugin of the same name: the first one wins.
+                if (editor.get(agent.id)) continue;
+                limits.set(agent.id, agent.limits);
+                limitsAnywhere.set(agent.id, agent.limits);
+                editor.update(agent.id, (info) => {
+                    info.mode = 'subagent';
+                    if (agent.description) info.description = agent.description;
+                    info.system = substitute(
+                        agent.prompt,
+                        owner,
+                        directory,
+                        agent.path,
+                    );
+                    if (agent.steps) info.steps = agent.steps;
+                    // Like opencode's own subagents, it can't ask the user.
+                    info.permissions.push(
+                        { action: 'question', resource: '*', effect: 'deny' },
+                        ...agent.limits,
+                    );
+                });
+            }
+    });
+}
+
+const refusal = (agent: string, action: string) =>
+    `The plugin of the agent ${agent} does not let it use "${action}" for this.`;
 
 /** opencode brands its ids; the bridge builds them from plain strings, here only. */
 const toId = (id: string) => id as SkillInfo['id'];

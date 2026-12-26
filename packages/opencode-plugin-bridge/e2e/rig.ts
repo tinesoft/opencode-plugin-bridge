@@ -6,7 +6,7 @@ import {
     rmSync,
     writeFileSync,
 } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -26,11 +26,25 @@ interface AcpMessage {
 
 interface ModelRequest {
     messages: { role: string; content: unknown }[];
-    tools?: unknown[];
+    tools?: { name?: string; function?: { name: string } }[];
 }
 
-/** An OpenAI-compatible model that records requests. `CALL <id>` makes it use the skill tool, and
- * `RUN <code>` the execute tool, through which opencode offers MCP tools. */
+/** A prompt that makes the stub model call a tool. The input can hold such a prompt, for a subagent. */
+export const use = (tool: string, input: object) =>
+    `USE ${tool} ${Buffer.from(JSON.stringify(input)).toString('base64url')} .`;
+
+function requestedCall(text: string) {
+    const [, name, input] = /USE ([\w-]+) ([\w-]+) \./.exec(text) ?? [];
+    return name && input
+        ? { name, input: Buffer.from(input, 'base64url').toString() }
+        : undefined;
+}
+
+export const toolNames = ({ tools = [] }: ModelRequest) =>
+    tools.map((tool) => String(tool.name ?? tool.function?.name));
+
+/** An OpenAI-compatible model that records requests. `use()` makes it call a tool, `CALL <id>` the skill
+ * tool, and `RUN <code>` the execute tool, through which opencode offers MCP tools. */
 class StubModel {
     readonly requests: ModelRequest[] = [];
     private readonly server: Server = createServer((request, response) => {
@@ -39,11 +53,15 @@ class StubModel {
         request.on('end', () => {
             const parsed = JSON.parse(body) as ModelRequest;
             this.requests.push(parsed);
+            if (request.url?.startsWith('/v1/messages'))
+                return void answerClaude(response, parsed);
             const last = parsed.messages.at(-1);
             const text = JSON.stringify(last?.content);
             const id = /CALL ([\w:-]+)/.exec(text)?.[1];
             const code = /RUN ([^"\\]+)/.exec(text)?.[1];
-            const call = parsed.tools && last?.role === 'user' && (id ?? code);
+            const used = requestedCall(text);
+            const call =
+                parsed.tools && last?.role === 'user' && (used ?? id ?? code);
             const delta = call
                 ? {
                       tool_calls: [
@@ -52,10 +70,11 @@ class StubModel {
                               id: 'call_1',
                               type: 'function',
                               function: {
-                                  name: id ? 'skill' : 'execute',
-                                  arguments: JSON.stringify(
-                                      id ? { id } : { code },
-                                  ),
+                                  name:
+                                      used?.name ?? (id ? 'skill' : 'execute'),
+                                  arguments:
+                                      used?.input ??
+                                      JSON.stringify(id ? { id } : { code }),
                               },
                           },
                       ],
@@ -88,6 +107,52 @@ class StubModel {
     stop(): void {
         this.server.close();
     }
+}
+
+/** Answers in Anthropic's format. Claude Code adds messages of its own after the prompt. */
+function answerClaude(
+    response: ServerResponse,
+    { messages }: ModelRequest,
+): void {
+    const text = JSON.stringify(messages);
+    const call = text.includes('"tool_result"')
+        ? undefined
+        : requestedCall(text);
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    const send = (type: string, data: object) =>
+        response.write(
+            `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`,
+        );
+    const usage = { input_tokens: 1, output_tokens: 1 };
+    send('message_start', {
+        message: {
+            id: 'm',
+            type: 'message',
+            role: 'assistant',
+            model: 'm',
+            content: [],
+            usage,
+        },
+    });
+    send('content_block_start', {
+        index: 0,
+        content_block: call
+            ? { type: 'tool_use', id: 'call_1', name: call.name, input: {} }
+            : { type: 'text', text: '' },
+    });
+    send('content_block_delta', {
+        index: 0,
+        delta: call
+            ? { type: 'input_json_delta', partial_json: call.input }
+            : { type: 'text_delta', text: 'done' },
+    });
+    send('content_block_stop', { index: 0 });
+    send('message_delta', {
+        delta: { stop_reason: call ? 'tool_use' : 'end_turn' },
+        usage,
+    });
+    send('message_stop', {});
+    response.end();
 }
 
 /** The npm launchers start the real binary as a child, so stop the whole process group. */
@@ -158,14 +223,26 @@ export class Rig {
      * What Claude Code itself lists at the start of a session. It never reaches a model. The session
      * goes on until `done`.
      */
-    async claudeInit(done?: () => Promise<unknown>): Promise<{
+    async claudeInit(
+        done?: () => Promise<unknown>,
+        ...flags: string[]
+    ): Promise<{
+        agents: string[];
+        tools: string[];
         mcp_servers: { name: string }[];
         skills: string[];
         slash_commands: string[];
     }> {
         const child = spawn(
             path.join(BIN, 'claude'),
-            ['-p', 'hi', '--output-format', 'stream-json', '--verbose'],
+            [
+                '-p',
+                'hi',
+                '--output-format',
+                'stream-json',
+                '--verbose',
+                ...flags,
+            ],
             {
                 cwd: this.project,
                 env: {
@@ -197,6 +274,25 @@ export class Rig {
         throw new Error(`Claude Code sent no init message: ${output}`);
     }
 
+    /** Runs one prompt in a real Claude Code session with the stub as its model, and returns its requests. */
+    async claudePrompt(
+        prompt: string,
+        ...flags: string[]
+    ): Promise<ModelRequest[]> {
+        const before = this.model.requests.length;
+        const child = run(path.join(BIN, 'claude'), ['-p', prompt, ...flags], {
+            cwd: this.project,
+            env: {
+                ...this.env,
+                ANTHROPIC_API_KEY: 'sk-ant-not-a-key',
+                ANTHROPIC_BASE_URL: this.modelUrl.replace(/\/v1$/, ''),
+            },
+        });
+        child.child.stdin?.end();
+        await child;
+        return this.model.requests.slice(before);
+    }
+
     /** Copilot CLI with the stub as its model, which needs no sign-in. */
     private get copilotEnv(): NodeJS.ProcessEnv {
         return {
@@ -211,13 +307,17 @@ export class Rig {
 
     /** Runs one prompt in a real Copilot session, and returns the requests its model got. */
     async copilotPrompt(...flags: string[]): Promise<string> {
+        return JSON.stringify(await this.copilotRequests(...flags));
+    }
+
+    async copilotRequests(...flags: string[]): Promise<ModelRequest[]> {
         const before = this.model.requests.length;
         await run(
             path.join(BIN, 'copilot'),
             ['-p', 'hi', '--allow-all-tools', ...flags],
             { cwd: this.project, env: this.copilotEnv },
         );
-        return JSON.stringify(this.model.requests.slice(before));
+        return this.model.requests.slice(before);
     }
 
     /**
@@ -382,6 +482,39 @@ export class Rig {
                 typeof content === 'string' ? content : JSON.stringify(content),
             )
             .join('\n');
+    }
+
+    /** Has an agent of opencode call a tool, and returns what the tool answered. */
+    async callAs(
+        agent: string,
+        tool: string,
+        input: object,
+        sessionID?: string,
+    ): Promise<{ sessionID: string; answer: string; offered: string[] }> {
+        const id =
+            sessionID ??
+            (
+                await this.api<{ id: string }>('POST', '/api/session', {
+                    location: { directory: this.project },
+                    agent,
+                })
+            ).id;
+        const before = this.model.requests.length;
+        await this.api('POST', `/api/session/${id}/prompt`, {
+            text: use(tool, input),
+        });
+        for (;;) {
+            const request = this.model.requests
+                .slice(before)
+                .find(({ messages }) => messages.at(-1)?.role === 'tool');
+            if (request)
+                return {
+                    sessionID: id,
+                    answer: JSON.stringify(request.messages.at(-1)?.content),
+                    offered: toolNames(request),
+                };
+            await new Promise((resolve) => setTimeout(resolve, 50));
+        }
     }
 
     stop(): void {

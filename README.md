@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Use the plugins you installed with Claude Code and GitHub Copilot CLI in
-[opencode](https://opencode.ai) v2. Their skills, commands and MCP servers show up as if they were opencode's own.
+[opencode](https://opencode.ai) v2. Their skills, commands, agents and MCP servers show up as if they were opencode's own.
 
 - **Nothing to install twice.** The bridge reads plugins where Claude Code and Copilot CLI keep them.
   It copies nothing and never writes to their folders.
@@ -38,6 +38,9 @@ Everything is named `plugin:name`, as in Claude Code:
 | `/my-plugin:deploy staging`             | Runs a command of the plugin                               |
 | Nothing                                 | The model picks a skill when its description fits the task |
 
+The agents of your enabled plugins are subagents in opencode, such as `my-plugin:reviewer`. The model can
+hand them work, and you can ask it to.
+
 The MCP servers of your enabled plugins start with opencode, and the model can call their tools.
 
 To see what is available, where it comes from and why something is missing:
@@ -65,6 +68,7 @@ npx opencode-plugin-bridge list
 | `copilot`    | `true`  | Load Copilot CLI plugins                                                                  |
 | `skills`     | `true`  | Load skills                                                                               |
 | `commands`   | `true`  | Load the plugins' commands. Skills keep their `/` form                                    |
+| `agents`     | `true`  | Load the plugins' agents                                                                  |
 | `mcp`        | `true`  | Start the plugins' MCP servers                                                            |
 | `shell`      | `true`  | Run the shell commands a Claude Code skill or command embeds (see [Security](#security))  |
 | `disable`    | `[]`    | Plugins to leave out: `name`, `name@marketplace`, or either after `claude:` or `copilot:` |
@@ -97,6 +101,23 @@ To turn off or change a single server, configure one with its name in opencode. 
 }
 ```
 
+### One agent
+
+To change or turn off a single agent, use its name in opencode's config. Each field you set wins over the
+plugin's:
+
+```json
+"agents": {
+    "some-plugin:reviewer": { "model": "anthropic/claude-sonnet-5-6" },
+    "some-plugin:writer": { "disabled": true }
+}
+```
+
+You can tighten an agent's tool limits with `permissions`, but not widen them: a rule that allows more has
+no effect, under the agent's name or for all agents. For a wider agent, define one of your own under another
+name. opencode can still show an agent a tool that your rules allow and its plugin doesn't. Calling it is
+refused.
+
 ## What is supported
 
 |                                                      | Claude Code                                    | Copilot CLI                                        |
@@ -111,7 +132,9 @@ To turn off or change a single server, configure one with its name in opencode. 
 | `user-invocable: false`                              | No `/` form. opencode still offers it with `@` | Same                                               |
 | Local MCP servers                                    | Yes                                            | Yes                                                |
 | Remote MCP servers                                   | HTTP only                                      | HTTP only                                          |
-| Agents, hooks                                        | Not yet                                        | Not yet                                            |
+| Agents                                               | Yes, subfolders included                       | Yes, named after their file                        |
+| An agent's `tools` and `disallowedTools`             | Yes                                            | Yes, though Copilot CLI ignores `disallowedTools`  |
+| Hooks                                                | Not yet                                        | Not yet                                            |
 
 Good to know:
 
@@ -119,6 +142,17 @@ Good to know:
 - `opencode run` sends `/name` and `@name` as plain text. The model can still load the skill itself.
 - `allowed-tools`, `model` and similar frontmatter is ignored, and skills that name Claude Code's tools
   are not rewritten.
+- An agent runs on your session's model. `list` shows the model it names. Of its other fields only
+  `description` and `maxTurns` count: `skills`, `hooks`, `permissionMode`, `memory`, `isolation`, `background`,
+  `color`, `mcp-servers`, `infer`, `disable-model-invocation` and the like are ignored.
+- `tools: Bash(git *)` allows only those commands, and `Read(src/**)`, `WebFetch(domain:example.com)`,
+  `Skill(name)` and `Agent(name)` work alike. What opencode can't limit that way is left out, and `list` says so.
+  `disallowedTools: Bash(rm *)` takes the whole shell away, as in Claude Code.
+- Like opencode's own rules, a limit such as `Bash(git *)` doesn't look at where output goes:
+  `git log > file` writes a file, even when the agent may not edit.
+- opencode has one permission for writing and editing: allowing one allows both, and denying one
+  denies both.
+- An agent whose limits can't be read is skipped, and so are two agents of a plugin with one name.
 - Embedded shell with `shell: powershell` runs in `pwsh`, or in Windows' own `powershell` without it.
 - opencode has no support for MCP servers over SSE or WebSocket, or whose headers come from a command
   (`headersHelper`). They are skipped, and so is a server that Copilot CLI limits to some of its `tools`.
@@ -152,6 +186,9 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
   `some-server` from the repository's own `node_modules`.
 - **A project's `opencode.json` can replace the bridge's options**, `"mcp": false` included: opencode uses
   the last entry for a plugin. Such a file can also start programs without the bridge.
+- **An agent keeps its plugin's tool limits**, whatever your rules allow, also in a session that goes on after
+  you disabled the plugin. If you have an entry under the agent's name in opencode's config, that entry stays
+  an agent of its own: once opencode restarts without the plugin, only your rules count for it.
 - What you type after the slash is quoted, and never becomes a command.
 - Paths in a manifest may not lead outside the plugin.
 

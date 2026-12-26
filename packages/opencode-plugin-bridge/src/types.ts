@@ -52,18 +52,47 @@ export interface McpServerDef {
     config: McpConfig;
 }
 
-/** An MCP server the bridge found and left out, and why. */
-export interface SkippedServer {
+/** A permission rule, as opencode writes one. The last that matches counts. */
+export interface Rule {
+    action: string;
+    resource: string;
+    effect: 'allow' | 'deny' | 'ask';
+}
+
+export interface AgentDef {
+    /** What opencode calls it: `<plugin>:<agent>`. */
+    id: string;
+    description?: string;
+    /** Absolute path of its Markdown file. */
+    path: string;
+    prompt: string;
+    /** The model it names. It runs on the session's. */
+    model?: string;
+    /** How many turns it may take. */
+    steps?: number;
+    /** The tools it allows, in its harness's words. Without it, all of them. */
+    tools?: string[];
+    disallowedTools: string[];
+    /** The same, as rules of opencode. */
+    limits: Rule[];
+    /** Names in its tool limits that the bridge can't carry over. */
+    notes: string[];
+}
+
+/** An MCP server or agent the bridge found and left out, and why. */
+export interface SkippedComponent {
     id: string;
     reason: string;
 }
 
-/** The skills and commands found in one plugin directory. */
+/** The skills, commands and agents found in one plugin directory. */
 export interface Components {
-    /** The plugin's own name, which prefixes every skill and command. */
+    /** The plugin's own name, which prefixes every component. */
     name: string;
     skills: SkillDef[];
     commands: CommandDef[];
+    agents: AgentDef[];
+    skippedAgents: SkippedComponent[];
     /** Parts of the plugin the bridge does not carry over, such as `hooks`. */
     notCarriedOver: string[];
     /** Problems that left something out. The rest of the plugin still loads. */
@@ -82,7 +111,7 @@ export interface BridgedPlugin extends Components {
     /** Saved, non-sensitive `userConfig` values. */
     userConfig: Record<string, unknown>;
     mcpServers: McpServerDef[];
-    skippedServers: SkippedServer[];
+    skippedServers: SkippedComponent[];
 }
 
 /** A plugin the bridge found and left out, and why. */

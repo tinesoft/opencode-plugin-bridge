@@ -6,7 +6,7 @@ import type {
     Machine,
     McpConfig,
     McpServerDef,
-    SkippedServer,
+    SkippedComponent,
 } from './types.ts';
 
 /** The MCP servers a plugin declares, and whose rules they follow. */
@@ -41,9 +41,9 @@ export function resolveServers(
     owner: Owner,
     { rules, servers }: DeclaredServers,
     surroundings: Surroundings,
-): { mcpServers: McpServerDef[]; skippedServers: SkippedServer[] } {
+): { mcpServers: McpServerDef[]; skippedServers: SkippedComponent[] } {
     const mcpServers: McpServerDef[] = [];
-    const skippedServers: SkippedServer[] = [];
+    const skippedServers: SkippedComponent[] = [];
     for (const [name, spec] of Object.entries(servers)) {
         const id = `${owner.name}:${name}`;
         try {
@@ -264,7 +264,8 @@ function fromEnv(whole: string, inner: string, env: Machine['env']): string {
 }
 
 /** What opencode makes of a server's name in front of its tools' names. */
-const prefix = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, '_');
+export const toolPrefix = (name: string) =>
+    name.replace(/[^a-zA-Z0-9_-]/g, '_');
 
 /**
  * Skips each server whose tools would get the names of another's: one the user configured in
@@ -274,13 +275,13 @@ export function withoutTaken(
     plugins: BridgedPlugin[],
     configured: string[] = [],
 ): BridgedPlugin[] {
-    const taken = new Map(configured.map((name) => [prefix(name), name]));
+    const taken = new Map(configured.map((name) => [toolPrefix(name), name]));
     return plugins.map((plugin) => {
         const skippedServers = [...plugin.skippedServers];
         const mcpServers = plugin.mcpServers.filter(({ id }) => {
-            const other = taken.get(prefix(id));
+            const other = taken.get(toolPrefix(id));
             if (other === undefined) {
-                taken.set(prefix(id), id);
+                taken.set(toolPrefix(id), id);
                 return true;
             }
             skippedServers.push({

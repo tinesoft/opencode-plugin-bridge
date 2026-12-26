@@ -233,6 +233,7 @@ function marketplaceEntry(value: unknown): MarketplaceEntry {
     return {
         ...(entry.skills === undefined ? {} : { skills: entry.skills }),
         ...(entry.commands === undefined ? {} : { commands: entry.commands }),
+        ...(entry.agents === undefined ? {} : { agents: entry.agents }),
         ...(entry.mcpServers === undefined
             ? {}
             : { mcpServers: entry.mcpServers }),

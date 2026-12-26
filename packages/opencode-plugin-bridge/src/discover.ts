@@ -1,4 +1,5 @@
 import { homedir } from 'node:os';
+import { withLimits } from './agents.ts';
 import { discoverClaude } from './claude.ts';
 import { discoverCopilot } from './copilot.ts';
 import { withoutTaken } from './mcp.ts';
@@ -45,11 +46,13 @@ export function discover(
             ...plugin,
             skills: options.skills ? plugin.skills : [],
             commands: options.commands ? plugin.commands : [],
+            agents: options.agents ? plugin.agents : [],
+            skippedAgents: options.agents ? plugin.skippedAgents : [],
             mcpServers: options.mcp ? plugin.mcpServers : [],
             skippedServers: options.mcp ? plugin.skippedServers : [],
         });
     }
-    result.plugins = withoutTaken(result.plugins);
+    result.plugins = withLimits(withoutTaken(result.plugins));
     return result;
 }
 

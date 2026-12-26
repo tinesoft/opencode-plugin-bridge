@@ -1,6 +1,6 @@
 # Bridge Claude Code and Copilot CLI plugins into opencode v2
 
-**Status:** ready-for-agent. Stage 1 is built. MCP servers (ticket 01) are built. Agents (ticket 02) are ready to build. Hooks (ticket 03) follow them.
+**Status:** ready-for-agent. Stage 1 is built. MCP servers (ticket 01) and agents (ticket 02) are built. Hooks (ticket 03) follow them.
 
 ## Problem Statement
 
@@ -88,12 +88,16 @@ Hooks
 - An installed plugin counts as enabled only when its harness's settings say so. While a user's or a managed settings file is broken, nothing is loaded from that harness: read as empty, the file would lose what it turns off.
 - The user turns off or changes one server by configuring its id in opencode.
 - An agent's id is the name its CLI gives, behind the plugin's name. Claude Code uses the `name` field, or else the file's name, and includes subfolders (`plugin:folder:agent`). Copilot CLI uses the file's name without `.agent`, and ignores `name` and subfolders.
+- The manifest's `agents` replaces the default folder in both harnesses. Files of a Claude Code marketplace entry are added. An Agent Plugins package keeps its agents in `com.github.copilot/agents`.
+- An agent whose frontmatter or `disallowedTools` can't be read is skipped, since it could hold a limit. So are two agents of a Claude Code plugin with one name: either can win there.
 - An agent runs on the session's model. `list` shows the model it names. opencode fails a subagent whose model it doesn't have, so the bridge never sets one.
 - The user's own definition under an agent's id is merged over the plugin's, field by field, by opencode itself. The bridge can't see it when it adds its agents. `disabled: true` turns one agent off.
 - An agent's tool limits hold even against the user's own rules (ADR 0006).
 - `disallowedTools` counts for both harnesses. Copilot CLI ignores it: this departs from "the CLI is followed", since the author meant a limit.
 - An agent without a `tools` list gets what opencode's `general` subagent gets, minus its `disallowedTools`.
-- A limit on part of a tool, such as `Bash(git *)`, becomes a rule for that part. When it can't be translated, an allowed tool is left out and a disallowed one is denied entirely.
+- A limit on part of a tool, such as `Bash(git *)`, becomes a rule for that part when it is allowed. When it can't be translated, the tool is left out, and `list` says so. A disallowed part denies the whole tool, as in Claude Code.
+- An agent that may not start agents may not reach another session either (opencode's `session.create`, `session.prompt` and automations).
+- An agent of Copilot CLI with a `tools` list keeps the skills, as there.
 - opencode has one permission for writing and editing. Allowing `Write` or `Edit` allows both, disallowing either denies both.
 - An MCP tool is translated for the plugin's own servers and for those the user configured: `mcp__plugin_pp_srv__hello` is `pp_srv_hello`, `mcp__github__search` is `github_search`, and `mcp__github` is the whole server. An agent with such a tool also gets `execute`, through which opencode offers MCP tools.
 - `Agent(x)` allows starting only `x`. `Explore` and `general-purpose` are opencode's `explore` and `general`.
@@ -128,6 +132,6 @@ Hooks
 
 ## Further Notes
 
-Stages: skills and commands (done), MCP servers (ticket 01, done), agents (ticket 02, ready to build), hooks (ticket 03).
+Stages: skills and commands (done), MCP servers (ticket 01, done), agents (ticket 02, done), hooks (ticket 03).
 
 Before the first npm release, check whether opencode supports this natively by then (anomalyco/opencode issues 40629 and 40993).

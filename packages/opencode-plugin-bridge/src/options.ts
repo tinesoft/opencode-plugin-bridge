@@ -7,6 +7,7 @@ export interface Options {
     copilot: boolean;
     skills: boolean;
     commands: boolean;
+    agents: boolean;
     /** Start the plugins' MCP servers. */
     mcp: boolean;
     /** Run the shell commands a skill or command embeds, when the user starts it. */
@@ -22,6 +23,7 @@ export const DEFAULTS: Options = {
     copilot: true,
     skills: true,
     commands: true,
+    agents: true,
     mcp: true,
     shell: true,
     disable: [],
@@ -57,6 +59,7 @@ export function readOptions(value: unknown): Options {
             key === 'copilot' ||
             key === 'skills' ||
             key === 'commands' ||
+            key === 'agents' ||
             key === 'mcp' ||
             key === 'shell'
         ) {

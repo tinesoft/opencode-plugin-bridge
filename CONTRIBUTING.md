@@ -35,6 +35,7 @@ In `packages/opencode-plugin-bridge/src`:
 | `claude.ts`,`copilot.ts` | Find installed, enabled plugins in each harness's store                 |
 | `components.ts`          | Read a plugin's components, by each harness's rules                     |
 | `mcp.ts`, `policy.ts`    | Make MCP servers ready to start; Claude Code's allow and deny lists     |
+| `agents.ts`              | An agent's fields, and its tool limits as rules of opencode             |
 | `render.ts`              | Arguments and embedded shell                                            |
 | `files.ts`               | Safe reads: a store or a repository's file can be missing or hostile    |
 | `index.ts`, `cli.ts`     | The opencode plugin, and the `list` command. Both use only `discover()` |

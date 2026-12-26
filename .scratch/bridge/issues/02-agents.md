@@ -4,27 +4,27 @@
 
 **Blocked by:** 01 (both extend discovery, the options and `list`; the maintainer reviews 01 first)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] An agent of a Claude Code plugin and one of a Copilot CLI plugin each run as a subagent in opencode, end to end
-- [ ] Ids match the names each CLI gives, behind the plugin's name
-- [ ] Allowed and disallowed tools become permission rules, for both harnesses, parts of a tool and MCP tools included
-- [ ] The tool limits hold against a global rule that allows more, and against one under the agent's id (ADR 0006)
-- [ ] An unknown tool name grants nothing, and `list` names it
-- [ ] An agent that names a model runs on the session's model, and `list` shows the model it names
-- [ ] A field the user sets under the agent's id in opencode wins, and `disabled: true` turns the agent off
-- [ ] `maxTurns` limits the agent's steps
-- [ ] Disabling a plugin in its harness removes its agents, without a restart
-- [ ] A repository can't add an agent of a plugin that the user didn't enable (ADR 0002)
-- [ ] `agents: false` adds none
-- [ ] The README says how to change, turn off or widen an agent, and which fields are ignored
-- [ ] Agents leave the README's "Not yet" row and `list`'s "not carried over"
+- [x] An agent of a Claude Code plugin and one of a Copilot CLI plugin each run as a subagent in opencode, end to end
+- [x] Ids match the names each CLI gives, behind the plugin's name
+- [x] Allowed and disallowed tools become permission rules, for both harnesses, parts of a tool and MCP tools included
+- [x] The tool limits hold against a global rule that allows more, and against one under the agent's id (ADR 0006)
+- [x] An unknown tool name grants nothing, and `list` names it
+- [x] An agent that names a model runs on the session's model, and `list` shows the model it names
+- [x] A field the user sets under the agent's id in opencode wins, and `disabled: true` turns the agent off
+- [x] `maxTurns` limits the agent's steps
+- [x] Disabling a plugin in its harness removes its agents, without a restart
+- [x] A repository can't add an agent of a plugin that the user didn't enable (ADR 0002)
+- [x] `agents: false` adds none
+- [x] The README says how to change, turn off or widen an agent, and which fields are ignored
+- [x] Agents leave the README's "Not yet" row and `list`'s "not carried over"
 
 ## Comments
 
 The decisions are in the spec, under Implementation Decisions, and in ADR 0006.
 
-Observed with throwaway probes, not yet pinned in `e2e/`.
+Observed before building. What the bridge relies on is pinned in `e2e/agents.e2e.ts`.
 
 opencode 2.6.7:
 
@@ -44,11 +44,46 @@ Claude Code 2.1.358 and Copilot CLI 1.0.129:
 - Claude Code enforces `disallowedTools`. Copilot CLI ignores it.
 - Both accept `tools` as a comma-separated text or a list. Copilot CLI has names of its own, such as `read` and `search`.
 
-To check while building:
+Answers to what was to check while building, pinned in `e2e/agents.e2e.ts`:
 
-- Whether an agent with only `Read` can read its plugin's files, which lie outside the project (`external_directory`).
-- That the hook covers a call made inside `execute`, and a session that still runs an agent after its plugin was disabled: it should keep its limits.
-- What each harness does with `Bash(git *)` in `tools`. Claude Code lists `Bash`; whether it holds the agent to the pattern wasn't tested.
-- Whether the manifest's `agents` field adds to the default folder or replaces it, in each harness, and where an Agent Plugins 1.x package keeps its agents.
+- An agent with only `Read` can read its plugin's files outside the project: the bridge adds opencode's own `external_directory` rule, which allows it. A user's rule comes later and still counts.
+- The hook covers calls made inside `execute`, `fetch` included. It isn't enough by itself: some of opencode's tools ask for no permission (`opencode.session.rename`), so a global rule that allows more would open them. `execute.before` refuses those.
+- A session that goes on after its plugin was disabled keeps the limits, also when the user has an entry under the agent's id, which then stays behind as an agent that may do anything. Without an entry, opencode no longer knows the agent, and its tools don't run.
+- `Bash(git *)` in `tools`: Claude Code gives the whole `Bash` and runs any command. Copilot CLI gives nothing. The bridge allows `git *`.
+- `Bash(rm *)` in `disallowedTools`: Claude Code takes `Bash` away entirely.
+- The manifest's `agents` replaces the default folder in both. Claude Code takes only `.md` files there, Copilot CLI folders too. Claude Code adds the `agents` of a marketplace entry; Copilot CLI ignores them.
+- An Agent Plugins 1.x package keeps its agents in `com.github.copilot/agents`. Copilot CLI ignores its `agents` folder.
+
+More about the CLIs:
+
+- Claude Code loads any `.md` file as an agent, even without frontmatter, and repairs YAML such as `description: a: b`. Of two agents with one name, either can win, from one session to the next. It splits `tools` at spaces too, and `mcp__srv__he*` allows nothing.
+- Copilot CLI wants valid YAML and a `description`, and `x.agent.md` wins over `x.md`. Tool names ignore case. An MCP tool is `srv/hello` or `srv-hello`.
+
+Where the limits of ADR 0006 do not hold, or not fully:
+
+- **After a restart with the plugin off.** The user's entry under the agent's id is then an agent of their own, a primary one that may do anything, and a session of the plugin's agent can go on with it. The bridge no longer knows the limits. Without an entry the agent is gone.
+- **Output of an allowed command.** opencode leaves a redirection out of what it asks for, so `Bash(git *)` allows `git log > file` even without `Edit`.
+- **Another opencode plugin** whose `evaluate` hook runs after the bridge's can allow a call again (from opencode's code, not tested).
+- A server that another opencode plugin adds after the bridge isn't known, so `disallowedTools: mcp__*` misses it (not tested).
+
+Decided while building:
+
+- A disallowed part denies the whole tool, as in Claude Code. The spec said a rule for that part.
+- A Copilot CLI agent with a `tools` list keeps opencode's `skill`, as there.
+- Disallowing `Agent` also denies opencode's tools that create or prompt a session or an automation.
+- An agent is skipped when its frontmatter or `disallowedTools` can't be read, or when two of a Claude Code plugin have one name.
+- An allowed part that opencode can't express is left out and reported: `?` or `\` in a shell pattern, a path other than `folder/**`, a wildcard domain.
+- `NotebookEdit` in Claude Code is `edit` for `*.ipynb` only. `PowerShell` allows nothing, and disallowing it denies the shell.
+- A server called `opencode` or `automation` can't be allowed: its tools can't be told from opencode's own.
+
+For ticket 03 (hooks):
+
+- `src/agents.ts` has the tables from harness tool names to opencode's (`CLAUDE_TOOLS`, `COPILOT_TOOLS`), not exported yet. Hooks need the other direction, and must tell `Write` from `Edit`.
+- `withLimits(plugins, configured)` runs after `withoutTaken`. `toolPrefix` (`src/mcp.ts`) gives the start of a server's tool names.
+- `limitAgents` (`src/index.ts`) registers `ctx.permission.hook('evaluate')` and `ctx.tool.hook('execute.before')`. A hook of a plugin must not allow what these refuse: register it before them, or never set `allow`.
+- `finish` (`src/components.ts`) still lists `hooks` as not carried over. `SkippedComponent` holds an id and a reason for any component type. `Markdown.state` says whether frontmatter was valid.
+- In the rig: `use(tool, input)` makes the stub model call a tool, also in Claude Code (`claudePrompt`), and nests for subagents. `callAs(agent, tool, input)` returns what opencode's tool answered.
+
+Not tested: Copilot CLI's web tools (absent offline; the names are from its documentation), Windows and macOS.
 
 Prior art, both MIT: claude-4-opencode and opencode-rosetta.

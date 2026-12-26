@@ -104,10 +104,7 @@ describe('names and components', () => {
             .write('p/.mcp.json', {})
             .write('p/agents/a.md', '');
         home.claude({ 'x@m': [user('p')] });
-        expect(home.discover().plugins[0]?.notCarriedOver).toEqual([
-            'agents',
-            'hooks',
-        ]);
+        expect(home.discover().plugins[0]?.notCarriedOver).toEqual(['hooks']);
     });
 });
 

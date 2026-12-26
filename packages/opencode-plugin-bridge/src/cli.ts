@@ -2,6 +2,7 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { withLimits } from './agents.ts';
 import { discover } from './discover.ts';
 import { readObject, record } from './files.ts';
 import { isRecord } from './frontmatter.ts';
@@ -97,12 +98,13 @@ function describe({ plugins, skipped }: Discovery): string {
     const lines: string[] = [];
     for (const plugin of plugins) {
         lines.push(
-            `+ ${plugin.key} (${plugin.harness}): ${count(plugin.skills.length, 'skill')}, ${count(plugin.commands.length, 'command')}, ${count(plugin.mcpServers.length, 'MCP server')}`,
+            `+ ${plugin.key} (${plugin.harness}): ${count(plugin.skills.length, 'skill')}, ${count(plugin.commands.length, 'command')}, ${count(plugin.agents.length, 'agent')}, ${count(plugin.mcpServers.length, 'MCP server')}`,
             `    from ${plugin.root}`,
         );
         const ids = [
             ...plugin.skills,
             ...plugin.commands,
+            ...plugin.agents,
             ...plugin.mcpServers,
         ].map(({ id }) => id);
         if (ids.length) lines.push(`    ${ids.join(', ')}`);
@@ -110,6 +112,15 @@ function describe({ plugins, skipped }: Discovery): string {
             lines.push(
                 `    not carried over: ${plugin.notCarriedOver.join(', ')}`,
             );
+        for (const { id, model, notes } of plugin.agents) {
+            if (model)
+                lines.push(
+                    `    agent ${id} names the model ${model}, and runs on that of the session`,
+                );
+            for (const note of notes) lines.push(`    ! agent ${id}: ${note}`);
+        }
+        for (const { id, reason } of plugin.skippedAgents)
+            lines.push(`    - agent ${id}: ${reason}`);
         for (const { id, reason } of plugin.skippedServers)
             lines.push(`    - MCP server ${id}: ${reason}`);
         for (const issue of plugin.issues) lines.push(`    ! ${issue}`);
@@ -145,12 +156,18 @@ function main(args: string[]): number {
     // As in opencode: the root of the project, and the folder it was opened in.
     const projectDirs = [...new Set([folders[0] ?? target, target])];
     const result = discover(projectDirs, options);
-    result.plugins = withoutTaken(result.plugins, servers);
+    result.plugins = withLimits(withoutTaken(result.plugins, servers), servers);
     if (flags.length) {
         const plugins = result.plugins.map((plugin) => ({
             ...plugin,
             skills: plugin.skills.map(({ id, path }) => ({ id, path })),
             commands: plugin.commands.map(({ id, path }) => ({ id, path })),
+            agents: plugin.agents.map(({ id, path, model, notes }) => ({
+                id,
+                path,
+                model,
+                notes,
+            })),
             // A server's configuration can hold secrets.
             mcpServers: plugin.mcpServers.map(({ id }) => ({ id })),
             userConfig: undefined,

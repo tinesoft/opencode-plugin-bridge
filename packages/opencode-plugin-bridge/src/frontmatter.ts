@@ -4,6 +4,8 @@ import { parse } from 'yaml';
 export interface Markdown {
     data: Record<string, unknown>;
     body: string;
+    /** How the frontmatter was read: as YAML, as YAML once repaired, or line by line. */
+    state: 'valid' | 'repaired' | 'broken';
 }
 
 const FENCE = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
@@ -11,23 +13,66 @@ const FENCE = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 export function parseMarkdown(text: string): Markdown {
     const source = text.replace(/^\uFEFF/, '');
     const match = FENCE.exec(source);
-    if (!match) return { data: {}, body: source };
+    if (!match)
+        return {
+            data: {},
+            body: source,
+            // Frontmatter that never ends.
+            state: /^\s*---[ \t]*\r?\n/.test(source) ? 'broken' : 'valid',
+        };
     return {
-        data: parseFrontmatter(match[1] ?? ''),
+        ...parseFrontmatter(match[1] ?? ''),
         body: source.slice(match[0].length),
     };
 }
 
-function parseFrontmatter(source: string): Record<string, unknown> {
-    try {
-        const value: unknown = parse(source);
-        if (isRecord(value)) return value;
-        if (value === null || value === undefined) return {};
-    } catch {
-        // Plugin authors routinely write values YAML rejects, such as an unquoted description
-        // containing ": ". The harnesses still load those files.
+function parseFrontmatter(source: string): Omit<Markdown, 'body'> {
+    // Plugin authors routinely write values YAML rejects, such as an unquoted description
+    // containing ": ". The harnesses still load those files.
+    const attempts = [
+        ['valid', () => parse(source)],
+        ['repaired', () => parse(repair(source), { uniqueKeys: false })],
+    ] as const;
+    for (const [state, attempt] of attempts)
+        try {
+            const value: unknown = attempt();
+            if (isRecord(value)) return { data: value, state };
+            if (value === null || value === undefined)
+                return { data: {}, state };
+        } catch {
+            // The next attempt is more tolerant.
+        }
+    return { data: parseLoose(source), state: 'broken' };
+}
+
+/** Quotes each text that YAML would reject, together with the lines it goes on for. */
+function repair(source: string): string {
+    const lines: string[] = [];
+    let open: { key: string; text: string } | undefined;
+    for (const line of source.split(/\r?\n/)) {
+        const [, key, value = ''] =
+            /^("[\w-]+"|'[\w-]+'|[\w-]+)[ \t]*:(?:[ \t]+(.*))?$/.exec(line) ??
+            [];
+        if (key !== undefined) {
+            const text = value.trim();
+            // An empty value, a list or a block can go on in the next lines.
+            open = /^(?:[[{|>#].*)?$/.test(text) ? undefined : { key, text };
+            lines.push(open ? quoted(open) : line);
+        } else if (open && line.trim()) {
+            open.text += ` ${line.trim()}`;
+            lines[lines.length - 1] = quoted(open);
+        } else lines.push(line);
     }
-    return parseLoose(source);
+    return lines.join('\n');
+}
+
+function quoted({ key, text }: { key: string; text: string }): string {
+    try {
+        parse(`${key}: ${text}`);
+        return `${key}: ${text}`;
+    } catch {
+        return `${key}: ${JSON.stringify(text)}`;
+    }
 }
 
 function parseLoose(source: string): Record<string, unknown> {

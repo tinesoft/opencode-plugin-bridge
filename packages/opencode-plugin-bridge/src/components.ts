@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { readAgent, Unusable } from './agents.ts';
 import {
     contains,
     entries,
@@ -11,7 +12,13 @@ import {
 } from './files.ts';
 import { asBoolean, asString, isRecord, parseMarkdown } from './frontmatter.ts';
 import type { DeclaredServers } from './mcp.ts';
-import type { CommandDef, Components, SkillDef } from './types.ts';
+import type {
+    AgentDef,
+    CommandDef,
+    Components,
+    Harness,
+    SkillDef,
+} from './types.ts';
 
 /** What a marketplace says about a plugin, on top of the plugin's own manifest. */
 export interface MarketplaceEntry {
@@ -21,6 +28,7 @@ export interface MarketplaceEntry {
     name?: unknown;
     skills?: unknown;
     commands?: unknown;
+    agents?: unknown;
     mcpServers?: unknown;
 }
 
@@ -36,6 +44,8 @@ interface Target {
     name: string;
     skills: Map<string, SkillDef>;
     commands: Map<string, CommandDef>;
+    /** With the reason for one that is left out. */
+    agents: Map<string, AgentDef | string>;
     issues: string[];
 }
 
@@ -64,7 +74,9 @@ export function loadClaudePlugin(
     const conflict =
         own !== undefined &&
         entry.strict === false &&
-        (entry.skills !== undefined || entry.commands !== undefined);
+        (entry.skills !== undefined ||
+            entry.commands !== undefined ||
+            entry.agents !== undefined);
     if (conflict) {
         target.issues.push('plugin.json and the marketplace entry conflict');
         return finish(target, own, { rules: 'claude', servers: {} });
@@ -87,6 +99,16 @@ export function loadClaudePlugin(
     if (commands.length === 0)
         commandsIn(target, path.join(root, 'commands'), true);
     for (const item of commands) declaredCommands(target, item);
+
+    if (own?.agents === undefined)
+        agentsIn(target, 'claude', path.join(root, 'agents'));
+    for (const item of [own?.agents, entry.agents].flatMap(list)) {
+        const file = inside(target, item, 'agents');
+        if (file && isFile(file) && /\.md$/i.test(file))
+            addAgent(target, 'claude', file);
+        else if (file)
+            target.issues.push(`"agents" path is not a .md file: ${item}`);
+    }
 
     // Without a manifest, the marketplace entry takes its place.
     const servers = [
@@ -145,6 +167,11 @@ export function loadCopilotPlugin(
             path.join(root, 'com.github.copilot', 'commands'),
             false,
         );
+        agentsIn(
+            target,
+            'copilot',
+            path.join(root, 'com.github.copilot', 'agents'),
+        );
         return finish(
             target,
             undefined,
@@ -183,6 +210,14 @@ export function loadCopilotPlugin(
         else if (found) commandsIn(target, found, false);
     }
 
+    if (own?.agents === undefined)
+        agentsIn(target, 'copilot', path.join(root, 'agents'));
+    for (const item of list(own?.agents)) {
+        const found = inside(target, item, 'agents');
+        if (found && isFile(found)) addAgent(target, 'copilot', found);
+        else if (found) agentsIn(target, 'copilot', found);
+    }
+
     // Copilot CLI takes the first place that has servers, and ignores the others.
     const declared = own?.mcpServers ?? entry.mcpServers;
     const servers =
@@ -199,6 +234,7 @@ function createTarget(root: string, boundary: string, name: string): Target {
         name,
         skills: new Map(),
         commands: new Map(),
+        agents: new Map(),
         issues: [],
     };
 }
@@ -210,7 +246,6 @@ function finish(
     base = '.',
 ): Loaded {
     const parts: [name: string, field: string, ...files: string[]][] = [
-        ['agents', 'agents', 'agents'],
         ['hooks', 'hooks', 'hooks/hooks.json', 'hooks.json'],
         [
             'LSP servers',
@@ -226,6 +261,12 @@ function finish(
         name: target.name,
         skills: [...target.skills.values()],
         commands: [...target.commands.values()],
+        agents: [...target.agents.values()].filter(
+            (agent) => typeof agent !== 'string',
+        ),
+        skippedAgents: [...target.agents].flatMap(([id, reason]) =>
+            typeof reason === 'string' ? [{ id, reason }] : [],
+        ),
         notCarriedOver: parts
             .filter(
                 ([, field, ...files]) =>
@@ -450,4 +491,53 @@ function addCommand(
         body,
         frontmatter: data,
     });
+}
+
+/** Adds every agent of a folder. Only Claude Code looks in subfolders, and names them: `plugin:sub:agent`. */
+function agentsIn(
+    target: Target,
+    harness: Harness,
+    directory: string,
+    prefix: string[] = [],
+): void {
+    for (const name of entries(directory)) {
+        const file = path.join(directory, name);
+        if (isDirectory(file)) {
+            if (harness === 'claude' && prefix.length < DEPTH)
+                agentsIn(target, harness, file, [...prefix, name]);
+        } else if (/\.md$/i.test(name)) addAgent(target, harness, file, prefix);
+    }
+}
+
+function addAgent(
+    target: Target,
+    harness: Harness,
+    file: string,
+    prefix: string[] = [],
+): void {
+    const text = contains(target.boundary, file) ? readText(file) : undefined;
+    if (text === undefined) {
+        target.issues.push(`agent cannot be read: ${file}`);
+        return;
+    }
+    const markdown = parseMarkdown(text);
+    const name =
+        harness === 'claude'
+            ? (asString(markdown.data.name) ?? stem(file))
+            : stem(file).replace(/\.agent$/i, '');
+    const id = [target.name, ...prefix, name].join(':');
+    const other = target.agents.get(id);
+    if (typeof other === 'string') return;
+    if (other) {
+        // Copilot CLI takes the first. In Claude Code either can win, and the other may be the stricter one.
+        if (harness === 'claude' && other.path !== file)
+            target.agents.set(id, 'another agent of the plugin has its name');
+        return;
+    }
+    try {
+        target.agents.set(id, readAgent(harness, id, file, markdown));
+    } catch (error) {
+        if (!(error instanceof Unusable)) throw error;
+        target.agents.set(id, error.message);
+    }
 }
