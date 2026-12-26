@@ -427,8 +427,13 @@ it('starts nothing for an installed plugin the settings do not mention, as in Cl
 
 it("stops a plugin's servers when it is disabled, without a restart", async () => {
     const { pid } = await start('beta-vars', 'opencode');
-    const other = await start('alpha-vars', 'opencode');
     expect(runs(pid)).toBe(true);
+    // The test before this one restarts it, and the record of the stopped one stays until then.
+    const other = await vi.waitFor(async () => {
+        const found = await start('alpha-vars', 'opencode');
+        expect(runs(found.pid)).toBe(true);
+        return found;
+    }, 10_000);
     await rig.cli('copilot', 'plugin', 'disable', 'beta@from-copilot');
     await vi.waitFor(() => expect(runs(pid)).toBe(false), {
         timeout: 20_000,
