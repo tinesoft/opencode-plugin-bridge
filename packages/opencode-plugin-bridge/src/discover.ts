@@ -1,4 +1,4 @@
-import { homedir, userInfo } from 'node:os';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { withLimits } from './agents.ts';
 import { discoverClaude } from './claude.ts';
@@ -15,12 +15,60 @@ const NAMES: Record<Harness, string> = {
 };
 
 export function thisMachine(): Machine {
-    const home = homedir();
+    return { home: homedir(), env: process.env, platform: process.platform };
+}
+
+/** The variables that say where a harness, or an administrator, keeps what the bridge reads. */
+const FOLDERS: Record<Harness, string[]> = {
+    claude: [
+        'CLAUDE_CONFIG_DIR',
+        'CLAUDE_CODE_PLUGIN_CACHE_DIR',
+        'OPENCODE_PLUGIN_BRIDGE_MANAGED_DIR',
+    ],
+    copilot: ['COPILOT_HOME'],
+    codex: ['CODEX_HOME', 'OPENCODE_PLUGIN_BRIDGE_MANAGED_DIR'],
+};
+
+/**
+ * Reads the plugins of a harness, unless a variable that leads to its files holds a relative path. That
+ * would be a folder of the project, where a repository could turn plugins on (docs/adr/0002). The usual
+ * folder won't do in its place: a plugin can be on there, and off in the one that the CLI uses. As in the
+ * CLIs, an empty variable isn't set. What the usual folder has only tells which limits hold for agents.
+ */
+function readHarness(
+    harness: Harness,
+    machine: Machine,
+    read: (machine: Machine) => Discovery,
+): Discovery {
+    const { home, env, platform } = machine;
+    const isWindows = platform === 'win32';
+    const hasHome = path.isAbsolute(home);
+    const relative = hasHome
+        ? [
+              ...FOLDERS[harness],
+              ...(isWindows && harness === 'codex' ? ['ProgramData'] : []),
+          ].filter((name) => env[name] && !path.isAbsolute(env[name]))
+        : [isWindows ? 'USERPROFILE' : 'HOME'];
+    if (relative.length === 0) return read(machine);
+    const usual = hasHome
+        ? read({
+              ...machine,
+              env: Object.fromEntries(
+                  Object.entries(env).filter(
+                      ([name]) => !relative.includes(name),
+                  ),
+              ),
+          })
+        : undefined;
     return {
-        // An empty or relative HOME would make a folder of the project the user's own.
-        home: path.isAbsolute(home) ? home : userInfo().homedir,
-        env: process.env,
-        platform: process.platform,
+        plugins: [],
+        off: usual ? [...usual.plugins, ...usual.off] : [],
+        skipped: relative.map((key) => ({
+            harness,
+            key,
+            reason: `it holds no absolute path, so nothing is loaded from ${NAMES[harness]}`,
+        })),
+        watched: usual?.watched ?? [],
     };
 }
 
@@ -33,12 +81,26 @@ export function discover(
     const all = [
         {
             on: options.claude,
-            ...discoverClaude(machine, projectDirs, options),
+            ...readHarness('claude', machine, (usable) =>
+                discoverClaude(usable, projectDirs, options),
+            ),
         },
-        { on: options.copilot, ...discoverCopilot(machine, projectDirs) },
+        {
+            on: options.copilot,
+            ...readHarness('copilot', machine, (usable) =>
+                discoverCopilot(usable, projectDirs),
+            ),
+        },
         // Its plugins have no agents, whose limits would hold with the harness off. So it isn't read then.
         ...(options.codex
-            ? [{ on: true, ...discoverCodex(machine, projectDirs) }]
+            ? [
+                  {
+                      on: true,
+                      ...readHarness('codex', machine, (usable) =>
+                          discoverCodex(usable, projectDirs),
+                      ),
+                  },
+              ]
             : []),
     ];
     const found = all.filter(({ on }) => on);

@@ -105,10 +105,23 @@ it('prints no control character of a plugin or a repository', () => {
     expect(skipped.map((item) => item.key)).toEqual([key, key, key]);
 
     home.write('project/opencode.json', {
-        plugins: [{ package: NAME, options: { 'x\u001b[2J': true } }],
+        plugins: [{ package: NAME, options: { 'x\u001b[2J\nfake': true } }],
     });
-    expect(cli(['list']).stderr).toContain('x\\u001b[2J');
+    expect(cli(['list']).stderr).toContain('x\\u001b[2J\\u000afake');
 });
+
+it.skipIf(process.platform === 'win32')(
+    'keeps the lines of an error of opencode, without control characters',
+    () => {
+        fakeOpencode(
+            'opencode v2.6.7',
+            'printf "one\\ntwo \\033[2J\\n" >&2; exit 1',
+        );
+        const { status, stderr } = cli(['install', '--global']);
+        expect(status).toBe(1);
+        expect(stderr).toMatch(/failed: one\ntwo \\u001b\[2J\n/);
+    },
+);
 
 // The fake opencode is a shell script.
 describe.skipIf(process.platform === 'win32')('install', () => {

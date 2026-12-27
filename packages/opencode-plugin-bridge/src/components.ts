@@ -11,7 +11,14 @@ import {
     real,
     record,
 } from './files.ts';
-import { asBoolean, asString, isRecord, parseMarkdown } from './frontmatter.ts';
+import {
+    asBoolean,
+    asString,
+    isRecord,
+    parseMarkdown,
+    REFUSED,
+} from './frontmatter.ts';
+import { Budget } from './budget.ts';
 import {
     claudeEvents,
     copilotEvents,
@@ -55,6 +62,7 @@ export interface Loaded extends Components {
 
 interface Target {
     harness: Harness;
+    budget: Budget;
     root: string;
     /** Paths may not lead outside this directory: the plugin, or its local marketplace. */
     boundary: string;
@@ -81,15 +89,19 @@ export function loadClaudePlugin(
     boundary = root,
 ): Loaded {
     const manifestFile = path.join(root, '.claude-plugin', 'plugin.json');
-    const own = readObject(manifestFile);
+    const budget = new Budget();
+    const own = readObject(manifestFile, budget);
     const target = createTarget(
         'claude',
+        budget,
         root,
         boundary,
         asString(own?.name) ?? fallbackName,
     );
     if (!own && existsSync(manifestFile))
-        target.issues.push(`${manifestFile} is not valid JSON`);
+        target.issues.push(
+            `${manifestFile} is not valid JSON, or is too large`,
+        );
 
     const conflict =
         own !== undefined &&
@@ -163,7 +175,7 @@ function claudeHooks(
     const addFile = (file: string, name: string) => {
         if (seen.has(real(file))) return;
         seen.add(real(file));
-        const content = readHooksFile(file, false);
+        const content = readHooksFile(file, false, target.budget);
         const events = content && claudeEvents(content);
         if (events === 'malformed') drop(name);
         else if (events)
@@ -229,7 +241,8 @@ export function loadCopilotPlugin(
     boundary = root,
     env: Machine['env'] = {},
 ): Loaded {
-    const standard = readObject(path.join(root, 'plugin.json'));
+    const budget = new Budget();
+    const standard = readObject(path.join(root, 'plugin.json'), budget);
     if (
         /^https:\/\/agent-plugins\.org\/schemas\/1\./.test(
             String(standard?.$schema),
@@ -237,6 +250,7 @@ export function loadCopilotPlugin(
     ) {
         const target = createTarget(
             'copilot',
+            budget,
             root,
             boundary,
             asString(standard?.name) ?? fallbackName,
@@ -273,14 +287,16 @@ export function loadCopilotPlugin(
     const file = COPILOT_MANIFESTS.map((name) => path.join(root, name)).find(
         isFile,
     );
-    const own = file === undefined ? undefined : readObject(file);
+    const own = file === undefined ? undefined : readObject(file, budget);
     const target = createTarget(
         'copilot',
+        budget,
         root,
         boundary,
         asString(own?.name) ?? fallbackName,
     );
-    if (file && !own) target.issues.push(`${file} is not valid JSON`);
+    if (file && !own)
+        target.issues.push(`${file} is not valid JSON, or is too large`);
 
     if (own?.skills === undefined) {
         const directory = path.join(root, 'skills');
@@ -347,7 +363,7 @@ function copilotHooks(
             // One that is missing leaves the usual places.
             if (!isFile(file)) continue;
             if (contains(target.boundary, file)) {
-                const content = readHooksFile(file, true);
+                const content = readHooksFile(file, true, target.budget);
                 if (isPortable(content)) continue;
                 const found = content && copilotEvents(content);
                 if (found?.off) return { ...NO_HOOKS, issues };
@@ -377,12 +393,14 @@ function copilotHooks(
 
 function createTarget(
     harness: Harness,
+    budget: Budget,
     root: string,
     boundary: string,
     name: string,
 ): Target {
     return {
         harness,
+        budget,
         root,
         boundary,
         name,
@@ -425,7 +443,11 @@ function finish(
             ...otherParts(target.root, manifest, base),
             ...(base !== '.' &&
             isPortable(
-                readHooksFile(path.join(target.root, 'hooks.json'), true),
+                readHooksFile(
+                    path.join(target.root, 'hooks.json'),
+                    true,
+                    target.budget,
+                ),
             )
                 ? ['portable hooks']
                 : []),
@@ -490,8 +512,9 @@ function declaredServers(
 
 /** Reads `{ "mcpServers": {...} }`, or the servers without that key around them. */
 function serversIn(target: Target, file: string): Record<string, unknown> {
-    const content = readObject(file);
-    if (!content) target.issues.push(`${file} is not a valid MCP file`);
+    const content = readObject(file, target.budget);
+    if (!content)
+        target.issues.push(`${file} is not a valid MCP file, or is too large`);
     if (content?.mcpServers !== undefined) return record(content.mcpServers);
     return Object.fromEntries(
         Object.entries(record(content)).filter(([key]) => key !== '$schema'),
@@ -502,7 +525,9 @@ function serversIn(target: Target, file: string): Record<string, unknown> {
 function standardServers(target: Target): Record<string, unknown> {
     const servers = defaultServers(target, 'mcp.json');
     if (servers === undefined) return {};
-    const { $schema } = record(readObject(path.join(target.root, 'mcp.json')));
+    const { $schema } = record(
+        readObject(path.join(target.root, 'mcp.json'), target.budget),
+    );
     if (typeof $schema === 'string') return servers;
     target.issues.push('mcp.json has no "$schema"');
     return {};
@@ -572,12 +597,17 @@ function addSkill(target: Target, file: string, naming: Naming): void {
         target.issues.push(`skill leads outside the plugin: ${file}`);
         return;
     }
-    const text = readText(file);
+    const text = readText(file, target.budget);
     if (text === undefined) {
-        target.issues.push(`skill cannot be read: ${file}`);
+        target.issues.push(`skill cannot be read, or is too large: ${file}`);
         return;
     }
-    const { data, body } = parseMarkdown(text);
+    const { data, body, state } = parseMarkdown(text, target.budget);
+    // It could keep the skill from the model.
+    if (state === 'refused') {
+        target.issues.push(`skill is left out, since ${REFUSED}: ${file}`);
+        return;
+    }
     const leaf = naming(file, data);
     if (leaf === undefined || /[\\/\0]/.test(leaf)) {
         target.issues.push(`skill name is not valid: ${file}`);
@@ -650,9 +680,11 @@ function addCommandFile(
     names: string[],
     overrides: Record<string, unknown> = {},
 ): void {
-    const text = contains(target.boundary, file) ? readText(file) : undefined;
+    const text = contains(target.boundary, file)
+        ? readText(file, target.budget)
+        : undefined;
     if (text === undefined) {
-        target.issues.push(`command cannot be read: ${file}`);
+        target.issues.push(`command cannot be read, or is too large: ${file}`);
         return;
     }
     addCommand(target, names, text, file, overrides);
@@ -667,7 +699,11 @@ function addCommand(
 ): void {
     const id = [target.name, ...names].join(':');
     if (target.commands.has(id)) return;
-    const { data, body } = parseMarkdown(text);
+    const { data, body, state } = parseMarkdown(text, target.budget);
+    if (state === 'refused') {
+        target.issues.push(`command is left out, since ${REFUSED}: ${id}`);
+        return;
+    }
     const description =
         asString(overrides.description) ?? asString(data.description);
     target.commands.set(id, {
@@ -701,8 +737,10 @@ function addAgent(
     file: string,
     prefix: string[] = [],
 ): void {
-    const text = contains(target.boundary, file) ? readText(file) : undefined;
-    const markdown = parseMarkdown(text ?? '');
+    const text = contains(target.boundary, file)
+        ? readText(file, target.budget)
+        : undefined;
+    const markdown = parseMarkdown(text ?? '', target.budget);
     const name =
         harness === 'claude'
             ? (asString(markdown.data.name) ?? stem(file))
@@ -717,7 +755,10 @@ function addAgent(
         return;
     }
     if (text === undefined) {
-        target.agents.set(id, 'it cannot be read, or leads outside the plugin');
+        target.agents.set(
+            id,
+            'it cannot be read, is too large, or leads outside the plugin',
+        );
         return;
     }
     try {

@@ -1,4 +1,5 @@
 import { isRecord } from './frontmatter.ts';
+import { printable } from './printable.ts';
 
 export interface Options {
     /** Load Claude Code plugins. */
@@ -75,7 +76,7 @@ export function readOptions(value: unknown): Options {
                 throw new Error(`option "${key}" must be true or false`);
             options[key] = item;
         } else {
-            throw new Error(`unknown option "${key}"`);
+            throw new Error(`unknown option "${printable(key)}"`);
         }
     }
     return options;

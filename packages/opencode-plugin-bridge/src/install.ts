@@ -12,6 +12,8 @@ import {
 } from './config.ts';
 import { contains, destination, isDirectory, readObject } from './files.ts';
 
+import { printable } from './printable.ts';
+
 const run = promisify(execFile);
 
 /** Where the bridge is added: to the user's own opencode config, or to that of one project. */
@@ -38,7 +40,8 @@ export function globalTarget(): Target {
 
 export function projectTarget(directory: string): Target {
     const start = path.resolve(directory);
-    if (!isDirectory(start)) throw new Error(`${start} is not a folder`);
+    if (!isDirectory(start))
+        throw new Error(`${printable(start)} is not a folder`);
     const folders = foldersTo(start);
     const root = folders[0] ?? start;
     const folder = path.join(root, '.opencode');
@@ -46,7 +49,7 @@ export function projectTarget(directory: string): Target {
     for (const file of configFiles(folder)) {
         const leadsTo = destination(file);
         if (leadsTo === undefined || !contains(root, leadsTo))
-            throw new Error(`${file} leads out of the project`);
+            throw new Error(`${printable(file)} leads out of the project`);
     }
     return {
         scope: 'project',

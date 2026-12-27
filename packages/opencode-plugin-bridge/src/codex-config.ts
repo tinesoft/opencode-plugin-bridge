@@ -105,7 +105,7 @@ const isPlugin = (entry: unknown) =>
         if (name === 'enabled' || name === 'auto_provision')
             return is(value, 'boolean');
         if (name === 'remote_plugin_id' || name === 'release_id')
-            return is(value, 'string');
+            return is(value, 'string') || value instanceof Date;
         return !['mcp_servers', 'apps'].includes(name) || isRecord(value);
     });
 
@@ -122,7 +122,10 @@ const isMarketplace = (entry: unknown) =>
         return (
             !['source', 'ref', 'last_updated', 'last_revision'].includes(
                 name,
-            ) || is(value, 'string')
+            ) ||
+            is(value, 'string') ||
+            // Codex CLI takes a date for a text.
+            value instanceof Date
         );
     });
 
@@ -133,7 +136,9 @@ const isSkillSetting = (value: unknown, name: string) => {
         return Array.isArray(value) && value.every(isSkillSwitch);
     if (name === 'include_instructions') return is(value, 'boolean');
     if (name === 'max_context_tokens')
-        return typeof value === 'number' && value >= 1;
+        return typeof value === 'bigint'
+            ? value > 0n && value < 2n ** 63n
+            : Number.isInteger(value) && Number(value) > 0;
     if (name === 'catalog_layout')
         return LAYOUTS.some((item) => item === value);
     return (

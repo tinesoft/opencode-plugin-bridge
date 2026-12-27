@@ -422,10 +422,9 @@ describe('what is enabled', () => {
 });
 
 it.each([
-    ['empty lines', `description: a: b${'\n'.repeat(200_000)}y: [`],
-    ['a long text', `description: a: b${'\n c: d'.repeat(30_000)}`],
-    ['open braces', `description: ${'{{'.repeat(100_000)}`],
-    ['spaces', `x: "\ny:${' '.repeat(200_000)}a\u2028b`],
+    ['empty lines', `description: a: b${'\n'.repeat(60_000)}y: [`],
+    ['a long text', `description: a: b${'\n c: d'.repeat(10_000)}`],
+    ['spaces', `x: "\ny:${' '.repeat(60_000)}a\u2028b`],
 ])('goes through a hostile frontmatter in good time: %s', (_what, text) => {
     home.write('c/skills/s/SKILL.md', `---\n${text}\n---\nBody`).claude({
         'x@m': [{ scope: 'user', installPath: home.at('c') }],

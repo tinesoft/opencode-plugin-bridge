@@ -1,23 +1,42 @@
 // Adapted from claude-4-opencode (MIT, Copyright (c) 2026 Heretek-AI). See THIRD_PARTY_NOTICES.md.
-import { isScalar, parseDocument, visit, type Document } from 'yaml';
+import {
+    isCollection,
+    isPair,
+    isScalar,
+    parseDocument,
+    visit,
+    type Document,
+} from 'yaml';
+import { Budget } from './budget.ts';
 
 export interface Markdown {
     data: Record<string, unknown>;
     body: string;
-    /** How the frontmatter was read: as YAML, as YAML once repaired, or line by line. */
-    state: 'valid' | 'repaired' | 'broken';
+    /**
+     * How the frontmatter was read: as YAML, as YAML once repaired, or line by line. `refused` is one that is
+     * too large or nested too deep. What it says is unknown then, so it must not count as saying nothing.
+     */
+    state: 'valid' | 'repaired' | 'broken' | 'refused';
 }
 
 // As in Claude Code, any white space may follow a fence, such as a no-break space.
 const FENCE = /^---[^\S\n]*\n(?:([\s\S]*?)\r?\n)?---[^\S\n]*(?:\n|$)/;
 
-/** What Codex CLI allows. A real file has a few levels, and the parser takes ages for thousands. */
+/** Why something is left out whose frontmatter is refused. */
+export const REFUSED = 'its frontmatter is too large or nested too deep';
+
+/** For YAML that isn't gone through, whether it is valid or not. */
+export class Refused extends Error {
+    /** It is known not to be valid either, so that a repair may still make it readable. */
+    isInvalid = false;
+}
+
+/** What Codex CLI allows. A real file has a few levels. */
 const MAX_DEPTH = 128;
-const DEEP_LINE = new RegExp(`^(?:[ \\t]*[?-][ \\t]){${MAX_DEPTH}}`, 'm');
 
 /**
- * Parses YAML that anyone could have written, in good time. Throws when it isn't valid. `uniqueKeys` is
- * checked here, since the parser compares each key with all others.
+ * Parses YAML that anyone could have written. Throws when it isn't valid, and `Refused` when going through
+ * it would take ages. `uniqueKeys` is checked here, since the parser compares each key with all others.
  */
 export function parseYamlDocument(
     source: string,
@@ -26,19 +45,20 @@ export function parseYamlDocument(
         ...options
     }: { uniqueKeys?: boolean; merge?: boolean; schema?: 'failsafe' } = {},
 ): Document.Parsed {
-    let depth = 0;
-    for (const sign of source)
-        if (sign === '[' || sign === '{') {
-            if (++depth > MAX_DEPTH) throw new RangeError('nested too deep');
-        } else if ((sign === ']' || sign === '}') && depth) depth--;
-    if (DEEP_LINE.test(source)) throw new RangeError('nested too deep');
-    const document = parseDocument(source, {
-        ...options,
-        uniqueKeys: false,
-        prettyErrors: false,
-        logLevel: 'error',
-    });
+    const document = refusing(() =>
+        parseDocument(source, {
+            ...options,
+            uniqueKeys: false,
+            prettyErrors: false,
+            logLevel: 'error',
+        }),
+    );
     const [error] = document.errors;
+    if (isTooDeep(document.contents)) {
+        const refused = new Refused(REFUSED);
+        refused.isInvalid = error !== undefined;
+        throw refused;
+    }
     if (error) throw error;
     if (uniqueKeys)
         visit(document, {
@@ -53,13 +73,51 @@ export function parseYamlDocument(
     return document;
 }
 
+/** Nesting can be too deep for the parser itself, and aliases can stand for more than there is memory. */
+function refusing<Value>(work: () => Value): Value {
+    const { stackTraceLimit } = Error;
+    try {
+        // The parser makes an error for each mistake, and their stacks take most of the time.
+        Error.stackTraceLimit = 0;
+        return work();
+    } catch (error) {
+        if (
+            error instanceof RangeError ||
+            (error instanceof ReferenceError &&
+                error.message.startsWith('Excessive alias count'))
+        )
+            throw new Refused(REFUSED, { cause: error });
+        throw error;
+    } finally {
+        Error.stackTraceLimit = stackTraceLimit;
+    }
+}
+
+/** A map that is the key of another one makes a value that takes ages when they are nested. */
+function isTooDeep(contents: unknown): boolean {
+    const left = [{ node: contents, depth: 1 }];
+    for (let next = left.pop(); next; next = left.pop()) {
+        const { node, depth } = next;
+        if (!isCollection(node)) continue;
+        if (depth > MAX_DEPTH) return true;
+        for (const item of node.items as unknown[])
+            for (const child of isPair(item) ? [item.key, item.value] : [item])
+                left.push({ node: child, depth: depth + 1 });
+    }
+    return false;
+}
+
 /** The value of such YAML. */
 export const parseYaml = (
     source: string,
     options?: Parameters<typeof parseYamlDocument>[1],
-): unknown => parseYamlDocument(source, options).toJS();
+): unknown => {
+    const document = parseYamlDocument(source, options);
+    return refusing((): unknown => document.toJS());
+};
 
-export function parseMarkdown(text: string): Markdown {
+/** Reads a Markdown file with frontmatter. One of a plugin counts for its budget. */
+export function parseMarkdown(text: string, budget = new Budget()): Markdown {
     const source = text.replace(/^\uFEFF/, '');
     const match = FENCE.exec(source);
     if (!match)
@@ -69,8 +127,11 @@ export function parseMarkdown(text: string): Markdown {
             // It may be frontmatter that a harness does read, such as one that never ends.
             state: source.trimStart().startsWith('---') ? 'broken' : 'valid',
         };
+    const frontmatter = match[1] ?? '';
     return {
-        ...parseFrontmatter(match[1] ?? ''),
+        ...(budget.allowsYaml(frontmatter.length)
+            ? parseFrontmatter(frontmatter)
+            : { data: parseLoose(frontmatter), state: 'refused' as const }),
         body: source.slice(match[0].length),
     };
 }
@@ -85,6 +146,7 @@ function parseFrontmatter(source: string): Omit<Markdown, 'body'> {
             () => parseYaml(repair(source), { merge: true, uniqueKeys: false }),
         ],
     ] as const;
+    let last: 'broken' | 'refused' = 'broken';
     for (const [state, attempt] of attempts)
         try {
             if (state === 'repaired' && BEYOND_REPAIR.test(source)) break;
@@ -94,10 +156,14 @@ function parseFrontmatter(source: string): Omit<Markdown, 'body'> {
             if (isRecord(value)) return { data: value, state };
             if (value === null || value === undefined)
                 return { data: {}, state };
-        } catch {
+        } catch (error) {
+            if (error instanceof Refused) {
+                last = 'refused';
+                if (!error.isInvalid) break;
+            }
             // The next attempt is more tolerant.
         }
-    return { data: parseLoose(source), state: 'broken' };
+    return { data: parseLoose(source), state: last };
 }
 
 /** An anchor, a tag, a merge, a `? key` or a key with an escape, which `repair` would take for text. */
@@ -139,7 +205,8 @@ function quoted({ key, text }: { key: string; text: string }): string {
     try {
         parseYaml(`${key}: ${text}`);
         return `${key}: ${text}`;
-    } catch {
+    } catch (error) {
+        if (error instanceof Refused && !error.isInvalid) throw error;
         return `${key}: ${JSON.stringify(text)}`;
     }
 }
@@ -147,10 +214,10 @@ function quoted({ key, text }: { key: string; text: string }): string {
 function parseLoose(source: string): Record<string, unknown> {
     const data: Record<string, unknown> = {};
     for (const line of source.split(/\r?\n/)) {
-        const match = /^([A-Za-z0-9_-]+):(.*)$/.exec(line);
+        const match = /^([A-Za-z0-9_-]+):(.*)$/s.exec(line);
         if (!match?.[1]) continue;
         const raw = (match[2] ?? '').trim();
-        const quoted = /^(["'])(.*)\1$/.exec(raw);
+        const quoted = /^(["'])(.*)\1$/s.exec(raw);
         data[match[1]] = quoted ? quoted[2] : raw;
     }
     return data;

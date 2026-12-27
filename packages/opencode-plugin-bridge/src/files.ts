@@ -9,12 +9,18 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { parse, type ParseError } from 'jsonc-parser';
+import type { Budget } from './budget.ts';
 import { isRecord } from './frontmatter.ts';
 
-/** Every read is best effort: a store another tool owns can be missing, partial or mid-write. */
-export function readText(file: string): string | undefined {
+/**
+ * Every read is best effort: a store another tool owns can be missing, partial or mid-write. What a plugin
+ * brings is read with its budget, and is undefined when that is used up.
+ */
+export function readText(file: string, budget?: Budget): string | undefined {
+    const found = stat(file);
     // A link to a device could be read forever.
-    if (!isFile(file)) return undefined;
+    if (!found?.isFile()) return undefined;
+    if (budget && !budget.allowsFile(found.size)) return undefined;
     try {
         return readFileSync(file, 'utf8');
     } catch {
@@ -23,8 +29,11 @@ export function readText(file: string): string | undefined {
 }
 
 /** Reads a JSON object, comments allowed (Copilot writes some). Undefined when missing or broken. */
-export function readObject(file: string): Record<string, unknown> | undefined {
-    const text = readText(file);
+export function readObject(
+    file: string,
+    budget?: Budget,
+): Record<string, unknown> | undefined {
+    const text = readText(file, budget);
     if (text === undefined) return undefined;
     const errors: ParseError[] = [];
     try {
@@ -88,22 +97,6 @@ function stat(target: string, look: typeof lstatSync = statSync) {
         return undefined;
     }
 }
-
-/**
- * The folder that an environment variable names. One that isn't absolute doesn't count: opencode runs in the
- * project, so it would be a folder of the repository, which could turn plugins on that way (docs/adr/0002).
- */
-export function folderIn(
-    env: NodeJS.ProcessEnv,
-    name: string,
-): string | undefined {
-    const folder = env[name];
-    return folder && path.isAbsolute(folder) ? folder : undefined;
-}
-
-/** Where an administrator puts a harness's settings, unless a test says otherwise. */
-export const managedFolder = (env: NodeJS.ProcessEnv, usual: string): string =>
-    folderIn(env, 'OPENCODE_PLUGIN_BRIDGE_MANAGED_DIR') ?? usual;
 
 /** Entry names in a stable order, without hidden ones. */
 export function entries(directory: string): string[] {

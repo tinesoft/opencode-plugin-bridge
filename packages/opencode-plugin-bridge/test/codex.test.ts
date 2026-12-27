@@ -693,6 +693,8 @@ it.each([
     `${X}[skills]\ninclude_instructions = 3`,
     `${X}[skills]\nbundled = 3`,
     `${X}[skills]\nmax_context_tokens = 0`,
+    `${X}[skills]\nmax_context_tokens = 9223372036854775808`,
+    `${X}[skills]\nmax_context_tokens = 1.5`,
     `${X}[skills]\ncatalog_layout = "nope"`,
     `${X}[features]\nhooks = 3`,
 ])('takes a config for broken that Codex CLI refuses: %j', (config) => {
@@ -715,9 +717,10 @@ remote_plugin_id = 3
 source_type = "git"
 sparse_paths = ["a"]
 auto_update = true
+last_updated = 2025-01-01T00:00:00Z
 [skills]
 include_instructions = true
-max_context_tokens = 5
+max_context_tokens = 9223372036854775807
 catalog_layout = "descriptions_and_names"
 [skills.bundled]
 [features]

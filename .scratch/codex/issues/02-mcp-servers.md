@@ -24,4 +24,8 @@ Codex CLI 0.180.0, observed: a server in a plugin's `.mcp.json` with `${CLAUDE_P
 
 Source, for an Agent Plugins package: `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` are filled in in arguments and `env`, both are set as environment variables, a command is a bare name or a `./` path, the folder is the plugin's unless `cwd` says otherwise, and SSE isn't supported. The user's settings for a server also hold `enabled_tools`, `disabled_tools` and approval modes.
 
+For the check of types in `codex-config.ts`: Codex CLI refuses its config when an entry of a plugin's `mcp_servers` is no table, such as `s = 3`. The bridge still takes it, and has to count it as broken.
+
+Read a plugin's files with its `Budget` (`budget.ts`).
+
 To find out first: the folder in which another plugin's server starts, and what an approval mode of a tool should mean here. Ask the maintainer about the latter if it can restrict a tool.

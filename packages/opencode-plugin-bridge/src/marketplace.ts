@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { Budget } from './budget.ts';
 import { contains, isDirectory, isFile, readObject, record } from './files.ts';
 import { isRecord } from './frontmatter.ts';
 
@@ -19,7 +20,7 @@ export function openMarketplace(
     const file = isFile(given)
         ? given
         : places.map((place) => path.join(given, place)).find(isFile);
-    const data = file && readObject(file);
+    const data = file && readObject(file, new Budget());
     if (!file || !data) return undefined;
     // `.claude-plugin/marketplace.json` describes the directory above `.claude-plugin`.
     const place = places

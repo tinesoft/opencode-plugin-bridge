@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { asString, type Markdown } from './frontmatter.ts';
+import { asString, REFUSED, type Markdown } from './frontmatter.ts';
 import { ownServer, toolPrefix } from './mcp.ts';
 import type { AgentDef, BridgedPlugin, Harness, Rule } from './types.ts';
 
@@ -27,6 +27,7 @@ export function readAgent(
     file: string,
     { data, body, state }: Markdown,
 ): AgentDef {
+    if (state === 'refused') throw new Unusable(REFUSED);
     // Copilot CLI wants valid YAML. Claude Code repairs it; what the bridge can't repair could hold a limit.
     if (state === 'broken' || (harness === 'copilot' && state !== 'valid'))
         throw new Unusable('its frontmatter cannot be read');

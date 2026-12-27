@@ -1,6 +1,7 @@
 import { isUtf8 } from 'node:buffer';
 import { lstatSync, readdirSync, readFileSync, type Dirent } from 'node:fs';
 import path from 'node:path';
+import { Budget } from './budget.ts';
 import { readCodexSkill } from './codex-frontmatter.ts';
 import { otherParts } from './components.ts';
 import {
@@ -11,7 +12,13 @@ import {
     readText,
     record,
 } from './files.ts';
-import { asString, isRecord, parseYaml } from './frontmatter.ts';
+import {
+    asString,
+    isRecord,
+    parseYaml,
+    Refused,
+    REFUSED,
+} from './frontmatter.ts';
 import type { Components, SkillDef, SkippedComponent } from './types.ts';
 
 /** A plugin of Codex CLI, as far as the bridge carries it over. */
@@ -42,7 +49,8 @@ export function loadCodexPlugin(
     fallbackName: string,
     isOff: (id: string, file: string) => boolean,
 ): CodexPlugin | undefined {
-    const found = findManifest(root);
+    const budget = new Budget();
+    const found = findManifest(root, budget);
     if (!found) return undefined;
     const { manifest, isStandard } = found;
     const name = asString(manifest.name) ?? fallbackName;
@@ -68,7 +76,7 @@ export function loadCodexPlugin(
             issues.push(`skill leads outside the plugin: ${file}`);
             continue;
         }
-        const skill = readSkill(name, file);
+        const skill = readSkill(name, file, budget);
         if (typeof skill === 'string') issues.push(`${skill}: ${file}`);
         else if (isOff(skill.id, file))
             skippedSkills.push({
@@ -95,7 +103,14 @@ export function loadCodexPlugin(
         skills: [...skills.values()],
         skippedSkills,
         commands: [],
-        skippedCommands: leftCommands(root, name, manifest, isStandard, issues),
+        skippedCommands: leftCommands(
+            root,
+            name,
+            manifest,
+            isStandard,
+            issues,
+            budget,
+        ),
         agents: [],
         skippedAgents: [],
         hooks: [],
@@ -125,6 +140,7 @@ export function loadCodexPlugin(
 /** The first manifest there is. As in Codex CLI, one that is no plain file isn't made up for. */
 function findManifest(
     root: string,
+    budget: Budget,
 ): { manifest: Record<string, unknown>; isStandard: boolean } | undefined {
     const kind = (name: string) => {
         const entry = lstatSync(path.join(root, name), {
@@ -135,7 +151,7 @@ function findManifest(
     try {
         const standard = kind('plugin.json');
         if (standard === 'other') return undefined;
-        const own = readObject(path.join(root, 'plugin.json'));
+        const own = readObject(path.join(root, 'plugin.json'), budget);
         const schema = asString(own?.$schema);
         if (own && schema?.startsWith(STANDARD))
             return schema === `${STANDARD}1.0.0/plugin.schema.json`
@@ -149,7 +165,7 @@ function findManifest(
             if (found === undefined) continue;
             const manifest =
                 found === 'file'
-                    ? readObject(path.join(root, name))
+                    ? readObject(path.join(root, name), budget)
                     : undefined;
             return manifest && { manifest, isStandard: false };
         }
@@ -214,24 +230,33 @@ function skillFiles(
 }
 
 /** A skill, or why Codex CLI doesn't offer it. */
-function readSkill(plugin: string, file: string): SkillDef | string {
-    const text = readText(file);
+function readSkill(
+    plugin: string,
+    file: string,
+    budget: Budget,
+): SkillDef | string {
+    const text = readText(file, budget);
     // What isn't UTF-8 shows as this sign, which a text can also hold.
     if (
         text === undefined ||
         (text.includes('\uFFFD') && !isUtf8(readFileSync(file)))
     )
-        return 'skill cannot be read';
-    const skill = readCodexSkill(text);
+        return 'skill cannot be read, or is too large';
+    const skill = readCodexSkill(text, budget);
     if (typeof skill === 'string') return skill;
     const { description, body } = skill;
     const leaf = skill.name || path.basename(path.dirname(file));
     if (/[\\/\0]/.test(leaf) || [...leaf].length > MAX_NAME)
         return 'skill name is not valid';
     if (!description) return 'skill has no description';
-    const { implicit, products } = readPolicy(
+    const policy = readPolicy(
         path.join(path.dirname(file), 'agents', 'openai.yaml'),
+        budget,
     );
+    // It could keep the skill from the model.
+    if (!policy)
+        return 'skill is left out, since its openai.yaml is too large or nested too deep';
+    const { implicit, products } = policy;
     if (products.length && !products.includes('codex'))
         return 'skill is for other products than Codex CLI';
     return {
@@ -250,15 +275,21 @@ const PRODUCT = /^(?:chatgpt|codex|atlas|CHATGPT|CODEX|ATLAS)$/;
 
 /**
  * What a skill's `agents/openai.yaml` says about its use. As in Codex CLI, one with a wrong type anywhere in
- * what it reads says nothing, and the skill stays.
+ * what it reads says nothing, and the skill stays. Undefined for one that is refused.
  */
-function readPolicy(file: string): { implicit: boolean; products: string[] } {
+function readPolicy(
+    file: string,
+    budget: Budget,
+): { implicit: boolean; products: string[] } | undefined {
     const nothing = { implicit: true, products: [] };
+    if (!isFile(file)) return nothing;
+    const text = readText(file, budget);
+    if (text === undefined || !budget.allowsYaml(text.length)) return undefined;
     let yaml: unknown;
     try {
-        yaml = parseYaml(readText(file) ?? '');
-    } catch {
-        return nothing;
+        yaml = parseYaml(text);
+    } catch (error) {
+        return error instanceof Refused ? undefined : nothing;
     }
     const { interface: look, dependencies, policy } = record(yaml);
     const parts = [look, dependencies, policy].map((part) => part ?? {});
@@ -297,6 +328,7 @@ function leftCommands(
     manifest: Record<string, unknown>,
     isStandard: boolean,
     issues: string[],
+    budget: Budget,
 ): SkippedComponent[] {
     const places =
         isStandard || (manifest.commands ?? undefined) === undefined
@@ -320,7 +352,12 @@ function leftCommands(
             id: [plugin, ...parts].join(':'),
             reason: isStandard
                 ? 'Codex CLI takes no commands from an Agent Plugins package'
-                : whyLeft(parts, file, (count.get(slug(parts)) ?? 0) > 1),
+                : whyLeft(
+                      parts,
+                      file,
+                      (count.get(slug(parts)) ?? 0) > 1,
+                      budget,
+                  ),
         }));
 }
 
@@ -347,26 +384,40 @@ const slug = (parts: string[]) =>
         .replace(/^-+|-+$/g, '')
         .toLowerCase();
 
-/** The parts of a command that Codex CLI looks at when it converts one. It repairs nothing here. */
-function readCommand(text: string): { description?: string; body: string } {
+/**
+ * The parts of a command that Codex CLI looks at when it converts one. It repairs nothing here. Undefined
+ * for one that is refused.
+ */
+function readCommand(
+    text: string,
+    budget: Budget,
+): { description?: string; body: string } | undefined {
     const start = /^---\r?\n/.exec(text)?.[0].length ?? 0;
     const rest = text.slice(start);
     const end = /\r?\n---(?:\r?\n)?/.exec(rest);
     if (!start || !end) return { body: text };
     const body = rest.slice(end.index + end[0].length);
+    if (!budget.allowsYaml(end.index)) return undefined;
     try {
         const data = record(parseYaml(rest.slice(0, end.index)));
         return { description: asString(data.description), body };
-    } catch {
-        return { body };
+    } catch (error) {
+        return error instanceof Refused ? undefined : { body };
     }
 }
 
 /** By the rules in Codex CLI's source. That there is no skill is what counts, whatever these say. */
-function whyLeft(parts: string[], file: string, isTwice: boolean): string {
-    const text = readText(file);
-    if (text === undefined) return 'it cannot be read';
-    const { description, body } = readCommand(text);
+function whyLeft(
+    parts: string[],
+    file: string,
+    isTwice: boolean,
+    budget: Budget,
+): string {
+    const text = readText(file, budget);
+    if (text === undefined) return 'it cannot be read, or is too large';
+    const command = readCommand(text, budget);
+    if (!command) return REFUSED;
+    const { description, body } = command;
     if (parts.at(-1) === 'README')
         return 'Codex CLI takes no command from a README';
     if (!description) return 'Codex CLI converts none without a description';

@@ -8,7 +8,7 @@ import {
 } from './codex-config.ts';
 import { loadCodexPlugin, type CodexPlugin } from './codex-plugin.ts';
 import { marketplacePolicy } from './codex-policy.ts';
-import { entries, folderIn, managedFolder, real, record } from './files.ts';
+import { entries, real, record } from './files.ts';
 import type { Discovery, Machine } from './types.ts';
 
 /**
@@ -23,9 +23,7 @@ export function discoverCodex(
     machine: Machine,
     projectDirs: string[],
 ): Discovery {
-    const store =
-        folderIn(machine.env, 'CODEX_HOME') ??
-        path.join(machine.home, '.codex');
+    const store = machine.env.CODEX_HOME || path.join(machine.home, '.codex');
     const watched: string[] = [];
     try {
         return readStore(machine, projectDirs, store, watched);
@@ -215,16 +213,10 @@ function repositoryFolders([root, ...others]: string[]): string[] {
 
 /** Where an administrator puts settings. Policy delivered any other way isn't visible here. */
 const managedDirectory = ({ env, platform }: Machine) =>
-    managedFolder(
-        env,
-        platform === 'win32'
-            ? path.join(
-                  folderIn(env, 'ProgramData') ?? 'C:\\ProgramData',
-                  'OpenAI',
-                  'Codex',
-              )
-            : '/etc/codex',
-    );
+    env.OPENCODE_PLUGIN_BRIDGE_MANAGED_DIR ||
+    (platform === 'win32'
+        ? path.join(env.ProgramData || 'C:\\ProgramData', 'OpenAI', 'Codex')
+        : '/etc/codex');
 
 /** The skills that the user turned off. The last entry that fits counts. */
 function skillSwitch(
