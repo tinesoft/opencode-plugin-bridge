@@ -338,28 +338,53 @@ it('ignores a config of a repository that is broken or too large', () => {
     expect(home.ids()).toEqual(['x:s']);
 });
 
-it('lets managed_config.toml turn a plugin off, never on', () => {
+const switchTo = (enabled: boolean) => `${X}enabled = ${enabled}\n`;
+
+it.each(['config.toml', 'managed_config.toml'])(
+    'loads a plugin that only the managed %s lists',
+    (file) => {
+        home.codexPlugin('x');
+        for (const listed of [X, switchTo(true)]) {
+            home.codex('').write(`managed/${file}`, listed);
+            expect(home.ids()).toEqual(['x:s']);
+        }
+    },
+);
+
+it('lets managed_config.toml beat the user and a repository, both ways', () => {
     home.codexPlugin('x');
-    home.codexPlugin('other');
-    home.codex(`${X}enabled = true\n`).write(
-        'managed/managed_config.toml',
-        `${OFF}[plugins."other@m"]\nenabled = true\n`,
-    );
+    const managed = (config: string) =>
+        home.write('managed/managed_config.toml', config);
+    home.codex(switchTo(true));
+    managed(switchTo(false));
+    expect(home.reasons()['codex:x@m']).toBe('blocked by managed settings');
+    home.codex(switchTo(false));
+    managed(switchTo(true));
+    expect(home.ids()).toEqual(['x:s']);
+    home.write('project/.codex/config.toml', switchTo(false));
+    expect(home.ids()).toEqual(['x:s']);
+    // Without a switch, its entry says nothing.
+    managed(X);
     expect(home.ids()).toEqual([]);
-    expect(home.reasons()).toEqual({
-        'codex:x@m': 'blocked by managed settings',
-        'codex:other@m':
-            'enabled by managed settings only: enable it in Codex CLI too',
-    });
 });
 
-it('loads no plugin that only the system config lists, and says so', () => {
+it.each(['[features]\nplugins =', '[plugins._default]\nenabled ='])(
+    'lets managed_config.toml beat the user and a repository with %j',
+    (setting) => {
+        home.codexPlugin('x');
+        home.codex(`${X}${setting} false\n`)
+            .write('project/.codex/config.toml', `${setting} false\n`)
+            .write('managed/managed_config.toml', `${setting} true\n`);
+        expect(home.ids()).toEqual(['x:s']);
+    },
+);
+
+it('lets a repository turn off what only the system config lists', () => {
     home.codexPlugin('x');
-    home.codex('').write('managed/config.toml', `${X}enabled = true\n`);
-    expect(home.ids()).toEqual([]);
-    expect(home.reasons()['codex:x@m']).toBe(
-        'enabled by managed settings only: enable it in Codex CLI too',
-    );
+    home.codex('')
+        .write('managed/config.toml', switchTo(true))
+        .write('project/.codex/config.toml', switchTo(false));
+    expect(home.reasons()['codex:x@m']).toBe('disabled in Codex CLI');
 });
 
 it.each([

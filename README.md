@@ -296,8 +296,9 @@ does with their apps and agents.
 <summary><strong>Which plugins are read</strong></summary>
 
 - A plugin installed in several tools is loaded once: from Claude Code, else from Copilot CLI, else from Codex CLI.
-- A Codex CLI plugin is loaded when your `~/.codex/config.toml` lists it and doesn't turn it off. Skills you turned off
-  there are off too. `/etc/codex` counts as well, not policy delivered by MDM or a server.
+- A Codex CLI plugin is loaded when your `~/.codex/config.toml` lists it and doesn't turn it off, or when an
+  administrator's `config.toml` or `managed_config.toml` in `/etc/codex` turns it on. Skills you turned off
+  there are off too. The `requirements.toml` there counts as well, not policy delivered by MDM or a server.
 - Plugins from OpenAI's own marketplace are untested, since it may need a sign-in. Those of other
   marketplaces are read, whether made for Codex CLI, for Claude Code or as an Agent Plugins package.
 - A Claude Code plugin installed for one project (scope `project` or `local`) is loaded in that project and

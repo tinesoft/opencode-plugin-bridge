@@ -12,7 +12,7 @@ import { entries, real, record } from './files.ts';
 import type { Discovery, Machine } from './types.ts';
 
 /**
- * Finds the Codex CLI plugins that are installed on this machine and enabled by the user. As with the other
+ * Finds the Codex CLI plugins that are installed on this machine and enabled by the user or the administrator. As with the other
  * harnesses, a repository's config can only turn a plugin off (docs/adr/0002). Codex CLI obeys it in a
  * project the user trusts; here an off switch always counts.
  */
@@ -58,28 +58,28 @@ export function discoverCodex(
                 record(config.marketplaces[name]),
             ),
         ) as unknown;
-    // Codex CLI also turns on a plugin that only `system` or `managed` lists. Whether the bridge should is
-    // open; to do so, add their keys here (.scratch/codex/issues/01-skills-and-commands.md, "Decisions").
-    const listed = new Set(user.plugins.keys());
+    // An entry of an administrator lists a plugin as the user's does. One of a repository never.
+    const listed = new Set(
+        [user, system, managed].flatMap(({ plugins }) => [...plugins.keys()]),
+    );
+    /** A switch by the order of Codex CLI. A repository's counts only when it isn't on. */
+    const decide = (switchIn: (config: CodexConfig) => unknown) =>
+        switchIn(managed) ??
+        repository.map(switchIn).find(isNotOn) ??
+        switchIn(user) ??
+        switchIn(system);
     const whyOff = (key: string): string | undefined => {
         const isBlocked = [requirements, managed].some(
             (config) => isNotOn(config.feature) || isOff(config, key),
         );
         if (isBlocked || !isAllowed(marketplaceOf(split(key).market)))
             return 'blocked by managed settings';
-        const features = [user.feature ?? system.feature];
-        const defaults = [user.byDefault ?? system.byDefault];
-        for (const { feature, byDefault } of [managed, ...repository]) {
-            features.push(feature);
-            defaults.push(byDefault);
-        }
-        if (features.some(isNotOn))
+        if (isNotOn(decide(({ feature }) => feature)))
             return 'the plugins feature is off in Codex CLI';
-        const own =
-            user.plugins.get(key)?.enabled ?? system.plugins.get(key)?.enabled;
-        return isNotOn(own) ||
-            repository.some((config) => isOff(config, key)) ||
-            (own === undefined && defaults.some(isNotOn))
+        return isNotOn(
+            decide(({ plugins }) => plugins.get(key)?.enabled) ??
+                decide(({ byDefault }) => byDefault),
+        )
             ? 'disabled in Codex CLI'
             : undefined;
     };
@@ -126,17 +126,14 @@ export function discoverCodex(
             skippedServers: [],
         });
     }
-    result.skipped.push(
-        ...others(cache, listed, [system, managed], repository),
-    );
+    result.skipped.push(...others(cache, listed, repository));
     return result;
 }
 
-/** What else is there or asked for, and why it takes an entry in the user's config to load. */
+/** What else is there or asked for, and why it doesn't load. */
 function others(
     cache: string,
     listed: Set<string>,
-    managed: CodexConfig[],
     repository: CodexConfig[],
 ): Discovery['skipped'] {
     const reasons = new Map<string, string>();
@@ -147,20 +144,15 @@ function others(
                     `${name}@${market}`,
                     'its files are there, but the config of Codex CLI does not list it',
                 );
-    const ask = (configs: CodexConfig[], reason: (key: string) => string) => {
-        for (const config of configs)
-            for (const key of config.plugins.keys())
-                if (!isOff(config, key)) reasons.set(key, reason(key));
-    };
-    ask(repository, (key) =>
-        reasons.has(key)
-            ? 'enabled by this repository but not by you'
-            : 'enabled by this repository but not installed by you',
-    );
-    ask(
-        managed,
-        () => 'enabled by managed settings only: enable it in Codex CLI too',
-    );
+    for (const config of repository)
+        for (const key of config.plugins.keys())
+            if (!isOff(config, key))
+                reasons.set(
+                    key,
+                    reasons.has(key)
+                        ? 'enabled by this repository but not by you'
+                        : 'enabled by this repository but not installed by you',
+                );
     return [...reasons]
         .filter(([key]) => !listed.has(key))
         .map(([key, reason]) => ({ harness: 'codex', key, reason }));

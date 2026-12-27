@@ -60,12 +60,12 @@ Discovery
 
 - Codex CLI is a further harness, `codex`, beside `claude` and `copilot`: in the options, in `disable` (`codex:name`) and in `list`. Its reader is a module of its own with the interface of the other two, and discovery combines all three.
 - The store is `$CODEX_HOME`, or else `~/.codex`.
-- A plugin is on when the user's config has an entry for its key that isn't `enabled = false`. An entry without `enabled` counts as on. Without an entry it is off, even if its files are in the cache.
+- A plugin is on when the config of the user or an administrator has an entry for its key that isn't `enabled = false`. An entry without `enabled` counts as on. Without an entry it is off, even if its files are in the cache.
 - A plugin's files are in the cache, by marketplace, name and version. A version called `local` wins, then the highest one. Plugins of a local marketplace are copied there too, so Codex CLI has no live plugins.
 - A repository's `.codex/config.toml` can turn a plugin off, never on (ADR 0002). Codex CLI obeys that file only in a project the user trusts; here the off switch always counts, as for the other harnesses. The limit on the size of a repository's settings files holds.
 - Every folder from the project's root down to the one that is open can have such a config, as in Codex CLI.
 - `[plugins._default]` and `[features] plugins` count too: the first for entries without `enabled`, the second for all plugins.
-- Codex CLI's managed settings count, and only turn off and restrict. `/etc/codex/config.toml` gives defaults, which the user's config beats. `managed_config.toml` and `requirements.toml` there beat the user's. A plugin that only the system's or the managed config lists is on in Codex CLI and off here, until the maintainer decides: the user's config must have an entry. The requirements can limit the marketplaces to some sources.
+- Codex CLI's managed settings count. `/etc/codex/config.toml` gives defaults, which the user's config beats. `managed_config.toml` and `requirements.toml` there beat the user's. A plugin that only the system's or the managed config lists is on, as in Codex CLI. `managed_config.toml` also turns on a plugin that the user or a repository turned off. These files are the administrator's, so ADR 0002 holds. The requirements can limit the marketplaces to some sources.
 - When a user's or managed config is broken, nothing is loaded from Codex CLI.
 - When several harnesses have a plugin, the order is Claude Code, Copilot CLI, Codex CLI. The reason in `list` names the harness whose copy is loaded.
 - The config is read with `smol-toml`, a new runtime dependency. Only the settings for plugins, marketplaces, skills and hooks, and the switch for plugins as a whole, are used. Nothing else of it is printed or logged, not even in a parser's error message (ADR 0008).

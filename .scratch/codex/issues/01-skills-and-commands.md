@@ -49,7 +49,8 @@ Found out in the real CLI: it changes nothing in a skill's text, and what is typ
 
 ### Decisions
 
-- **Open, for the maintainer:** should a plugin load that only `/etc/codex/config.toml` or `managed_config.toml` lists? Codex CLI turns it on, also when `managed_config.toml` turns on one that the user turned off. The bridge doesn't: the safer way, by ADR 0002. `list` says to enable it in Codex CLI. The rule is the set `listed` in `discoverCodex()`.
+- Asked: should a plugin load that only `/etc/codex/config.toml` or `managed_config.toml` turns on? **Answered by the maintainer: yes, as in Codex CLI.** Those files are the administrator's, not a repository's, so ADR 0002 holds. `managed_config.toml` also beats an off switch of the user and of a repository, as seen in the CLI.
+- `[[skills.config]]` counts only in the user's config: in the system's and the managed one, Codex CLI ignores it.
 - `/etc/codex/config.toml` holds defaults that the user's config beats. `managed_config.toml` and `requirements.toml` beat the user's. The spec said that all of them win, and is corrected.
 - Where a managed file is odd, the bridge loads less than Codex CLI: it counts `enabled = false` for a plugin in the requirements, which Codex CLI ignores, and takes a wrong type in the system's config for broken, also when the user's config overrides it.
 - A skill that a link brings in from outside the plugin is left out, as for the other harnesses, though Codex CLI follows links. `list --json` names it.
@@ -59,7 +60,7 @@ Found out in the real CLI: it changes nothing in a skill's text, and what is typ
 
 ### Known limits
 
-- **No end-to-end test covers managed settings.** Codex CLI reads them only from `/etc/codex`, which takes an administrator. They were compared once by hand, in 42 cases, with a copy of the 0.180.0 binary in which only those paths were changed. The bridge had the same plugins on, except where the decisions above say that it loads less. Unit tests pin the rules. Windows' folder rests on the source.
+- **No end-to-end test covers managed settings.** Codex CLI reads them only from `/etc/codex`, which takes an administrator. They were compared once by hand, in 53 cases, with a copy of the 0.180.0 binary in which only those paths were changed. The bridge had the same plugins on, except where the decisions above say that it loads less. Unit tests pin the rules. Windows' folder rests on the source.
 - That `auth.json` is never opened rests on the code, which doesn't name it. No test can see a read.
 - `[skills] include_instructions = false`, which hides every skill from Codex CLI's model, isn't followed.
 - Of two skills of a plugin with one name, the first is loaded and `list` names the other. Codex CLI offers both.
