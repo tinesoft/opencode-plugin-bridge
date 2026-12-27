@@ -92,6 +92,7 @@ describe('arguments', () => {
         expect(JSON.parse(stdout)).toEqual({
             plugins: [],
             skipped: [],
+            guards: [],
             limited: [],
         });
     });

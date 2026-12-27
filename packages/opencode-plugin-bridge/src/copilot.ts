@@ -13,7 +13,7 @@ import { isRecord } from './frontmatter.ts';
 import { turnsHooksOff, withoutHooks } from './hooks/settings.ts';
 import { localSource, openMarketplace } from './marketplace.ts';
 import { resolveServers } from './mcp.ts';
-import type { Discovery, Machine } from './types.ts';
+import type { Findings, Machine } from './types.ts';
 
 const MARKETPLACE = [
     'marketplace.json',
@@ -38,7 +38,7 @@ const REPOSITORY_SETTINGS = [
 export function discoverCopilot(
     { env, home }: Machine,
     projectDirs: string[],
-): Discovery {
+): Findings {
     const store = env.COPILOT_HOME || path.join(home, '.copilot');
     const watched: string[] = [];
     const read = (file: string, load = readObject) => {
@@ -73,7 +73,7 @@ export function discoverCopilot(
         }),
     );
 
-    const result: Discovery = { plugins: [], off: [], skipped: [], watched };
+    const result: Findings = { plugins: [], off: [], skipped: [], watched };
     if (broken)
         result.skipped.push({
             harness: 'copilot',

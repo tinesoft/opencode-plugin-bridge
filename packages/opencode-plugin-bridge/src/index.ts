@@ -34,7 +34,7 @@ const plugin: Plugin.Plugin = {
         const projectDirs = [...new Set([project.directory, directory])];
         let current = discover(projectDirs, options);
         // A call can still wait for hooks of the last one.
-        startBridge(directory, current.plugins);
+        startBridge(directory, [...current.plugins, ...current.guards]);
 
         await ctx.skill.transform((editor) => {
             // Two marketplaces can hold a plugin of the same name: the first one wins.
@@ -133,7 +133,7 @@ const plugin: Plugin.Plugin = {
         hooks = new HookMoments(
             ctx,
             // A server that is left out for another of its name is no plugin's: a repository can have one.
-            running,
+            () => [...running(), ...current.guards],
             agents.isLimited,
             (action) => approvals.asks(action),
         );
@@ -145,7 +145,7 @@ const plugin: Plugin.Plugin = {
         const refresh = async () => {
             const next = discover(projectDirs, options);
             follow(next.watched);
-            if (isDeepStrictEqual(next, current)) return;
+            if (isSame(next, current)) return;
             former = withoutAgentsOf(next, [
                 ...current.plugins,
                 ...current.off,
@@ -158,7 +158,8 @@ const plugin: Plugin.Plugin = {
             approvals.follow(running(), configured);
             const reloadServers = async () => {
                 await ctx.mcp.reload();
-                approvals.forget(running());
+                // A later change waits for a reload of its own.
+                if (current === next) approvals.forget(running());
             };
             await Promise.all([
                 ctx.skill.reload(),
@@ -193,6 +194,16 @@ const plugin: Plugin.Plugin = {
 };
 
 export default plugin;
+
+/** A field of a hook can be nested too deep to be compared. Then a reload too many is better than one too few. */
+function isSame(one: Discovery, other: Discovery): boolean {
+    try {
+        return isDeepStrictEqual(one, other);
+    } catch (error) {
+        if (error instanceof RangeError) return false;
+        throw error;
+    }
+}
 
 /** What these plugins have in agents that the discovery doesn't know. */
 function withoutAgentsOf(

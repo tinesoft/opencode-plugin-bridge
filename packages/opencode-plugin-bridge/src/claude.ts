@@ -19,7 +19,7 @@ import { localSource, openMarketplace } from './marketplace.ts';
 import { resolveServers } from './mcp.ts';
 import { DEFAULTS, type Options } from './options.ts';
 import { mcpPolicy } from './policy.ts';
-import type { BridgedPlugin, Discovery, Machine } from './types.ts';
+import type { BridgedPlugin, Findings, Machine } from './types.ts';
 
 const MARKETPLACE = ['.claude-plugin/marketplace.json'];
 
@@ -34,7 +34,7 @@ export function discoverClaude(
     machine: Machine,
     projectDirs: string[],
     options: Options = DEFAULTS,
-): Discovery {
+): Findings {
     const { env, home } = machine;
     const config = env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
     const store =
@@ -77,7 +77,7 @@ export function discoverClaude(
             return enabled;
         }),
     );
-    const result: Discovery = { plugins: [], off: [], skipped: [], watched };
+    const result: Findings = { plugins: [], off: [], skipped: [], watched };
     const managedSettings = readManaged(machine, read);
     // Read as empty, a broken file would lose what it turns off.
     for (const file of [

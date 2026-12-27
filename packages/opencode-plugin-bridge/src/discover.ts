@@ -6,7 +6,14 @@ import { discoverCodex } from './codex.ts';
 import { discoverCopilot } from './copilot.ts';
 import { withoutTaken } from './mcp.ts';
 import { DEFAULTS, type Options } from './options.ts';
-import type { BridgedPlugin, Discovery, Harness, Machine } from './types.ts';
+import type {
+    BridgedPlugin,
+    Discovery,
+    Findings,
+    Harness,
+    HookDef,
+    Machine,
+} from './types.ts';
 
 const NAMES: Record<Harness, string> = {
     claude: 'Claude Code',
@@ -38,8 +45,8 @@ const FOLDERS: Record<Harness, string[]> = {
 function readHarness(
     harness: Harness,
     machine: Machine,
-    read: (machine: Machine) => Discovery,
-): Discovery {
+    read: (machine: Machine) => Findings,
+): Findings {
     const { home, env, platform } = machine;
     const isWindows = platform === 'win32';
     const hasHome = path.isAbsolute(home);
@@ -97,7 +104,9 @@ export function discover(
                   {
                       on: true,
                       ...readHarness('codex', machine, (usable) =>
-                          discoverCodex(usable, projectDirs),
+                          discoverCodex(usable, projectDirs, (plugin) =>
+                              isDisabled(plugin, options.disable),
+                          ),
                       ),
                   },
               ]
@@ -106,6 +115,7 @@ export function discover(
     const found = all.filter(({ on }) => on);
     const result: Discovery = {
         plugins: [],
+        guards: [],
         // Those that a harness turned off come last: what the options turn off could be on.
         off: [],
         skipped: found.flatMap((item) => item.skipped),
@@ -136,12 +146,18 @@ export function discover(
             .map((item) => refused.get(item))
             .find((item) => item !== undefined);
         if (strict || plugin.refused) {
+            const reason = strict
+                ? `its copy from ${NAMES[strict]} is refused, and this one could be less strict`
+                : (plugin.refused ?? '');
             skip(
-                strict
-                    ? `its copy from ${NAMES[strict]} is refused, and this one could be less strict`
-                    : (plugin.refused ?? ''),
+                options.hooks && plugin.losesHooks
+                    ? `${reason}. ${LOST_HOOKS}`
+                    : reason,
             );
             result.off.push(plugin);
+            const hooks = options.hooks ? failing(plugin.hooks, reason) : [];
+            if (hooks.length)
+                result.guards.push({ ...stripped(plugin), hooks });
             if (!strict) for (const item of names) refused.set(item, harness);
             continue;
         }
@@ -170,24 +186,38 @@ export function discover(
         ...all.flatMap(({ on, plugins }) => (on ? [] : plugins)),
         ...all.flatMap(({ off }) => off),
     );
-    result.off = result.off.map((plugin) => ({
-        ...plugin,
-        skills: [],
-        skippedSkills: [],
-        commands: [],
-        skippedCommands: [],
-        mcpServers: [],
-        skippedServers: [],
-        hooks: [],
-        skippedHooks: [],
-        secrets: {},
-    }));
+    result.off = result.off.map(stripped);
     result.plugins = withLimits(withoutTaken(result.plugins));
     return result;
 }
 
+const LOST_HOOKS =
+    'Hooks that you approved in Codex CLI are missing with it, and check nothing here';
+
+/** What is left of a plugin that isn't on: its agents, whose limits hold. */
+const stripped = (plugin: BridgedPlugin): BridgedPlugin => ({
+    ...plugin,
+    skills: [],
+    skippedSkills: [],
+    commands: [],
+    skippedCommands: [],
+    mcpServers: [],
+    skippedServers: [],
+    hooks: [],
+    skippedHooks: [],
+    secrets: {},
+});
+
+/** The hooks that the user approved, as ones that can't run. Only Codex CLI has approvals. */
+const failing = (hooks: HookDef[], failure: string): HookDef[] =>
+    hooks.flatMap((hook) =>
+        hook.approval
+            ? [{ ...hook, approval: { ...hook.approval, failure } }]
+            : [],
+    );
+
 function isDisabled(
-    { harness, key, name }: BridgedPlugin,
+    { harness, key, name }: Pick<BridgedPlugin, 'harness' | 'key' | 'name'>,
     disable: string[],
 ): boolean {
     return [name, key, key.split('@')[0] ?? key].some(

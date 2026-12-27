@@ -689,6 +689,32 @@ describe("the user's settings", () => {
         expect(ids('x@m')).toEqual(['x:s']);
     });
 
+    it('leave the name to the next plugin once the user leaves out the first one', () => {
+        ship();
+        const other = home.codexPlugin('a');
+        home.write(`${other}/.mcp.json`, { s: { command: 'a' } }).codex(
+            `${X}[plugins."a@m"]\n`,
+        );
+        const idsWithout = (...disable: string[]) =>
+            home
+                .discover({ disable })
+                .plugins.flatMap(({ mcpServers }) =>
+                    mcpServers.map(({ id }) => id),
+                );
+        expect(idsWithout()).toEqual(['a:s']);
+        for (const name of ['a', 'a@m', 'codex:a', 'codex:a@m'])
+            expect(idsWithout(name), name).toEqual(['x:s']);
+        expect(idsWithout('claude:a')).toEqual(['a:s']);
+        // Another harness's copy is loaded for it. In Codex CLI the plugin is on, and has the name.
+        home.write('p/.claude-plugin/plugin.json', { name: 'a' }).claude({
+            'a@m': [{ scope: 'user', installPath: home.at('p') }],
+        });
+        expect(skipped('x@m')).toEqual({
+            'x:s': 'Codex CLI has the server of this name from a@m',
+        });
+        expect(idsWithout('claude:a')).toEqual(['a:s']);
+    });
+
     it('hold for names that JavaScript knows too', () => {
         servers({ constructor: { command: 'a' }, toString: { command: 'a' } });
         expect(ids()).toEqual(['x:constructor', 'x:toString']);

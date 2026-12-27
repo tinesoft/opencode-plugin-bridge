@@ -158,6 +158,8 @@ export interface Components {
     issues: string[];
     /** Why nothing of it may load, if the bridge refused to go through one of its files. */
     refused?: string;
+    /** Set when such a file declares hooks that the user approved in Codex CLI, so that nobody knows them here. */
+    losesHooks?: boolean;
 }
 
 /**
@@ -197,7 +199,8 @@ export interface SkippedPlugin {
     reason: string;
 }
 
-export interface Discovery {
+/** What is found in the store of one harness. */
+export interface Findings {
     plugins: BridgedPlugin[];
     /**
      * Installed, but off in some way. opencode gets nothing of these: they only tell which limits hold
@@ -207,6 +210,14 @@ export interface Discovery {
     skipped: SkippedPlugin[];
     /** Files that decide the result. A change to any of them calls for a new discovery. */
     watched: string[];
+}
+
+export interface Discovery extends Findings {
+    /**
+     * Skipped since a file was refused, and with nothing left but hooks that the user approved in Codex CLI. These
+     * never run, and count as hooks that fail (docs/adr/0009).
+     */
+    guards: BridgedPlugin[];
 }
 
 /** Where to look. Tests point it at a fake home. */

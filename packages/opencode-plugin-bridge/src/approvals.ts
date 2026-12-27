@@ -1,4 +1,5 @@
 import type { Plugin } from '@opencode/plugin';
+import { ownerOf } from './hooks/command.ts';
 import { toolPrefix } from './mcp.ts';
 import type { BridgedPlugin, McpServerDef } from './types.ts';
 
@@ -7,8 +8,14 @@ import type { BridgedPlugin, McpServerDef } from './types.ts';
  * or they once chose "always". A `deny` stays.
  */
 export class Approvals {
-    /** By server. One stays when its plugin goes, since the server goes on for a while. */
-    private readonly known = new Map<string, McpServerDef['approval']>();
+    /**
+     * By server, and by the plugin that has it. One stays when its plugin goes, or when another harness's copy of
+     * that takes its place, since the server goes on for a while.
+     */
+    private readonly known = new Map<
+        string,
+        Map<string, McpServerDef['approval']>
+    >();
 
     /** Takes over what the plugins say now, before opencode gets their servers. */
     follow(
@@ -20,18 +27,17 @@ export class Approvals {
         const own = new Set(configured.map(toolPrefix));
         for (const id of this.known.keys())
             if (own.has(toolPrefix(id))) this.known.delete(id);
-        for (const { mcpServers } of plugins)
-            for (const { id, approval } of mcpServers)
-                this.known.set(id, approval);
+        for (const plugin of plugins)
+            for (const { id, approval } of plugin.mcpServers) {
+                const all = this.known.get(id) ?? new Map();
+                this.known.set(id, all.set(ownerOf(plugin), approval));
+            }
     }
 
     /** Forgets the servers that opencode has stopped. */
     forget(plugins: BridgedPlugin[]): void {
-        const kept = new Set(
-            plugins.flatMap(({ mcpServers }) => mcpServers.map(({ id }) => id)),
-        );
-        for (const id of this.known.keys())
-            if (!kept.has(id)) this.known.delete(id);
+        this.known.clear();
+        this.follow(plugins, []);
     }
 
     async register(ctx: Plugin.Context): Promise<void> {
@@ -46,12 +52,17 @@ export class Approvals {
      * writes alike, one that asks is enough.
      */
     asks(action: string): boolean {
-        return [...this.known].some(([id, approval]) => {
+        return [...this.known].some(([id, approvals]) => {
             const start = `${toolPrefix(id)}_`;
-            if (!approval || !action.startsWith(start)) return false;
-            const { byDefault, tools } = approval;
+            if (!action.startsWith(start)) return false;
             const tool = action.slice(start.length);
-            return Object.hasOwn(tools, tool) ? tools[tool] : byDefault;
+            return [...approvals.values()].some(
+                (approval) =>
+                    approval &&
+                    (Object.hasOwn(approval.tools, tool)
+                        ? approval.tools[tool]
+                        : approval.byDefault),
+            );
         });
     }
 }

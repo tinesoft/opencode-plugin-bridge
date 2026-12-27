@@ -78,9 +78,12 @@ Not seen yet: a hook running in a real session. That needs the stub model to spe
 - When the bridge stops before a hook has answered, what waits for the hook is refused, for every harness (ADR 0007). That holds for `PreToolUse`, `PermissionRequest` and `UserPromptSubmit`, for `PreCompact` of Claude Code and Codex CLI, for `SessionStart` and `SubagentStart` of Codex CLI, and for `PostToolBatch` of Claude Code, which ends the turn. At other moments, and for `async` hooks, nothing happens.
 - A reload with `hooks: false`, `disable` or a harness turned off is a stop and a turn-off at once. opencode starts the next bridge right after the last one has ended, in the same process, so that tells what is on (`hooks/next-bridge.ts`). Observed: opencode holds back each new turn and step of a model until then.
 - When a hook wants the user asked, and the bridge stops before that, the call is refused too: without the bridge's hook, a rule of the user's could allow it unseen.
+- The approved hooks of a refused plugin stay as failing ones (`Discovery.guards`). Seen in the real CLI with a SKILL.md of 2.1 MB, which it loads: `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `SessionStart` do the same in both. `PermissionRequest` and `PreCompact` take the same way, and weren't run for this.
+- With a manifest that is refused, the bridge takes the hooks in `hooks/hooks.json`, since the manifest could name others. Codex CLI may not load a plugin whose manifest is nested too deep at all, so the bridge can be stricter.
 
 ### Known limits
 
+- Approved hooks whose declaration the bridge can't read, such as a `hooks.json` over 2 MB or one that the refused manifest names, check nothing in opencode. `list` says that they are missing.
 - A file name that isn't UTF-8 makes every hook of its plugin fail. Codex CLI runs them.
 - A matcher is a regular expression of JavaScript here. One like `(a+)+$` can take very long there, and never does in Codex CLI. It is only compared with names of tools, and only for hooks that the user has approved.
 - A baseline over 1 MB makes the hooks of its plugin fail. Codex CLI takes any size.

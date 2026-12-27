@@ -291,6 +291,91 @@ describe('the trust in a hook', () => {
             );
         },
     );
+
+    describe('of a plugin that the bridge refuses for its size', () => {
+        const LONG = 'x'.repeat(2.1 * 2 ** 20);
+        const skill = `---\nname: new\ndescription: d\n---\n${LONG}`;
+        const manifest = { name: 'demo', version: '1.0.0', pad: LONG };
+        /** Approves a hook, and changes the plugin afterwards. */
+        const refused = async (
+            event: string,
+            more: object = BLOCK,
+            file = 'skills/new/SKILL.md',
+            content: object | string = skill,
+        ) => {
+            rig.setHooks(hook(event, `touch ${rig.root}/ran`, more));
+            await rig.approve();
+            rig.write(
+                path.relative(rig.root, path.join(rig.store, file)),
+                content,
+            );
+            await rig.reload();
+        };
+
+        it.each<[string, object, object | string | undefined, RegExp]>([
+            ['a skill', BLOCK, undefined, new RegExp(FAILED)],
+            ['the manifest', BLOCK, manifest, new RegExp(FAILED)],
+            ['a skill, if it does not block', {}, undefined, /RAN/],
+        ])(
+            'counts as a failed one: %s',
+            async (_what, more, content, expected) => {
+                await refused(
+                    'PreToolUse',
+                    more,
+                    ...((content
+                        ? ['.codex-plugin/plugin.json', content]
+                        : []) as [string, object]),
+                );
+                for (const { results } of [
+                    await rig.inCli(theirs()),
+                    await rig.inOpencode(ours()),
+                ])
+                    expect(results.join()).toMatch(expected);
+                expect(rig.ran('ran')).toBe(false);
+                expect(await rig.bridge('list')).toMatch(
+                    /- demo@market \(codex\): nothing of it is loaded, since .* is over 2 MB\n {4}! hook PreToolUse: you approved it in Codex CLI, so it counts as a hook that fails/,
+                );
+            },
+        );
+
+        it('replaces the result of a call', async () => {
+            await refused('PostToolUse');
+            for (const { results } of [
+                await rig.inCli(theirs()),
+                await rig.inOpencode(ours()),
+            ])
+                expect(results).toEqual([
+                    'PostToolUse hook failed. This hook is configured to block continuation on failure.',
+                ]);
+        });
+
+        it.each(['UserPromptSubmit', 'SessionStart'])(
+            'stops a prompt: %s',
+            async (event) => {
+                await refused(event);
+                expect((await rig.inCli()).requests).toEqual([]);
+                await expect(rig.inOpencode()).rejects.toThrow('500');
+            },
+        );
+
+        it('is named as missing when nobody can read which there are', async () => {
+            const file = {
+                description: LONG,
+                hooks: hook('PreToolUse', 'true', BLOCK),
+            };
+            await refused('PreToolUse', BLOCK, 'hooks/hooks.json', file);
+            expect((await rig.inCli(theirs())).results.join()).toContain(
+                FAILED,
+            );
+            // A known limit.
+            expect((await rig.inOpencode(ours())).results.join()).toMatch(
+                /^RAN/,
+            );
+            expect(await rig.bridge('list')).toMatch(
+                /hooks\.json is over 2 MB\. Hooks that you approved in Codex CLI are missing/,
+            );
+        });
+    });
 });
 
 describe('hooks of Codex CLI', () => {

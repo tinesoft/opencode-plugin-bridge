@@ -190,7 +190,7 @@ function fillIn(userConfig: Options['userConfig']): Options['userConfig'] {
 }
 
 function describe(
-    { plugins, skipped }: Discovery,
+    { plugins, skipped, guards }: Discovery,
     yours: SkippedComponent[],
     failing: Map<HookDef, string>,
 ): string {
@@ -240,8 +240,22 @@ function describe(
         lines.push(...new Set(texts));
         for (const issue of plugin.issues) lines.push(`    ! ${issue}`);
     }
-    for (const { key, harness, reason } of skipped)
+    for (const { key, harness, reason } of skipped) {
         lines.push(`- ${key} (${harness}): ${reason}`);
+        const hooks = guards
+            .filter(
+                (plugin) => plugin.key === key && plugin.harness === harness,
+            )
+            .flatMap((plugin) => plugin.hooks);
+        lines.push(
+            ...new Set(
+                hooks.map(
+                    (hook) =>
+                        `    ! hook ${hookNames([hook]).join()}: ${guardText(hook)}`,
+                ),
+            ),
+        );
+    }
     for (const { id, reason } of yours)
         lines.push(`! your own agent ${id} ${reason}`);
     return (
@@ -249,6 +263,10 @@ function describe(
         'No Claude Code, Copilot CLI or Codex CLI plugins found.'
     );
 }
+
+/** What becomes of an approved hook whose plugin doesn't load. */
+const guardText = ({ handler }: HookDef) =>
+    `you approved it in Codex CLI, so it counts as a hook that fails${handler.onFailure === 'block' ? ', and blocks' : ''}`;
 
 /** Their events and types, once each. What they run can hold a secret. */
 const hookNames = (hooks: HookDef[]) => [
@@ -305,11 +323,25 @@ async function list(directory: string, asJson: boolean): Promise<void> {
             secrets: undefined,
             httpLimits: undefined,
         }));
+        const guards = result.guards.map(({ key, harness, hooks }) => ({
+            key,
+            harness,
+            hooks: hooks.map((hook) => ({
+                event: hook.event,
+                type: hook.type,
+                failing: guardText(hook),
+            })),
+        }));
         // JSON leaves some of them as they are, and reads these escapes too.
         console.log(
             printableLines(
                 JSON.stringify(
-                    { plugins, skipped: result.skipped, limited: yours },
+                    {
+                        plugins,
+                        skipped: result.skipped,
+                        guards,
+                        limited: yours,
+                    },
                     null,
                     2,
                 ),

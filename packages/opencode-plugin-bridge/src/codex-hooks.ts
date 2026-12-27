@@ -24,6 +24,8 @@ export interface CodexHooks {
     hooks: CodexHook[];
     /** The files that they are written in. */
     files: string[];
+    /** Whether one of these was refused, so that there can be more hooks. */
+    isIncomplete: boolean;
 }
 
 /** The events of Codex CLI, in its order, and whether their matcher counts. */
@@ -96,7 +98,7 @@ export function readCodexHooks(
     issues: string[],
     budget: Budget,
 ): CodexHooks {
-    const result: CodexHooks = { hooks: [], files: [] };
+    const result: CodexHooks = { hooks: [], files: [], isIncomplete: false };
     const read = (file: string, use: (content: unknown) => void) => {
         result.files.push(file);
         if (!isFile(file)) return;
@@ -104,15 +106,20 @@ export function readCodexHooks(
             issues.push(`hooks file leads outside the plugin: ${file}`);
             return;
         }
+        const { refusals } = budget;
         const text = readText(file, budget);
-        if (budget.refused) return;
+        if (budget.refusals > refusals) {
+            result.isIncomplete = true;
+            return;
+        }
         try {
             use(parseExact(text ?? ''));
         } catch (error) {
             // It has no end, or goes too deep to be gone through.
-            if (error instanceof RangeError)
+            if (error instanceof RangeError) {
+                result.isIncomplete = true;
                 budget.refuse(file, 'is nested too deep');
-            else issues.push(`${file} is not a valid hooks file`);
+            } else issues.push(`${file} is not a valid hooks file`);
         }
     };
     const add = (place: string, directory: string, events: Fields) =>
@@ -136,7 +143,7 @@ export function readCodexHooks(
                         events ?? {},
                     );
         });
-        if (isUsed || budget.refused) return result;
+        if (isUsed || result.isIncomplete) return result;
     }
     const arePaths = items.every(isText);
     if (!arePaths && (value ?? undefined) !== undefined)

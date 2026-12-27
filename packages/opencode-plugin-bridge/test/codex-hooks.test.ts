@@ -429,3 +429,105 @@ it('has none when the bridge options turn hooks off', () => {
     const [plugin] = home.discover({ hooks: false }).plugins;
     expect([plugin?.hooks, plugin?.skippedHooks]).toEqual([[], []]);
 });
+
+/** A plugin that the bridge refuses, for a file that has nothing to do with its hooks. */
+const refuse = () => home.write(`${root}/skills/big/SKILL.md`, LONG);
+const LONG = 'x'.repeat(2_100_000);
+const TOO_LONG = /^nothing of it is loaded, since .* is over 2 MB$/;
+
+it('keeps the approved hooks of a refused plugin as ones that fail', () => {
+    const hooks = {
+        hooks: { ...ECHO.hooks, Stop: [command('echo')] },
+    };
+    home.write(`${root}/hooks/hooks.json`, hooks).codex(X + approved(FIRST));
+    refuse();
+    const { plugins, guards, skipped } = home.discover();
+    expect(plugins).toEqual([]);
+    expect(skipped).toEqual([
+        {
+            harness: 'codex',
+            key: 'x@m',
+            reason: expect.stringMatching(TOO_LONG),
+        },
+    ]);
+    // The other one was never approved.
+    expect(guards).toHaveLength(1);
+    expect(guards[0]?.hooks).toEqual([
+        expect.objectContaining({
+            event: 'PreToolUse',
+            approval: expect.objectContaining({
+                key: `${PLACE}:${FIRST}`,
+                failure: expect.stringMatching(TOO_LONG),
+            }),
+        }),
+    ]);
+    expect(guards[0]?.skills).toEqual([]);
+});
+
+it.each<[string, () => unknown]>([
+    ['the manifest', () => home.write(MANIFEST(), { name: 'x', pad: LONG })],
+    [
+        'another hooks file',
+        () =>
+            home
+                .write(MANIFEST(), {
+                    name: 'x',
+                    hooks: ['./hooks/hooks.json', './more.json'],
+                })
+                .write(`${root}/more.json`, LONG),
+    ],
+])('keeps them also when what is refused is %s', (_what, change) => {
+    home.write(`${root}/hooks/hooks.json`, ECHO).codex(X + approved(FIRST));
+    change();
+    const { guards, skipped } = home.discover();
+    expect(guards.flatMap(({ hooks }) => hooks)).toHaveLength(1);
+    expect(skipped[0]?.reason).toMatch(TOO_LONG);
+});
+const MANIFEST = () => `${root}/.codex-plugin/plugin.json`;
+
+it.each<[string, Parameters<FakeHome['discover']>[0], string]>([
+    ['the hook', {}, `${approved(FIRST)}enabled = false\n`],
+    ['the feature', {}, `${approved(FIRST)}[features]\nhooks = false\n`],
+    ['hooks in the bridge', { hooks: false }, approved(FIRST)],
+    ['the plugin in the bridge', { disable: ['x'] }, approved(FIRST)],
+    ['Codex CLI in the bridge', { codex: false }, approved(FIRST)],
+])('keeps none once the user turns off %s', (_what, options, config) => {
+    for (const change of [
+        refuse,
+        // Then it isn't known which there are.
+        () => home.write(`${root}/hooks/hooks.json`, LONG),
+    ]) {
+        home.write(`${root}/hooks/hooks.json`, ECHO).codex(X + config);
+        change();
+        const { guards, skipped } = home.discover(options);
+        expect(guards).toEqual([]);
+        expect(JSON.stringify(skipped)).not.toContain('approved');
+    }
+});
+
+it('says that approved hooks are missing when their declaration cannot be read', () => {
+    home.write(`${root}/hooks/hooks.json`, LONG).codex(X + approved(FIRST));
+    expect(home.discover().guards).toEqual([]);
+    expect(home.reasons()['codex:x@m']).toMatch(
+        /hooks\.json is over 2 MB\. Hooks that you approved in Codex CLI are missing with it, and check nothing here$/,
+    );
+    home.codex(X);
+    expect(home.reasons()['codex:x@m']).toMatch(TOO_LONG);
+});
+
+it('keeps the approved hooks of a plugin that a refused copy holds back', () => {
+    home.write(`${root}/hooks/hooks.json`, ECHO)
+        .codex(X + approved(FIRST))
+        .write('p/.claude-plugin/plugin.json', { name: 'x' })
+        .write('p/commands/c.md', LONG)
+        .claude({ 'x@m': [{ scope: 'user', installPath: home.at('p') }] });
+    const { plugins, guards } = home.discover();
+    expect(plugins).toEqual([]);
+    expect(guards.map(({ harness }) => harness)).toEqual(['codex']);
+    expect(guards[0]?.hooks[0]?.approval?.failure).toMatch(
+        /^its copy from Claude Code is refused/,
+    );
+    // Once that copy loads, only its own hooks count.
+    home.write('p/commands/c.md', 'x');
+    expect(home.discover().guards).toEqual([]);
+});

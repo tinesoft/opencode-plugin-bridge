@@ -1,4 +1,4 @@
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import type { Plugin } from '@opencode/plugin';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import plugin from '../src/index.ts';
@@ -278,9 +278,27 @@ it('adds new agents when the servers and agents both failed to reload once', asy
     await vi.waitFor(() => expect(host.agents.has('q:y')).toBe(true), 5000);
 }, 10_000);
 
+it('notices a change although a hook has a field that is nested very deep', async () => {
+    const deep = '['.repeat(200_000) + ']'.repeat(200_000);
+    const hook = `{"type":"command","command":"true","x":${deep}}`;
+    home.write(
+        'h/hooks/hooks.json',
+        `{"hooks":{"PreToolUse":[{"hooks":[${hook}]}]}}`,
+    );
+    enable('h');
+    await start();
+    const mcpReload = vi.fn(() => Promise.resolve());
+    host.mcpReload = mcpReload;
+    // What a comparison comes to after the hooks.
+    home.write('h/.mcp.json', { mcpServers: { srv: { command: 'node' } } });
+    enable('h');
+    await vi.waitFor(() => expect(mcpReload).toHaveBeenCalled(), 5000);
+}, 10_000);
+
 describe('a tool that Codex CLI asks for before each call', () => {
     const config = (text: string) =>
         home.codex(`[plugins."c@m"]\n[plugins."c@m".mcp_servers.s]\n${text}`);
+    const CONFIG = 'home/.codex/config.toml';
     const PROMPT = `default_tools_approval_mode = "prompt"
 [plugins."c@m".mcp_servers.s.tools.free]
 approval_mode = "approve"`;
@@ -358,6 +376,33 @@ approval_mode = "approve"`;
             expect(await host.decide('c_s_t_any')).toBe('allow'),
         );
     }, 10_000);
+
+    it("asks until opencode has reloaded, when another harness's copy takes the server over", async () => {
+        const unblock: (() => void)[] = [];
+        await start();
+        host.mcpReload = () =>
+            new Promise<void>((resolve) => unblock.push(resolve));
+        const reloads = (count: number) =>
+            vi.waitFor(() => expect(unblock).toHaveLength(count), 5000);
+        // Something else changes first, and opencode takes long to reload for that.
+        home.codexPlugin('d');
+        home.codex(`${readFileSync(home.at(CONFIG), 'utf8')}\n[plugins."d@m"]`);
+        await reloads(1);
+        home.write('c/.claude-plugin/plugin.json', { name: 'c' }).write(
+            'c/.mcp.json',
+            { mcpServers: { s: { command: 'a' } } },
+        );
+        enable('p', 'c');
+        await reloads(2);
+        expect(await host.decide('c_s_any')).toBe('ask');
+        unblock[0]?.();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(await host.decide('c_s_any')).toBe('ask');
+        unblock[1]?.();
+        await vi.waitFor(async () =>
+            expect(await host.decide('c_s_any')).toBe('allow'),
+        );
+    }, 15_000);
 
     it("leaves the user's own server of the name alone", async () => {
         host.configured = ['c:s'];

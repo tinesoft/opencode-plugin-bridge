@@ -56,6 +56,20 @@ export function loadCodexPlugin(
         isStandard: false,
     };
     const name = asString(manifest.name) ?? fallbackName;
+    const { apps, hooks } = isStandard
+        ? record(record(manifest.extensions)['com.openai'])
+        : manifest;
+    const issuesOfHooks: string[] = [];
+    // Before any other file can use up the budget: hooks count even when the plugin is refused.
+    const declaredHooks = readCodexHooks(
+        root,
+        { file, hooks, isStandard },
+        (value) => manifestPaths(root, value, 'hooks', issuesOfHooks),
+        issuesOfHooks,
+        budget,
+    );
+    // The manifest could have named others.
+    if (!found) declaredHooks.isIncomplete = true;
     const issues: string[] = [];
     const skills = new Map<string, SkillDef>();
     const skippedSkills: SkippedComponent[] = [];
@@ -94,19 +108,10 @@ export function loadCodexPlugin(
             issues.push(`another skill has its name, ${skill.id}: ${file}`);
     }
     const declared = readServers(root, manifest, isStandard, issues, budget);
-    const { apps, hooks } = isStandard
-        ? record(record(manifest.extensions)['com.openai'])
-        : manifest;
     const has = (field: unknown, ...names: string[]) =>
         field !== undefined ||
         names.some((item) => isFile(path.join(root, item)));
-    const declaredHooks = readCodexHooks(
-        root,
-        { file, hooks, isStandard },
-        (value) => manifestPaths(root, value, 'hooks', issues),
-        issues,
-        budget,
-    );
+    issues.push(...issuesOfHooks);
     return {
         name,
         declared,

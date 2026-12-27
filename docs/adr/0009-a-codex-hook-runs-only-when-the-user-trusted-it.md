@@ -9,6 +9,8 @@ A hook without a match is one of two things, as in Codex CLI:
 
 The second also holds when what Codex CLI saved of an approval is of no use: another or an empty hash, or a baseline that can't be read or doesn't match. Codex CLI blocks then, even where a new approval stands beside the broken baseline. All combinations were seen in the real CLI (`test/codex-approvals.txt`), and the bridge does the same in each but one: for an approval of an older version without a baseline, Codex CLI makes the baseline and trusts the files as they are. The bridge writes nothing, so that hook stays "never approved" until Codex CLI has made it.
 
+A plugin that the bridge refuses for the size of its files is a case that Codex CLI doesn't have: there, its approved hooks go on. Here nothing of it loads, and the hooks that the user approved stay as ones that fail. So one with `onFailure: "block"` still blocks. They don't run, since what the bridge doesn't read it can't vouch for. A declaration that can't be read leaves no hook to keep. `list` then says that approved ones are missing.
+
 The files are hashed right before each run, with nothing between the check and the start of the hook: a store can change after discovery.
 
 This is an exception to "everything enabled in its harness is active by default". The other two harnesses have no such approval, so nothing changes for them.

@@ -324,7 +324,11 @@ names such agents of yours.
   loaded from that tool then, and `list` names the variable. An empty one counts as not set.
 - A plugin with a file far beyond real ones is skipped as a whole, and `list` names the file: over 2 MB, with
   over 64 KB of frontmatter, or nested too deep. So is one whose files have over 128 MB together, or 16 MB of
-  frontmatter. A copy of it from another tool doesn't take its place, since that one could be less strict.
+  frontmatter. A copy of it from another tool doesn't take its place, since that one could be less strict. If it is
+  the manifest that is too large, this holds only for a copy with the name under which the plugin was installed.
+- The hooks of such a Codex CLI plugin that you approved don't run, and count as failed: one with `onFailure: "block"`
+  blocks until you turn it or the plugin off. `list` names them, or says that approved hooks are missing when it can't
+  read which ones there are: **those check nothing in opencode**.
 - Plugins from OpenAI's own marketplace are untested, since it may need a sign-in. Those of other
   marketplaces are read, whether made for Codex CLI, for Claude Code or as an Agent Plugins package.
 - A Claude Code plugin installed for one project (scope `project` or `local`) is loaded in that project and

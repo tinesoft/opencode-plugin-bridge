@@ -17,7 +17,7 @@ import { baselineOf, settleHooks } from './codex-trust.ts';
 import { versionInUse } from './codex-version.ts';
 import { entries, real, record } from './files.ts';
 import { withoutHooks } from './hooks/settings.ts';
-import type { BridgedPlugin, Discovery, Machine } from './types.ts';
+import type { BridgedPlugin, Findings, Machine } from './types.ts';
 
 /**
  * Finds the Codex CLI plugins that are installed on this machine and enabled by the user or an administrator.
@@ -30,11 +30,12 @@ import type { BridgedPlugin, Discovery, Machine } from './types.ts';
 export function discoverCodex(
     machine: Machine,
     projectDirs: string[],
-): Discovery {
+    isLeftOut: IsLeftOut = () => false,
+): Findings {
     const store = machine.env.CODEX_HOME || path.join(machine.home, '.codex');
     const watched: string[] = [];
     try {
-        return readStore(machine, projectDirs, store, watched);
+        return readStore(machine, projectDirs, store, watched, isLeftOut);
     } catch {
         const skipped = [
             { harness: 'codex' as const, key: store, reason: FAULT },
@@ -43,6 +44,10 @@ export function discoverCodex(
     }
 }
 
+/** Whether the options of the bridge leave a plugin out. */
+type IsLeftOut = (
+    plugin: Pick<BridgedPlugin, 'harness' | 'key' | 'name'>,
+) => boolean;
 type Owner = Pick<BridgedPlugin, 'name' | 'root' | 'dataDir'>;
 /** What the files of a plugin and the settings for it give. */
 type Loaded = Omit<
@@ -58,7 +63,8 @@ function readStore(
     projectDirs: string[],
     store: string,
     watched: string[],
-): Discovery {
+    isLeftOut: IsLeftOut,
+): Findings {
     const { home } = machine;
     const cache = path.join(store, 'plugins', 'cache');
     const read = (
@@ -81,7 +87,7 @@ function readStore(
         .map((folder) => path.join(folder, '.codex', 'config.toml'))
         .map((file) => read(file, readRepositoryConfig));
 
-    const result: Discovery = { plugins: [], off: [], skipped: [], watched };
+    const result: Findings = { plugins: [], off: [], skipped: [], watched };
     // Read as empty, a broken file would lose what it turns off.
     for (const { file } of [system, user, requirements, managed].filter(
         ({ broken }) => broken,
@@ -145,7 +151,10 @@ function readStore(
     );
 
     const isServerAllowed = serverPolicy(requirements);
-    /** By name, the plugin whose server Codex CLI takes: the first by key, whether it is on or not. */
+    /**
+     * By name, the plugin whose server Codex CLI takes: the first by key, whether the server is on or not. A plugin
+     * that the user has left out of the bridge has none, like one that is off in Codex CLI.
+     */
     const taken = new Map<string, string>();
     const serversOf = (key: string, plugin: Owner, declared: CodexServers) => {
         const settingIn = ({ plugins }: CodexConfig, server: string) => {
@@ -183,7 +192,9 @@ function readStore(
             isAllowed: (server, config) => isServerAllowed(key, server, config),
             replaced,
         });
-        for (const name of names) if (!taken.has(name)) taken.set(name, key);
+        if (!isLeftOut({ harness: 'codex', key, name: plugin.name }))
+            for (const name of names)
+                if (!taken.has(name)) taken.set(name, key);
         return resolved;
     };
 
@@ -221,6 +232,19 @@ function readStore(
                     states: user.hookStates,
                     baseline,
                 });
+                const places = new Set(
+                    declaredHooks.hooks.map(({ place }) => `${key}:${place}`),
+                );
+                const losesHooks =
+                    !whyNoHooks &&
+                    declaredHooks.isIncomplete &&
+                    [...user.hookStates].some(
+                        ([id, { enabled, trusted_hash: approved }]) =>
+                            id.startsWith(`${key}:`) &&
+                            approved !== undefined &&
+                            enabled !== false &&
+                            !places.has(id),
+                    );
                 // The version's folder doesn't change when one of its files does.
                 watched.push(...declaredHooks.files, baseline);
                 loaded = {
@@ -239,6 +263,7 @@ function readStore(
                     ...servers,
                     issues: [...components.issues, ...issues],
                     dataDir,
+                    ...(losesHooks ? { losesHooks } : {}),
                 };
                 // A server can start in it as soon as Codex CLI has made it.
                 if (declared.isStandard) watched.push(dataDir);
@@ -274,7 +299,7 @@ function others(
     cache: string,
     listed: Set<string>,
     repository: CodexConfig[],
-): Discovery['skipped'] {
+): Findings['skipped'] {
     const reasons = new Map<string, string>();
     for (const market of entries(cache))
         for (const name of entries(path.join(cache, market)))

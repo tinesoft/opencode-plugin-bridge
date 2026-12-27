@@ -63,6 +63,7 @@ Found out in the real CLI: it changes nothing in a skill's text, and what is typ
 - A repository's config with a wrong type for a switch counts as off. One that is no TOML, or over 1 MB, is ignored, as for the other harnesses. Codex CLI itself refuses to start with either in a trusted project.
 - `disable-model-invocation` is ignored, as in Codex CLI. A plugin that Claude Code users only start by hand can so be loaded by the model.
 - For a source of a marketplace that Git and a URL parser could read differently, the managed limit on hosts allows nothing. Codex CLI allows some of those.
+- A refused plugin holds back later copies by the name in its key, and by its manifest's name when that could be read. A copy with only the real name in common still loads when the manifest itself was refused. Closing this would mean to load no later plugin at all.
 
 ### Known limits
 

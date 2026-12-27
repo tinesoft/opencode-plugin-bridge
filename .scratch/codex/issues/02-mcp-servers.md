@@ -57,6 +57,8 @@ Others:
 - A server of an Agent Plugins package that starts in its data folder is skipped until Codex CLI has made the folder. The bridge writes nothing there.
 - `approve` doesn't loosen opencode's rules: the user set those for opencode.
 - A server that signs in with the ChatGPT account, or gets its headers from a command, is skipped.
+- A plugin that `disable` leaves out frees the names of its servers. One that is refused for its size, or loaded from another harness, keeps them.
+- An approval holds until opencode has reloaded its servers, also when another harness's copy takes over the id: until then, the old server's tools still ask. A looser setting for the same plugin's own server counts at once.
 
 ### Known limits
 
