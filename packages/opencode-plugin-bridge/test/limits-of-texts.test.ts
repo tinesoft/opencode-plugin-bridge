@@ -88,13 +88,20 @@ describe.each(['claude', 'copilot'] as const)('%s', (harness) => {
         expect(skillsOf()).toEqual({ 'x:s': false });
     });
 
-    it.each(['\r', '\u2028', '\u2029'])(
-        'gives a skill no description with %j in it, beside what is no YAML',
-        (separator) => {
+    it.each([
+        'a\rb',
+        'a\u2028b',
+        'a\u2029b',
+        // Only a switch counts beside one.
+        'true\u2028',
+        'false\r ',
+    ])(
+        'gives a skill no description from %j, beside what is no YAML',
+        (description) => {
             const root = HARNESSES[harness]();
             home.write(
                 `${root}/skills/s/SKILL.md`,
-                text(`x: [\ndescription: a${separator}b\nname: s`),
+                text(`x: [\ndescription: ${description}\nname: s`),
             );
             // opencode doesn't offer the model a skill without one.
             const [skill] = home.discover().plugins[0]?.skills ?? [];

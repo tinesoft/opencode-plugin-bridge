@@ -265,8 +265,8 @@ function describe(
 }
 
 /** What becomes of an approved hook whose plugin doesn't load. */
-const guardText = ({ handler }: HookDef) =>
-    `you approved it in Codex CLI, so it counts as a hook that fails${handler.onFailure === 'block' ? ', and blocks' : ''}`;
+const guardText = ({ handler, approval }: HookDef) =>
+    `you approved it in Codex CLI, so it counts as a hook that fails${handler.onFailure === 'block' ? `, and blocks. ${approval?.wayOut ?? ''}` : ''}`;
 
 /** Their events and types, once each. What they run can hold a secret. */
 const hookNames = (hooks: HookDef[]) => [

@@ -114,6 +114,8 @@ export interface HookApproval {
     content: string;
     /** Why it fails whatever the files are: it is another hook than the approved one, or that can't be told. */
     failure?: string;
+    /** For a hook of a plugin that the bridge refuses: how the user gets rid of it, when it blocks. */
+    wayOut?: string;
 }
 
 export interface HookDef {

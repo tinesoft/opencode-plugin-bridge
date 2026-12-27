@@ -133,7 +133,7 @@ class Failed extends Error {}
  * call that has run, `block` is the text in place of its result.
  */
 export function codexAnswer(
-    { moment, handler }: HookDef,
+    { moment, handler, approval }: HookDef,
     { error, code = 0, timedOut, stdout = '', stderr = '' }: Reply,
 ): Answer {
     const isFree = handler.async === true && moment !== 'SessionEnd';
@@ -141,7 +141,11 @@ export function codexAnswer(
         failure: why,
         ...(handler.onFailure === 'block'
             ? {
-                  block: `${moment} hook failed. This hook is configured to block continuation on failure.`,
+                  block: `${moment} hook failed. This hook is configured to block continuation on failure.${
+                      approval?.wayOut
+                          ? ` The bridge refuses the plugin of this hook, so the hook cannot run. ${approval.wayOut}`
+                          : ''
+                  }`,
               }
             : {}),
     });

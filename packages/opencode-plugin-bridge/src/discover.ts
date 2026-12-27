@@ -155,7 +155,7 @@ export function discover(
                     : reason,
             );
             result.off.push(plugin);
-            const hooks = options.hooks ? failing(plugin.hooks, reason) : [];
+            const hooks = options.hooks ? failing(plugin, reason) : [];
             if (hooks.length)
                 result.guards.push({ ...stripped(plugin), hooks });
             if (!strict) for (const item of names) refused.set(item, harness);
@@ -209,12 +209,17 @@ const stripped = (plugin: BridgedPlugin): BridgedPlugin => ({
 });
 
 /** The hooks that the user approved, as ones that can't run. Only Codex CLI has approvals. */
-const failing = (hooks: HookDef[], failure: string): HookDef[] =>
-    hooks.flatMap((hook) =>
+const failing = (
+    { harness, key, hooks }: BridgedPlugin,
+    failure: string,
+): HookDef[] => {
+    const wayOut = `The user can turn ${key} off or remove it in ${NAMES[harness]}, or add "${harness}:${key}" to the option "disable" of the bridge.`;
+    return hooks.flatMap((hook) =>
         hook.approval
-            ? [{ ...hook, approval: { ...hook.approval, failure } }]
+            ? [{ ...hook, approval: { ...hook.approval, failure, wayOut } }]
             : [],
     );
+};
 
 function isDisabled(
     { harness, key, name }: Pick<BridgedPlugin, 'harness' | 'key' | 'name'>,

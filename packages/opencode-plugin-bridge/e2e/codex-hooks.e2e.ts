@@ -296,6 +296,9 @@ describe('the trust in a hook', () => {
         const LONG = 'x'.repeat(2.1 * 2 ** 20);
         const skill = `---\nname: new\ndescription: d\n---\n${LONG}`;
         const manifest = { name: 'demo', version: '1.0.0', pad: LONG };
+        const WAY_OUT =
+            'The user can turn demo@market off or remove it in Codex CLI, or add "codex:demo@market" to the option "disable" of the bridge.';
+        const REFUSED = ` The bridge refuses the plugin of this hook, so the hook cannot run. ${WAY_OUT}`;
         /** Approves a hook, and changes the plugin afterwards. */
         const refused = async (
             event: string,
@@ -326,13 +329,19 @@ describe('the trust in a hook', () => {
                         ? ['.codex-plugin/plugin.json', content]
                         : []) as [string, object]),
                 );
-                for (const { results } of [
-                    await rig.inCli(theirs()),
-                    await rig.inOpencode(ours()),
-                ])
+                const cli = await rig.inCli(theirs());
+                const own = await rig.inOpencode(ours());
+                for (const { results } of [cli, own])
                     expect(results.join()).toMatch(expected);
                 expect(rig.ran('ran')).toBe(false);
-                expect(await rig.bridge('list')).toMatch(
+                const list = await rig.bridge('list');
+                const blocks = more === BLOCK;
+                // As in Codex CLI, such a reason goes without its last dot.
+                expect(own.results.join().endsWith(REFUSED.slice(0, -1))).toBe(
+                    blocks,
+                );
+                expect(list.includes(`and blocks. ${WAY_OUT}`)).toBe(blocks);
+                expect(list).toMatch(
                     /- demo@market \(codex\): nothing of it is loaded, since .* is over 2 MB\n {4}! hook PreToolUse: you approved it in Codex CLI, so it counts as a hook that fails/,
                 );
             },
@@ -340,13 +349,12 @@ describe('the trust in a hook', () => {
 
         it('replaces the result of a call', async () => {
             await refused('PostToolUse');
-            for (const { results } of [
-                await rig.inCli(theirs()),
-                await rig.inOpencode(ours()),
-            ])
-                expect(results).toEqual([
-                    'PostToolUse hook failed. This hook is configured to block continuation on failure.',
-                ]);
+            const text =
+                'PostToolUse hook failed. This hook is configured to block continuation on failure.';
+            expect((await rig.inCli(theirs())).results).toEqual([text]);
+            expect((await rig.inOpencode(ours())).results).toEqual([
+                text + REFUSED,
+            ]);
         });
 
         it.each(['UserPromptSubmit', 'SessionStart'])(

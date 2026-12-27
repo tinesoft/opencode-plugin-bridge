@@ -433,6 +433,8 @@ it('has none when the bridge options turn hooks off', () => {
 /** A plugin that the bridge refuses, for a file that has nothing to do with its hooks. */
 const refuse = () => home.write(`${root}/skills/big/SKILL.md`, LONG);
 const LONG = 'x'.repeat(2_100_000);
+const WAY_OUT =
+    'The user can turn x@m off or remove it in Codex CLI, or add "codex:x@m" to the option "disable" of the bridge.';
 const TOO_LONG = /^nothing of it is loaded, since .* is over 2 MB$/;
 
 it('keeps the approved hooks of a refused plugin as ones that fail', () => {
@@ -450,6 +452,7 @@ it('keeps the approved hooks of a refused plugin as ones that fail', () => {
             reason: expect.stringMatching(TOO_LONG),
         },
     ]);
+    expect(guards[0]?.hooks[0]?.approval?.wayOut).toBe(WAY_OUT);
     // The other one was never approved.
     expect(guards).toHaveLength(1);
     expect(guards[0]?.hooks).toEqual([
@@ -527,6 +530,9 @@ it('keeps the approved hooks of a plugin that a refused copy holds back', () => 
     expect(guards[0]?.hooks[0]?.approval?.failure).toMatch(
         /^its copy from Claude Code is refused/,
     );
+    // The way out leaves Claude Code's copy alone.
+    expect(guards[0]?.hooks[0]?.approval?.wayOut).toBe(WAY_OUT);
+    expect(home.discover({ disable: ['codex:x@m'] }).guards).toEqual([]);
     // Once that copy loads, only its own hooks count.
     home.write('p/commands/c.md', 'x');
     expect(home.discover().guards).toEqual([]);

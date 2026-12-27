@@ -79,6 +79,7 @@ Not seen yet: a hook running in a real session. That needs the stub model to spe
 - A reload with `hooks: false`, `disable` or a harness turned off is a stop and a turn-off at once. opencode starts the next bridge right after the last one has ended, in the same process, so that tells what is on (`hooks/next-bridge.ts`). Observed: opencode holds back each new turn and step of a model until then.
 - When a hook wants the user asked, and the bridge stops before that, the call is refused too: without the bridge's hook, a rule of the user's could allow it unseen.
 - The approved hooks of a refused plugin stay as failing ones (`Discovery.guards`). Seen in the real CLI with a SKILL.md of 2.1 MB, which it loads: `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `SessionStart` do the same in both. `PermissionRequest` and `PreCompact` take the same way, and weren't run for this.
+- When such a hook blocks, `list` and the reason of the blocked call name the way out: turn the plugin off or remove it in Codex CLI, or add it to `disable`. The reason speaks of "the user", since the model reads it.
 - With a manifest that is refused, the bridge takes the hooks in `hooks/hooks.json`, since the manifest could name others. Codex CLI may not load a plugin whose manifest is nested too deep at all, so the bridge can be stricter.
 
 ### Known limits

@@ -214,6 +214,8 @@ function quoted({ key, text }: { key: string; text: string }): string {
     }
 }
 
+const SWITCHES = ['disable-model-invocation', 'user-invocable'];
+
 function parseLoose(source: string): Record<string, unknown> {
     const data: Record<string, unknown> = {};
     for (const line of source.split(/\r?\n/)) {
@@ -222,10 +224,12 @@ function parseLoose(source: string): Record<string, unknown> {
         const text = (match[2] ?? '').trimStart();
         const raw = text.trimEnd();
         const value = /^(["'])(.*)\1$/s.exec(raw)?.[2] ?? raw;
-        // What has line breaks of its own counts as a switch at most, and doesn't undo an earlier one.
+        // What has line breaks of its own counts only for a switch, and doesn't undo an earlier one.
         if (
             /[\r\u2028\u2029]/.test(text) &&
-            (Object.hasOwn(data, match[1]) || asBoolean(value) === undefined)
+            (Object.hasOwn(data, match[1]) ||
+                !SWITCHES.includes(match[1]) ||
+                asBoolean(value) === undefined)
         )
             continue;
         data[match[1]] = value;
