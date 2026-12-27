@@ -107,7 +107,9 @@ function coversFile(
     directory: string,
     home: string,
 ): boolean {
-    const slashes = (text: string) => text.replaceAll('\\', '/');
+    // A drive of Windows is a folder in rules: `C:\x` is `/c/x`.
+    const slashes = (text: string) =>
+        text.replaceAll('\\', '/').replace(/^\/?([a-z]):(?=\/|$)/i, '/$1');
     const target = slashes(path.resolve(directory, file));
     const plain = (text: string) =>
         slashes(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -115,12 +117,18 @@ function coversFile(
         toRegExp(`^${base}${fileSource(pattern)}(?:/.*)?$`, 'i')?.test(
             target,
         ) ?? true;
+    // There, a rule can also be written as a path. What its `\` means is unclear, so either will do.
+    if (process.platform === 'win32' && /^[a-z]:[\\/]/i.test(rule))
+        return [rule, slashes(rule).slice(1)].some((item) =>
+            coversFile(`//${item}`, file, directory, home),
+        );
     const isRoot = rule.startsWith('//');
     const pattern = rule
         .replace(/^\.\//, '/')
         .replace(/\/+/g, '/')
         .replace(/\/$/, '');
-    if (isRoot) return covers('', pattern);
+    if (isRoot)
+        return covers('', pattern.replace(/^\/([a-z]):(?=\/|$)/i, '/$1'));
     if (pattern.startsWith('~/')) return covers(plain(home), pattern.slice(1));
     // Also in any folder, and outside the project too.
     const [, rest = pattern] = /^\*\*?\/(.*)$/s.exec(pattern) ?? [];

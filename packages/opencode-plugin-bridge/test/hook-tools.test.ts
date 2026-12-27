@@ -1,7 +1,11 @@
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { toTheirs, withInput, type OwnCall } from '../src/hooks/tools.ts';
 
-const at = '/work/project';
+// With a drive on Windows.
+const at = path.resolve('/work/project');
+const inAt = (file: string) => path.join(at, file);
+const b = path.resolve('/b');
 const claude = (call: OwnCall) => toTheirs(call, 'claude', at);
 const change = (
     call: OwnCall,
@@ -24,7 +28,7 @@ describe('a call in the words of a harness', () => {
             'read',
             { path: 'a.txt', offset: 3, limit: 2 },
             'Read',
-            { file_path: '/work/project/a.txt', offset: 3, limit: 2 },
+            { file_path: inAt('a.txt'), offset: 3, limit: 2 },
             'view',
             { path: 'a.txt', view_range: [3, 4] },
         ],
@@ -32,22 +36,22 @@ describe('a call in the words of a harness', () => {
             'write',
             { path: 'a.txt', content: 'x' },
             'Write',
-            { file_path: '/work/project/a.txt', content: 'x' },
+            { file_path: inAt('a.txt'), content: 'x' },
             'create',
             { path: 'a.txt', file_text: 'x' },
         ],
         [
             'edit',
-            { path: '/b', oldString: 'x', newString: 'y', replaceAll: true },
+            { path: b, oldString: 'x', newString: 'y', replaceAll: true },
             'Edit',
             {
-                file_path: '/b',
+                file_path: b,
                 old_string: 'x',
                 new_string: 'y',
                 replace_all: true,
             },
             'edit',
-            { path: '/b', old_str: 'x', new_str: 'y', replaceAll: true },
+            { path: b, old_str: 'x', new_str: 'y', replaceAll: true },
         ],
         [
             'grep',
@@ -103,7 +107,7 @@ describe('a call in the words of a harness', () => {
                 const back = change(call, format, changed) as object;
                 expect(change({ tool, input: back }, format, theirs)).toEqual(
                     format === 'claude' && /read|write/.test(tool)
-                        ? { ...input, path: '/work/project/a.txt' }
+                        ? { ...input, path: inAt('a.txt') }
                         : input,
                 );
             }
@@ -181,12 +185,12 @@ describe('a patch', () => {
         expect(claude(update)).toEqual([
             {
                 name: 'Write',
-                input: { file_path: `${at}/new.txt`, content: 'one\ntwo\n' },
+                input: { file_path: inAt('new.txt'), content: 'one\ntwo\n' },
             },
             {
                 name: 'Edit',
                 input: {
-                    file_path: `${at}/a.txt`,
+                    file_path: inAt('a.txt'),
                     old_string: 'keep\nold',
                     new_string: 'keep\nnew',
                 },
@@ -194,7 +198,7 @@ describe('a patch', () => {
             {
                 name: 'Edit',
                 input: {
-                    file_path: `${at}/a.txt`,
+                    file_path: inAt('a.txt'),
                     old_string: 'x',
                     new_string: '',
                 },
@@ -220,7 +224,7 @@ describe('a patch', () => {
                     '*** Delete File: b.txt',
                 ),
             )?.map(({ input }) => (input as { file_path: string }).file_path),
-        ).toEqual([`${at}/.env`, `${at}/a.txt`, `${at}/b.txt`]);
+        ).toEqual([inAt('.env'), inAt('a.txt'), inAt('b.txt')]);
     });
 
     it.each([
@@ -239,7 +243,7 @@ describe('a patch', () => {
         ' *** Begin Patch\r\n *** Add File: x \r\n+x\r\n*** End Patch ',
     ])('is read in the forms that opencode takes: %j', (patchText) => {
         expect(claude({ tool: 'patch', input: { patchText } })).toMatchObject([
-            { name: 'Write', input: { file_path: `${at}/x` } },
+            { name: 'Write', input: { file_path: inAt('x') } },
         ]);
     });
 
@@ -247,11 +251,11 @@ describe('a patch', () => {
         const changed = change(
             update,
             'claude',
-            { file_path: `${at}/a.txt`, old_string: 'old', new_string: 'NEW' },
+            { file_path: inAt('a.txt'), old_string: 'old', new_string: 'NEW' },
             1,
         );
         expect(claude({ tool: 'patch', input: changed })?.[1]?.input).toEqual({
-            file_path: `${at}/a.txt`,
+            file_path: inAt('a.txt'),
             old_string: 'old',
             new_string: 'NEW',
         });

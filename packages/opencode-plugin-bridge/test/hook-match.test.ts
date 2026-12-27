@@ -1,9 +1,18 @@
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { matchesRule, matchesSubject } from '../src/hooks/match.ts';
 
 // Every case was seen in Claude Code 2.1.358 or Copilot CLI 1.0.129.
 
-const places = { directory: '/work/project', home: '/home/me' };
+// With a drive on Windows, which is a folder in rules.
+const places = {
+    directory: path.resolve('/work/project'),
+    home: path.resolve('/home/me'),
+};
+const root = path
+    .resolve('/')
+    .replaceAll('\\', '/')
+    .replace(/^(\w):/, (_, letter: string) => `/${letter.toLowerCase()}`);
 
 describe('matchers', () => {
     const covered = (
@@ -169,7 +178,7 @@ describe('the "if" field', () => {
         ['Read(src/?.ts)', 'src/b.ts', true],
         ['Read(*.{ts,js})', 'src/b.ts', false],
         ['Read(*.ts)', '../out/z.ts', true],
-        ['Read(//work/out/**)', '../out/z.ts', true],
+        [`Read(/${root}work/out/**)`, '../out/z.ts', true],
         ['Read(//**/z.ts)', '../out/z.ts', true],
         ['Edit(*.ts)', 'src/b.ts', false],
         ['Read([ab].ts)', 'src/b.ts', true],
@@ -181,8 +190,21 @@ describe('the "if" field', () => {
         ['Read(src/**)', 'src', true],
         ['Read([b-a].ts)', 'src/b.ts', true],
     ])('%s with %s: %s', (rule, file, expected) => {
-        const file_path = `/work/project/${file}`;
+        const file_path = path.join(places.directory, file);
         expect(covers(rule, 'Read', { file_path })).toBe(expected);
+    });
+
+    it.runIf(process.platform === 'win32').each([
+        ['C:/work/**', 'C:\\work\\a.ts', true],
+        ['c:/WORK/**', 'C:\\work\\a.ts', true],
+        ['C:\\work\\**', 'C:\\work\\a.ts', true],
+        ['C:\\work\\*.ts', 'C:\\work\\a.ts', true],
+        ['//C:/work/**', 'C:\\work\\a.ts', true],
+        ['//c/work/**', 'C:\\work\\a.ts', true],
+        ['//work/**', 'C:\\work\\a.ts', false],
+        ['D:/work/**', 'C:\\work\\a.ts', false],
+    ])('Read(%s) with %s on Windows: %s', (rule, file_path, expected) => {
+        expect(covers(`Read(${rule})`, 'Read', { file_path })).toBe(expected);
     });
 
     it('takes only some rules of other tools', () => {
