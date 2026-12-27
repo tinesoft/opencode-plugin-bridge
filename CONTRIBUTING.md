@@ -36,13 +36,23 @@ In `packages/opencode-plugin-bridge/src`:
 | `components.ts`          | Read a plugin's components, by each harness's rules                     |
 | `mcp.ts`, `policy.ts`    | Make MCP servers ready to start; Claude Code's allow and deny lists     |
 | `agents.ts`              | An agent's fields, and its tool limits as rules of opencode             |
+| `hooks/answers.ts`       | What a hook's output means, by each harness's rules, also when it fails |
+| `hooks/command.ts`       | Runs a `command` hook, with the variables of its harness                |
 | `hooks/declare.ts`       | The hooks a plugin declares, and what each CLI makes of a malformed one |
 | `hooks/engine.ts`        | Which hooks run at a moment, in what order, and what they answer        |
-| `hooks/host.ts`          | The moments of opencode at which hooks run, and what an answer does     |
 | `hooks/hidden.ts`        | The bridge's own agents that work for hooks, and who may use them       |
+| `hooks/http.ts`          | Sends an `http` hook, to addresses that it may reach only               |
 | `hooks/judge.ts`         | The model that decides for `prompt` and `agent` hooks                   |
 | `hooks/match.ts`         | Which calls a matcher or an `if` rule of a hook covers                  |
+| `hooks/mcp-tool.ts`      | Calls the tool of an `mcp_tool` hook, under the user's rules            |
+| `hooks/moments.ts`       | The moments of opencode at which hooks run, and what an answer does     |
+| `hooks/patch.ts`         | opencode's patches as the edits of Claude Code, and back                |
+| `hooks/payload.ts`       | The input of a hook, in the spelling of its event                       |
+| `hooks/processes.ts`     | Starts the commands of hooks, and ends all that they started            |
+| `hooks/settings.ts`      | What a harness's settings turn off or limit for hooks                   |
+| `hooks/shell-lines.ts`   | What a line of shell runs, as Claude Code tells for its `if` rules      |
 | `hooks/tools.ts`         | Tool names and inputs, from opencode to each harness and back           |
+| `hooks/transcripts.ts`   | A session as the transcript file that hooks of Claude Code read         |
 | `called.ts`              | Which tool a call means, whatever name the model gave it                |
 | `render.ts`              | Arguments and embedded shell                                            |
 | `files.ts`               | Safe reads: a store or a repository's file can be missing or hostile    |
@@ -164,6 +174,8 @@ Test at the highest of these seams that can show the behaviour:
 
 - **`discover()` on a fake home** (`test/fake-home.ts`): what is found, enabled, skipped and why. Most tests.
 - **The CLIs** (`e2e/rig.ts`): what a harness itself does, and what reaches opencode.
+- **The plugin on a mock host** (`test/host.test.ts`, `test/hook-moments.test.ts`): what must be safe although the real opencode doesn't do it,
+  or not at will, such as a reload that fails.
 - **A module's own function**: only for rules with many cases, such as arguments.
 
 A fake home shares its author's beliefs about the store. Before you add a new state of a store or its

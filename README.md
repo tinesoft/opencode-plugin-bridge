@@ -169,9 +169,9 @@ Good to know:
   `Bash(git *)` refuses, when your rules allow the shell.
 - An agent can't use the tools of an MCP server whose name begins like opencode's own tools, such as
   `opencode` or `browser`, when its `tools` name them. `list` says so.
-- A hook gets the tool names and fields of the tool its plugin was made for: `Bash` and `file_path`, not
+- A hook gets the tool names and fields of the CLI its plugin was made for: `Bash` and `file_path`, not
   `shell` and `path`. `list` names each event that opencode has no moment for.
-- A hook that fails does what it does in its own tool. In Claude Code the call mostly goes on, in Copilot CLI
+- A hook that fails does what it does in its own CLI. In Claude Code the call mostly goes on, in Copilot CLI
   it is mostly refused. The reason is in opencode's log.
 - A hook that allows a call has no objection, and no more: your `ask` and `deny` rules still count, and so do
   an agent's limits, also for an input that the hook changed. When a hook wants you to be asked, you are,
@@ -226,16 +226,16 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
 - **Embedded shell runs only when you start it.** Typing `/plugin:name` runs the `` !`command` ``
   parts of that Claude Code skill or command, as Claude Code does. They run as you, **without an
   opencode permission prompt**. Set `"shell": false` to keep them as text.
-- **MCP servers start by themselves**, as in the tool you installed the plugin with. They are programs that
+- **MCP servers start by themselves**, as in the CLI you installed the plugin with. They are programs that
   run as you. Set `"mcp": false` to start none.
-- **Hooks run by themselves, without a permission prompt**, as in the tool you installed the plugin with. They
+- **Hooks run by themselves, without a permission prompt**, as in the CLI you installed the plugin with. They
   are programs that run as you, and `http` hooks send what a tool is called with to an address of the plugin.
   They end when you disable the plugin, except for a program that detaches itself from its process group. Set
   `"hooks": false` to run none.
 - **A repository can only restrict hooks.** It can turn them off or narrow the addresses they may use.
 - **The name of a project folder can become shell** in a Copilot CLI hook whose command holds
   `${CLAUDE_PROJECT_DIR}`, as in Copilot CLI itself: in a folder named `a$(cmd)`, it runs `cmd`.
-- **A hook that must hold is best a rule of yours.** Where its own tool lets a call through when a hook fails,
+- **A hook that must hold is best a rule of yours.** Where its own CLI lets a call through when a hook fails,
   so does the bridge.
 - **A repository can still influence a server that you enabled.** Claude Code starts its plugins' servers in
   the project's folder, and so does the bridge. A command such as `npx some-server` can then run a copy of

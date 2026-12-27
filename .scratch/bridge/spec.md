@@ -140,9 +140,10 @@ Hooks
 ## Testing Decisions
 
 - A good test checks what a user or the host sees: ids, reasons, prompts, tool calls. It doesn't check how files are read.
-- Two seams, both existing. No new one is planned.
+- Three seams.
     - **Discovery on a fake home**, for every rule about stores, names, switches and variables.
     - **The real CLIs through the end-to-end rig**, for what a harness really does and what the host really offers. opencode is driven over its HTTP API. Copilot CLI runs real sessions against the stub model, without a sign-in.
+    - **The plugin on a mock host** (`test/host.test.ts`, `test/hook-moments.test.ts`), for what must be safe although the pinned opencode doesn't do it, or not at will: the order of its events, a failing reload, a stream that ends.
 - Rendering of arguments and embedded shell keeps its own unit tests.
 - For MCP servers and agents, each harness's own behaviour is pinned end to end first, then matched.
 - Prior art: the existing tests that compare the bridge's names, command text and data directories with what each CLI gives.

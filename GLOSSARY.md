@@ -33,6 +33,16 @@ A plugin of a local marketplace, which its harness reads in place rather than fr
 What the user does to a skill or command, with `/` or `@`. The model **loads** a skill.
 _Avoid_: Invoke, trigger, activate
 
+**Moment**:
+A point in the host's work at which hooks run, such as before a tool call. A plugin's hook names an **event** of its
+harness. Events of both harnesses, in every spelling, lead to one moment.
+_Avoid_: Stage, phase
+
+**Check**:
+What a `prompt` or `agent` hook has a model decide. The **verifier** is the bridge's own hidden agent that does it for an
+`agent` hook, in a session of its own.
+_Avoid_: Judge, review
+
 **Tool limits**:
 What an agent's plugin says about the tools it may use: those it allows and those it disallows.
 _Avoid_: Permissions (those are the host's rules)
