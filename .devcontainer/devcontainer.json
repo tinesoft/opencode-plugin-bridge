@@ -29,9 +29,10 @@
   "mounts": [
     "source=${localWorkspaceFolderBasename}-node_modules,target=${containerWorkspaceFolder}/node_modules,type=volume",
     "source=claude-tko-config,target=/home/node/.claude,type=volume",
-    // Keep the opencode and Copilot CLI sign-ins and plugins across rebuilds.
+    // Keep the opencode, Copilot CLI and Codex CLI sign-ins and plugins across rebuilds.
     "source=opencode-tko-data,target=/home/node/.local/share/opencode,type=volume",
-    "source=copilot-tko-config,target=/home/node/.copilot,type=volume"
+    "source=copilot-tko-config,target=/home/node/.copilot,type=volume",
+    "source=codex-tko-config,target=/home/node/.codex,type=volume"
   ],
   // Use 'forwardPorts' to make a list of ports inside the container available locally.
   // "forwardPorts": [],
