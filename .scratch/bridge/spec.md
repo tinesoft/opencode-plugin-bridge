@@ -1,6 +1,6 @@
 # Bridge Claude Code and Copilot CLI plugins into opencode v2
 
-**Status:** ready-for-agent. Stage 1 is built. MCP servers (ticket 01), agents (ticket 02) and hooks (ticket 03) are built. Portable hooks (ticket 04) and hooks in frontmatter (ticket 05) follow.
+**Status:** ready-for-agent. Stage 1 is built. MCP servers (ticket 01), agents (ticket 02) and hooks (ticket 03) are built. Portable hooks (ticket 04) and hooks in frontmatter (ticket 05) follow, as do small fixes to hook requests and `list` (ticket 06).
 
 ## Problem Statement
 
@@ -159,6 +159,6 @@ Hooks
 
 ## Further Notes
 
-Stages: skills and commands (done), MCP servers (ticket 01, done), agents (ticket 02, done), hooks (ticket 03, done), portable hooks (ticket 04), hooks in frontmatter (ticket 05).
+Stages: skills and commands (done), MCP servers (ticket 01, done), agents (ticket 02, done), hooks (ticket 03, done), portable hooks (ticket 04), hooks in frontmatter (ticket 05), clearer hook requests and `list` lines (ticket 06).
 
 Before the first npm release, check whether opencode supports this natively by then (anomalyco/opencode issues 40629 and 40993).
