@@ -1,4 +1,5 @@
 import {
+    existsSync,
     mkdirSync,
     readdirSync,
     readFileSync,
@@ -59,6 +60,9 @@ const allStarts = () =>
     );
 const starts = () =>
     Object.fromEntries(allStarts().map((start) => [start.name, start]));
+const LATE = 'late\\nsecret';
+/** Its presence sets variables in opencode. */
+const again = path.join(rig.root, 'again');
 const forget = () => {
     for (const file of readdirSync(started)) rmSync(path.join(started, file));
 };
@@ -102,6 +106,7 @@ const plugins = (port: number): Record<string, Record<string, object>> => {
                     folder: server('folder', { cwd: 'sub' }),
                     above: server('above', { cwd: '../..' }),
                     text: server('text', {}, '${CLAUDE_PLUGIN_ROOT}/x'),
+                    missing: { command: 'no-such-program' },
                     off: server('off'),
                     shipped: server('shipped', { enabled: false }),
                     loose: { command: './run.sh' },
@@ -308,7 +313,35 @@ beforeAll(async () => {
     codexCalls = new Map(calls);
     forget();
     calls.clear();
-    await rig.startOpencode();
+    rig.write('late/package.json', {
+        name: 'late',
+        type: 'module',
+        exports: './index.js',
+    });
+    // Another plugin of opencode, which sets variables after the bridge has looked at them.
+    rig.write(
+        'late/index.js',
+        `import { existsSync, writeFileSync } from 'node:fs';
+        const set = (when) => {
+            process.env['LATE_' + when] = process.env['LATE.' + when] = '${LATE}';
+        };
+        export default {
+            id: 'late',
+            setup: async () => {
+                await new Promise((done) => setTimeout(done, 1000));
+                set('FIRST');
+                const timer = setInterval(() => {
+                    if (!existsSync('${again}')) return;
+                    set('AGAIN');
+                    writeFileSync('${again}.done', '');
+                    clearInterval(timer);
+                }, 50);
+            },
+        };`,
+    );
+    await rig.startOpencode(PACKAGE, {
+        plugins: [PACKAGE, `${rig.root}/late`],
+    });
     await eventually(async () => {
         const found = await status();
         expect(found['own:plain']).toBe('connected');
@@ -344,17 +377,22 @@ it('starts the servers that Codex CLI starts, but for those with a path variable
     expect(codexStarts.claude?.record.args).toEqual(['${CLAUDE_PLUGIN_ROOT}']);
 });
 
-it('gives each its folder, arguments and environment, and nothing else', () => {
-    for (const [name, { record }] of Object.entries(starts())) {
-        const codex = codexStarts[name]?.record;
-        // Codex CLI puts a folder of its own programs in front.
-        const own = codex?.env.PATH?.split(':')[0] ?? '';
-        expect(own).toMatch(/codex-path$/);
-        expect({
+/** Codex CLI puts a folder of its own programs in front of the PATH. Nothing else may differ. */
+function expectAsInCodex({ name, record }: Start): void {
+    const codex = codexStarts[name]?.record;
+    const own = codex?.env.PATH?.split(':')[0] ?? '';
+    expect(own).toMatch(/codex-path$/);
+    expect(
+        {
             ...record,
             env: { ...record.env, PATH: `${own}:${record.env.PATH}` },
-        }).toEqual(codex);
-    }
+        },
+        name,
+    ).toEqual(codex);
+}
+
+it('gives each its folder, arguments and environment, and nothing else', () => {
+    for (const start of Object.values(starts())) expectAsInCodex(start);
     const { plain, bare, standard, data } = codexStarts;
     expect(bare?.record.cwd).toBe(rig.project);
     expect(plain?.record.env).toMatchObject({
@@ -369,6 +407,43 @@ it('gives each its folder, arguments and environment, and nothing else', () => {
     expect(data?.record.cwd).toMatch(
         /plugins\/data\/agent-plugins\/[0-9a-f]{64}$/,
     );
+});
+
+it('tells of a program that is not there', async () => {
+    const servers = await rig.api<
+        { name: string; status: { error?: string } }[]
+    >('GET', '/api/mcp');
+    expect(
+        servers.find(({ name }) => name === 'own:missing')?.status.error,
+    ).toMatch(/no-such-program.*No such file/);
+});
+
+/** The processes of a server. Those that Codex CLI started have ended with it. */
+const living = (name: string) =>
+    allStarts()
+        .filter((start) => start.name === name && runs(start.pid))
+        .map(({ pid }) => pid);
+
+// Before the tests that change a config: after a change, the bridge looks at the variables again.
+it('withholds a variable that is set before a server starts again', async () => {
+    writeFileSync(again, '');
+    await eventually(() => expect(existsSync(`${again}.done`)).toBe(true));
+    const [first = 0, ...others] = living('bare');
+    expect(others).toEqual([]);
+    process.kill(first);
+    await eventually(() => expect(runs(first)).toBe(false));
+    await eventually(async () => {
+        await rig.send(
+            'prompt',
+            { text: 'RUN return await tools.own_bare.hello({})' },
+            2,
+        );
+        expect(living('bare')).toHaveLength(1);
+    });
+    const [pid] = living('bare');
+    const start = allStarts().find((item) => item.pid === pid);
+    if (!start) throw new Error('not started');
+    expectAsInCodex(start);
 });
 
 it('calls remote servers with the headers that Codex CLI sends', async () => {
@@ -541,12 +616,22 @@ it('asks before each call of a tool for which Codex CLI would, also after "alway
                 'GET',
                 `/api/session/${id}/permission`,
             );
+        // A prompt can come in while the last answer is on its way, so all of a request count.
         const answers = () =>
-            rig.model.requests.filter(
-                ({ messages }) =>
-                    messages.at(-1)?.role === 'tool' &&
-                    JSON.stringify(messages.at(-1)).includes('read from plain'),
-            ).length;
+            Math.max(
+                ...rig.model.requests
+                    .filter(({ input }) => !input)
+                    .map(
+                        ({ messages }) =>
+                            messages.filter(
+                                (message) =>
+                                    message.role === 'tool' &&
+                                    JSON.stringify(message).includes(
+                                        'read from plain',
+                                    ),
+                            ).length,
+                    ),
+            );
         const call = () =>
             rig.api('POST', `/api/session/${id}/prompt`, {
                 text: 'RUN return await tools.own_plain.read({})',
@@ -583,11 +668,6 @@ it("stops a plugin's servers when it is disabled, without a restart", async () =
     await eventually(async () =>
         expect((await status())['theirs:more']).toBe('connected'),
     );
-    // Those that Codex CLI started have ended with it.
-    const living = (name: string) =>
-        allStarts()
-            .filter((start) => start.name === name && runs(start.pid))
-            .map(({ pid }) => pid);
     const bare = living('bare');
     expect(bare).toHaveLength(1);
     expect(living('more')).toHaveLength(1);

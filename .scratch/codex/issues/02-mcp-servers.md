@@ -36,7 +36,8 @@ Found out: the notes of the real CLI's behaviour are now in the spec and pinned 
 
 - `codex-plugin.ts` reads what a plugin declares: `CodexPlugin.declared`, a `CodexServers`. `codex-servers.ts` makes it ready to start: `resolveCodexServers()`. `codex.ts` gives it the settings of each config.
 - `CodexConfig.servers` has the names of the user's own servers, and nothing else of them. `isServerSetting()` in `codex-config.ts` checks the types of a server's settings, and `serverPolicy()` in `codex-policy.ts` the managed requirements.
-- `McpServerDef.approval` says which tools ask. `askForTools()` in `approvals.ts` has opencode do so, with its `evaluate` hook for permissions. It is registered before those of the hooks.
+- `McpServerDef.approval` says which tools ask. `Approvals` in `approvals.ts` has opencode do so, with its `evaluate` hook for permissions. It is registered before those of the hooks, and knows a server before opencode gets it.
+- `launch()` in `launch.ts` gives the command that starts a server with some variables only. Its script was run by hand in dash, bash 5.2 and 3.2, BusyBox and zsh, with GNU's, Apple's (built from its source on Linux) and BusyBox's `env`.
 - For ticket 03: an `mcp_tool` hook finds its server in `mcpServers` as for the other harnesses, under `plugin:server`. Whether such a hook's own call asks for approval in Codex CLI is still to be found out.
 - `Rig.codexPrompt()` can drive an MCP tool: a call of the stub model takes a `namespace`, such as `mcp__srv`. `e2e/codex-server.mjs` records its arguments, folder and whole environment.
 
@@ -47,6 +48,7 @@ Where the bridge is stricter than Codex CLI:
 - A server that holds a path variable as text is skipped, as the ticket says. Codex CLI starts it.
 - A server whose command is a relative path without a `cwd` is skipped: it would be looked for in the project, so a repository could supply it.
 - `writes` asks for every tool.
+- Of tools that opencode writes alike, such as `a.b` and `a_b`, all ask when the settings for one say so.
 - A repository's settings only restrict, also in a trusted project, where Codex CLI takes them as they are. A server of the repository's own takes the place of a plugin's of that name, though the bridge doesn't start it.
 - A managed pattern (`match = "regex"`) that JavaScript doesn't know, or reads otherwise, allows nothing. This includes `(?i)`, `[[:alpha:]]`, `\A` and `(?P<name>…)`. So does any pattern for a text beyond ASCII.
 
@@ -59,9 +61,10 @@ Others:
 ### Known limits
 
 - **No end-to-end test covers managed settings**, as in ticket 01. They were compared once by hand with the patched copy of the binary, in 51 cases. In 42, both had the same servers. In the other nine, all with patterns, the bridge had fewer or Codex CLI refused to start.
-- Windows is untested: its list of variables rests on the source, and a program could tell an empty variable from a missing one.
+- Windows is untested: its list of variables rests on the source, and a program could tell an empty variable from a missing one. A variable that is set there after discovery reaches a server that starts later.
 - OAuth settings, timeouts and `cwd` on another machine rest on the source and unit tests.
-- A local server whose program is missing shows as a closed connection in opencode, not as a missing program: `env` starts, and fails.
+- A local server whose program is missing shows as failed in opencode with the message of `env`, which names the program.
+- Not run on macOS itself.
+- A variable of a server's own whose name a shell can't hold, such as `a.b`, needs an `env` with `-S`. BusyBox, as on Alpine, has none: such a server fails there, and says so. One that names such a variable in `env_vars` is skipped.
 - Codex CLI puts a folder of its own programs in front of a server's `PATH`. The bridge doesn't.
 - A wrong type in the user's own `[mcp_servers.x]`, for which Codex CLI refuses its config, isn't noticed.
-- A variable that is set in opencode only after discovery isn't taken away from a server.

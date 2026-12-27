@@ -38,6 +38,7 @@ In `packages/opencode-plugin-bridge/src`:
 | `codex-frontmatter.ts`               | Read a SKILL.md as Codex CLI does: what it repairs, and what it refuses         |
 | `codex-policy.ts`                    | Which marketplaces Codex CLI's managed requirements allow                       |
 | `codex-servers.ts`                   | Make the MCP servers of a Codex CLI plugin ready to start, by Codex CLI's rules |
+| `launch.ts`                          | Starts a server with some variables only, decided when it starts                |
 | `approvals.ts`                       | Has opencode ask before a tool for which Codex CLI would                        |
 | `components.ts`                      | Read a plugin's components, by Claude Code's and Copilot CLI's rules            |
 | `mcp.ts`, `policy.ts`                | Make MCP servers ready to start; Claude Code's allow and deny lists             |

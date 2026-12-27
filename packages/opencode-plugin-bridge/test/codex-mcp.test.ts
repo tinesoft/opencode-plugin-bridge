@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -55,16 +56,43 @@ const local = (id?: string) => {
     const config = configOf(id);
     if (config.type !== 'local') throw new Error('not local');
     const { command, cwd, environment } = config;
-    if (command[0] !== '/usr/bin/env') return { command, cwd, environment };
-    let start = 1;
-    while (command[start] === '-u') start += 2;
+    // The shell, its script and what that takes come first.
+    const start = command[0] === '/bin/sh' ? 7 : 0;
     return { command: command.slice(start), cwd, environment };
 };
-/** The variables of opencode that a local server doesn't get. */
-const withheld = () => {
-    const config = configOf();
+interface Started {
+    env?: Record<string, string>;
+    args?: string[];
+    pid?: number;
+    /** The process that opencode started. */
+    shell?: number;
+    status?: number | null;
+    stderr: string;
+}
+/** Starts a local server as opencode does, and gives what it got. `later` is set after discovery. */
+const start = (later: Record<string, string> = {}, id?: string): Started => {
+    const config = configOf(id);
     if (config.type !== 'local') throw new Error('not local');
-    return config.command.filter((_, at, all) => all[at - 1] === '-u').sort();
+    const [file = '', ...args] = config.command;
+    const { stdout, stderr, status, pid } = spawnSync(file, args, {
+        env: { ...home.machine.env, ...later, ...config.environment },
+        encoding: 'utf8',
+    });
+    if (status !== 0) return { status, stderr };
+    return {
+        ...(JSON.parse(stdout) as Started),
+        shell: pid,
+        stderr,
+    };
+};
+/** A server that tells what it got. */
+const REPORT = {
+    command: process.execPath,
+    args: [
+        '-e',
+        'console.log(JSON.stringify({ env: process.env, args: process.argv.slice(1), pid: process.pid }))',
+        '--',
+    ],
 };
 
 describe('where servers are found', () => {
@@ -291,37 +319,119 @@ describe.skipIf(windows)('the environment of a local server', () => {
             SECRET: 's3cret',
             OTHER: 'o',
             OPENAI_IDENTITY_TOKEN_FILE: '/t',
-            NODE_EXTRA_CA_CERTS: '/ca',
-            SSL_CERT_FILE: '',
+            NODE_EXTRA_CA_CERTS: '',
+            SSL_CERT_FILE: '/ca',
+            PIP_CERT: 'my certs/ca',
         };
     });
-    const always = [
-        'OPENAI_IDENTITY_TOKEN_FILE',
-        'OPENCODE_PLUGIN_BRIDGE_MANAGED_DIR',
-        'OTHER',
-        'SSL_CERT_FILE',
-    ];
+    const always = {
+        HOME: '/h',
+        PATH: '/bin',
+        LC_ALL: 'C',
+        SSL_CERT_FILE: '/ca',
+        PIP_CERT: path.resolve('my certs/ca'),
+    };
 
     it('is that of Codex CLI, not that of opencode', () => {
-        servers({ s: { command: 'a', env: { A: 'b' } } });
-        expect(withheld()).toEqual([...always, 'SECRET'].sort());
+        servers({ s: { ...REPORT, env: { A: 'b' } } });
+        expect(start()).toMatchObject({ stderr: '' });
+        expect(start().env).toEqual({ ...always, A: 'b' });
         expect(local().environment).toEqual({ A: 'b' });
+    });
+
+    it('is decided when the server starts, not at discovery', () => {
+        servers({ s: { ...REPORT, env_vars: ['NAMED'] } });
+        const { env } = start({
+            LATE: 'l',
+            NAMED: 'n',
+            TZ: '',
+            HOME: '/new',
+            CURL_CA_BUNDLE: '',
+        });
+        expect(env).toEqual({ ...always, NAMED: 'n', TZ: '', HOME: '/new' });
+    });
+
+    it('has none of the variables with an odd name or value', () => {
+        servers({ s: { ...REPORT, env_vars: ['TEXT'] } });
+        const TEXT = 'a\nPATH=/evil\nHOME\n x.y=1\n* $(id) `id`\n';
+        const { env, stderr } = start({
+            TEXT,
+            MORE: TEXT,
+            'a.b': TEXT,
+            '-x': '1',
+            'A B': '1',
+            é: '1',
+            'n\nl': '1',
+            'BASH_FUNC_f%%': '() { echo;\n x=1; }',
+            IFS: 'aeH',
+            PWD: '/w',
+            OLDPWD: '/',
+            SHLVL: '3',
+            UID: '1',
+            ENV: '/none',
+            _b_ok: '1',
+            _b_other: '1',
+        });
+        expect(env).toEqual({ ...always, TEXT });
+        expect(stderr).toBe('');
+    });
+
+    it('has the variables of its own as they are, whatever their name', () => {
+        const env = {
+            A: '1 \n $B \'"',
+            PWD: '/mine',
+            SHLVL: '7',
+            'npm_config_//a.test/:_auth': '${HOME} "x" \\n #',
+            "it's \\": 'y',
+        };
+        servers({ s: { ...REPORT, env } });
+        expect(start({ A: 'not this' }).env).toEqual({ ...always, ...env });
+        const config = configOf();
+        expect(config.type === 'local' && config.command.join()).not.toContain(
+            '${HOME} "x"',
+        );
+    });
+
+    it('comes with the arguments as they are, in the process that opencode started', () => {
+        const args = ['-u', 'A=b', '', 'a\nb', '$HOME `id`', '*', '--'];
+        servers({ s: { ...REPORT, args: [...REPORT.args, ...args] } });
+        const { shell, ...found } = start({ 'a.b': '1' });
+        expect(found).toMatchObject({ args, pid: shell });
+    });
+
+    it('leaves the error of a program that is not there', () => {
+        servers({ s: { command: 'no-such-program' } });
+        expect(start()).toMatchObject({
+            status: 127,
+            stderr: expect.stringMatching(
+                /env: .*no-such-program.*No such file/,
+            ),
+        });
     });
 
     it('has the variables that its definition names', () => {
         servers({
             s: {
-                command: 'a',
+                ...REPORT,
                 env_vars: [
                     'SECRET',
                     { name: 'NONE' },
                     'OPENAI_IDENTITY_TOKEN_FILE',
+                    'NODE_EXTRA_CA_CERTS',
                 ],
-                env: { OTHER: 'mine' },
+                env: { OTHER: 'mine', Pip_Cert: 'x' },
             },
         });
-        // opencode puts `env` over its own.
-        expect(withheld()).toEqual(always.filter((name) => name !== 'OTHER'));
+        expect(start().env).toEqual({
+            HOME: '/h',
+            PATH: '/bin',
+            LC_ALL: 'C',
+            SSL_CERT_FILE: '/ca',
+            SECRET: 's3cret',
+            NODE_EXTRA_CA_CERTS: '',
+            OTHER: 'mine',
+            Pip_Cert: 'x',
+        });
         expect(JSON.stringify(configOf())).not.toContain('s3cret');
         servers({
             s: {
@@ -330,23 +440,34 @@ describe.skipIf(windows)('the environment of a local server', () => {
             },
         });
         expect(skipped()['x:s']).toContain('another machine');
+        servers({ s: { command: 'a', env_vars: ['a.b'] } });
+        expect(skipped()['x:s']).toBe(
+            'it needs the environment variable "a.b", which the bridge cannot hand on under this name',
+        );
     });
 
     it("reads those of an Agent Plugins package in Codex CLI's own manifest beside it", () => {
+        const type = 'stdio';
+        home.machine.env.PATH = path.dirname(process.execPath);
         standard({
-            s: { type: 'stdio', command: 'a', env: { SECRET: '${SECRET}' } },
+            s: {
+                ...REPORT,
+                command: 'node',
+                type,
+                env: { SECRET: '${SECRET}' },
+            },
         });
-        expect(local().environment).toMatchObject({ SECRET: '${SECRET}' });
+        expect(start().env).toMatchObject({ SECRET: '${SECRET}' });
         const s = { command: 'ignored', env_vars: ['SECRET'] };
         home.write(`${root}/.codex-plugin/plugin.json`, {
             name: 'x',
             mcpServers: { s },
         });
-        expect(withheld()).toEqual(always);
+        expect(start().env).toMatchObject({ SECRET: 's3cret' });
         expect(local().environment).not.toHaveProperty('SECRET');
         home.write(`${root}/.codex-plugin/plugin.json`, { name: 'x' });
         servers({ s });
-        expect(withheld()).toEqual(always);
+        expect(start().env).toMatchObject({ SECRET: 's3cret' });
     });
 
     it('starts a command that `env` would take for a variable', () => {
@@ -748,5 +869,49 @@ describe('managed settings', () => {
         // The same goes for the user's own servers.
         managed('requirements.toml', `[mcp_servers.s.identity]\n${value}\n`);
         expect(home.discover().plugins).toEqual([]);
+    });
+});
+
+describe('tools whose names opencode writes alike', () => {
+    const APPROVE = { approval_mode: 'approve' };
+    const PROMPT = { approval_mode: 'prompt' };
+    const approval = () => plugin().mcpServers[0]?.approval?.tools;
+    const mode = (tool: string, value: string) =>
+        `[plugins."x@m".mcp_servers.s.tools."${tool}"]\napproval_mode = "${value}"\n`;
+
+    it.each([
+        { 'a.b': APPROVE, a_b: APPROVE },
+        { a_b: APPROVE, 'a.b': APPROVE },
+    ])('ask when the user wants it for one: the plugin has %j', (tools) => {
+        servers({ s: { command: 'a', tools } });
+        home.codex(`${X}${mode('a.b', 'prompt')}`);
+        expect(approval()).toEqual({ a_b: true });
+        home.codex(`${X}${mode('a_b', 'prompt')}`);
+        expect(approval()).toEqual({ a_b: true });
+    });
+
+    it('ask in whatever order the settings have them', () => {
+        for (const tools of [
+            { 'a.b': PROMPT, a_b: APPROVE },
+            { a_b: APPROVE, 'a.b': PROMPT },
+        ]) {
+            servers({ s: { command: 'a', tools } });
+            home.codex(X);
+            expect(approval()).toEqual({ a_b: true });
+        }
+        servers({ s: { command: 'a' } });
+        home.codex(`${X}${mode('a.b', 'prompt')}${mode('a_b', 'approve')}`);
+        expect(approval()).toEqual({ a_b: true });
+    });
+
+    it('ask by the default when one has no mode of its own', () => {
+        servers({
+            s: {
+                command: 'a',
+                default_tools_approval_mode: 'prompt',
+                tools: { 'a.b': { output_token_limit: 1 }, a_b: APPROVE },
+            },
+        });
+        expect(approval()).toEqual({ a_b: true });
     });
 });

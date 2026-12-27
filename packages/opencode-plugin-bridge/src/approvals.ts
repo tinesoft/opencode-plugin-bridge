@@ -6,30 +6,49 @@ import type { BridgedPlugin, McpServerDef } from './types.ts';
  * Has opencode ask before each call of a tool for which Codex CLI would, also when a rule of the user allows it
  * or they once chose "always". A `deny` stays.
  */
-export async function askForTools(
-    ctx: Plugin.Context,
-    /** Those whose servers opencode has. */
-    plugins: () => BridgedPlugin[],
-    /** The servers that the user configured in opencode. Only their rules count for these. */
-    configured: () => string[],
-): Promise<void> {
-    // By the start of its tools' names. One stays when its plugin goes: the server goes on for a while.
-    const known = new Map<string, McpServerDef['approval']>();
-    const follow = () => {
-        for (const name of configured()) known.delete(`${toolPrefix(name)}_`);
-        for (const { mcpServers } of plugins())
+export class Approvals {
+    /** By server. One stays when its plugin goes, since the server goes on for a while. */
+    private readonly known = new Map<string, McpServerDef['approval']>();
+
+    /** Takes over what the plugins say now, before opencode gets their servers. */
+    follow(
+        /** Without the servers that opencode doesn't get. */
+        plugins: BridgedPlugin[],
+        /** The servers that the user configured in opencode. Only opencode's rules count for these. */
+        configured: string[],
+    ): void {
+        const own = new Set(configured.map(toolPrefix));
+        for (const id of this.known.keys())
+            if (own.has(toolPrefix(id))) this.known.delete(id);
+        for (const { mcpServers } of plugins)
             for (const { id, approval } of mcpServers)
-                known.set(`${toolPrefix(id)}_`, approval);
-    };
-    await ctx.permission.hook('evaluate', (event) => {
-        follow();
-        if (event.effect !== 'allow') return;
-        for (const [start, approval] of known) {
-            if (!approval || !event.action.startsWith(start)) continue;
-            const { byDefault, tools } = approval;
-            const tool = event.action.slice(start.length);
-            if (Object.hasOwn(tools, tool) ? tools[tool] : byDefault)
+                this.known.set(id, approval);
+    }
+
+    /** Forgets the servers that opencode has stopped. */
+    forget(plugins: BridgedPlugin[]): void {
+        const kept = new Set(
+            plugins.flatMap(({ mcpServers }) => mcpServers.map(({ id }) => id)),
+        );
+        for (const id of this.known.keys())
+            if (!kept.has(id)) this.known.delete(id);
+    }
+
+    async register(ctx: Plugin.Context): Promise<void> {
+        await ctx.permission.hook('evaluate', (event) => {
+            if (event.effect === 'allow' && this.asks(event.action))
                 event.effect = 'ask';
-        }
-    });
+        });
+    }
+
+    /** Of servers whose names opencode writes alike, one that asks is enough. */
+    private asks(action: string): boolean {
+        return [...this.known].some(([id, approval]) => {
+            const start = `${toolPrefix(id)}_`;
+            if (!approval || !action.startsWith(start)) return false;
+            const { byDefault, tools } = approval;
+            const tool = action.slice(start.length);
+            return Object.hasOwn(tools, tool) ? tools[tool] : byDefault;
+        });
+    }
 }

@@ -17,6 +17,7 @@ async function* silence() {
 
 /** As much of opencode as the bridge's agents need. */
 class Host {
+    skillReload: () => Promise<void> = () => Promise.resolve();
     servers: string[] = [];
     /** The user's own MCP servers. */
     configured: string[] = [];
@@ -68,7 +69,7 @@ class Host {
                 directory: this.project,
                 project: { directory: this.project },
             },
-            skill: this.none,
+            skill: { ...this.none, reload: () => this.skillReload() },
             command: this.none,
             model: this.none,
             mcp: {
@@ -328,6 +329,35 @@ approval_mode = "approve"`;
         );
         expect(await host.decide('c_s_any')).toBe('ask');
     }, 20_000);
+
+    it('asks also when the plugin is turned off before the first call', async () => {
+        await start();
+        host.mcpReload = () => never;
+        const other = home.codexPlugin('d');
+        home.write(`${other}/.mcp.json`, { t: { command: 'a' } });
+        home.write(
+            `${other}/skills/x/SKILL.md`,
+            '---\nname: x\ndescription: d\n---\n',
+        );
+        const reload = vi.fn(() => Promise.resolve());
+        host.skillReload = reload;
+        home.codex('[plugins."c@m"]\nenabled = false\n[plugins."d@m"]\n');
+        await vi.waitFor(() => expect(reload).toHaveBeenCalled(), 5000);
+        expect(await host.decide('c_s_any')).toBe('ask');
+    }, 10_000);
+
+    it('forgets a server that is gone, when another takes its names', async () => {
+        await start();
+        const other = home.codexPlugin('c_s');
+        home.write(`${other}/.mcp.json`, { t: { command: 'a' } });
+        const mcpReload = vi.fn(() => Promise.resolve());
+        host.mcpReload = mcpReload;
+        home.codex('[plugins."c@m"]\nenabled = false\n[plugins."c_s@m"]\n');
+        await vi.waitFor(() => expect(mcpReload).toHaveBeenCalled(), 5000);
+        await vi.waitFor(async () =>
+            expect(await host.decide('c_s_t_any')).toBe('allow'),
+        );
+    }, 10_000);
 
     it("leaves the user's own server of the name alone", async () => {
         host.configured = ['c:s'];

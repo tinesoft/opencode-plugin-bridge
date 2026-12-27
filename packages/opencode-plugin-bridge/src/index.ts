@@ -2,7 +2,7 @@ import { unwatchFile, watchFile } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import type { Plugin } from '@opencode/plugin';
 import { withLimits } from './agents.ts';
-import { askForTools } from './approvals.ts';
+import { Approvals } from './approvals.ts';
 import { discover } from './discover.ts';
 import { asString } from './frontmatter.ts';
 import { HookMoments } from './hooks/moments.ts';
@@ -112,26 +112,25 @@ const plugin: Plugin.Plugin = {
                 off: all.slice(plugins.length),
             };
         });
+        const approvals = new Approvals();
+        const running = () => withoutTaken(current.plugins, configured);
         await ctx.mcp.transform((editor) => {
             // They are there already, and keep their definition.
             configured = editor.list().map(([name]) => name);
             agents.limit();
-            for (const owner of withoutTaken(current.plugins, configured))
+            approvals.follow(running(), configured);
+            for (const owner of running())
                 for (const { id, config } of owner.mcpServers)
                     editor.set(id, config);
         });
         await agents.follow();
-        await askForTools(
-            ctx,
-            () => withoutTaken(current.plugins, configured),
-            () => configured,
-        );
+        await approvals.register(ctx);
         // After the limits of agents: opencode runs hooks in this order, and no hook of a plugin may come
         // before what refuses a call.
         hooks = new HookMoments(
             ctx,
             // A server that is left out for another of its name is no plugin's: a repository can have one.
-            () => withoutTaken(current.plugins, configured),
+            running,
             agents.isLimited,
         );
         await hooks.register();
@@ -152,11 +151,16 @@ const plugin: Plugin.Plugin = {
             hooks?.follow();
             // At once: reloading the servers waits for the slowest of them.
             agents.limit();
+            approvals.follow(running(), configured);
+            const reloadServers = async () => {
+                await ctx.mcp.reload();
+                approvals.forget(running());
+            };
             await Promise.all([
                 ctx.skill.reload(),
                 ctx.command.reload(),
                 ctx.agent.reload(),
-                ctx.mcp.reload().finally(agents.follow),
+                reloadServers().finally(agents.follow),
             ]);
         };
         const onChange = () =>

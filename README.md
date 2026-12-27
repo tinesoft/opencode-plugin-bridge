@@ -262,9 +262,11 @@ apps and agents.
 - An MCP server that you configured in opencode under the name of a plugin's takes its place, also one whose name
   differs only in signs such as `:` and `_`. The plugin's hooks then guard its tools, and the plugin's agents may
   use them. An `mcp_tool` hook doesn't call it, since a repository can bring such a server too.
-- A server of a Codex CLI plugin gets the few environment variables that Codex CLI gives it, and those that it
-  names. The others show up by name, without their value, in its command: `env -u NAME …`. On Windows they are
-  there, but empty.
+- On Linux and macOS, a server of a Codex CLI plugin gets only the few environment variables that Codex CLI gives
+  it, and those that it names. This is decided each time it starts, by a short script for `/bin/sh` that then gives way
+  to the server. The list of processes shows names of variables at most, never a value.
+- **On Windows this holds only in part.** Variables that opencode had when the bridge last looked are there, but empty.
+  One that is set later, such as by another plugin of opencode, reaches a server that starts after that.
 - Your settings for such a server in Codex CLI count: `enabled`, and the approval modes `prompt` and `writes`. With
   these, opencode asks before each call, whatever your rules allow and also after "always". `writes` asks for tools that
   only read, too, since opencode doesn't tell them apart. The mode `approve` changes nothing: opencode's rules decide.

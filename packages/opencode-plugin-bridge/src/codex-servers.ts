@@ -2,6 +2,7 @@ import path from 'node:path';
 import { isServerSetting, type ServerSetting } from './codex-config.ts';
 import { contains, destination, isDirectory, record } from './files.ts';
 import { asString, isRecord } from './frontmatter.ts';
+import { isInheritable, launch } from './launch.ts';
 import { INVALID, Skip, toolPrefix } from './mcp.ts';
 import type {
     BridgedPlugin,
@@ -366,17 +367,18 @@ function applySettings(
 
     // The user's settings by the order of Codex CLI. Those of a repository count when they are stricter.
     const layers = [settings, ...restrictions].map((setting) => {
-        const tools = new Map(
-            Object.entries(record(setting.tools)).map(([tool, value]) => [
-                toolPrefix(tool),
-                record(value).approval_mode,
-            ]),
+        const modes = Object.entries(record(setting.tools)).map(
+            ([tool, value]) =>
+                [toolPrefix(tool), record(value).approval_mode] as const,
         );
         const byDefault = setting.default_tools_approval_mode;
-        return (tool?: string) =>
-            asks(
-                (tool === undefined ? undefined : tools.get(tool)) ?? byDefault,
-            );
+        return (tool?: string) => {
+            // opencode writes `a.b` and `a_b` alike. When one of them asks, both have to.
+            const alike = modes.filter(([name]) => name === tool);
+            return alike.length
+                ? alike.some(([, mode]) => asks(mode ?? byDefault))
+                : asks(byDefault);
+        };
     });
     const named = [settings, ...restrictions].flatMap(({ tools }) =>
         Object.keys(record(tools)).map(toolPrefix),
@@ -460,26 +462,15 @@ function startLocal(
                 ? 'its data folder does not exist yet: start it once in Codex CLI, which makes it'
                 : `its folder does not exist: ${cwd}`,
         );
-    const { environment, withheld } = environmentOf(
-        env,
-        variables,
-        outer,
-        platform,
-    );
     return {
         type: 'local',
-        command:
-            platform === 'win32'
-                ? [command, ...args]
-                : without(withheld, command, args),
+        ...(platform === 'win32'
+            ? {
+                  command: [command, ...args],
+                  environment: emptied(env, variables, outer),
+              }
+            : withCodexVariables(command, args, env, variables)),
         ...(cwd === undefined ? {} : { cwd }),
-        environment: {
-            // Windows has no `env`. An empty value at least gives nothing away.
-            ...(platform === 'win32'
-                ? Object.fromEntries(withheld.map((name) => [name, '']))
-                : {}),
-            ...environment,
-        },
         ...timeoutOf(record(spec)),
     };
 }
@@ -505,53 +496,68 @@ const CERTIFICATES = new Set(
 const PRIVATE =
     /^(?:CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN|NODE_REPL_AUTH_TOKEN|CODEX_GUARDIAN_DECISIONS_API_KEY|OPENAI_(?:FEDERATION_RULE_ID|IDENTITY_TOKEN_FILE|IDENTITY_TOKEN_SOURCE|SPIFFE_AUDIENCE|SPIFFE_ID|WORKLOAD_IDENTITY_CONTEXT))$/i;
 
-/**
- * What a server gets of its own, and which variables of opencode it may not see: opencode starts each server with
- * all of them, and Codex CLI with a few.
- */
-function environmentOf(
-    env: Record<string, string>,
-    variables: string[],
-    outer: Machine['env'],
-    platform: NodeJS.Platform,
-): { environment: Record<string, string>; withheld: string[] } {
-    const isWindows = platform === 'win32';
-    const same = (name: string) => (isWindows ? name.toUpperCase() : name);
-    const environment = Object.fromEntries(
+const withoutPrivate = (env: Record<string, string>) =>
+    Object.fromEntries(
         Object.entries(env).filter(([name]) => !PRIVATE.test(name)),
     );
-    const own = new Set(Object.keys(environment).map(same));
-    const ownCertificates = new Set(
-        Object.keys(environment).map((name) => name.toUpperCase()),
+
+/** Starts a server with the variables that Codex CLI gives it: opencode would hand on all of its own. */
+function withCodexVariables(
+    command: string,
+    args: string[],
+    given: Record<string, string>,
+    variables: string[],
+): { command: string[]; environment: Record<string, string> } {
+    const env = withoutPrivate(given);
+    const named = variables.filter(
+        (name) => !PRIVATE.test(name) && !Object.hasOwn(env, name),
     );
-    const named = new Set(variables.map(same));
-    const inherited = isWindows ? INHERITED_ON_WINDOWS : INHERITED;
-    const withheld: string[] = [];
-    for (const [name, value] of Object.entries(outer)) {
-        if (value === undefined || own.has(same(name))) continue;
-        const isCertificate = CERTIFICATES.has(name) && value !== '';
-        const isReplaced =
-            CERTIFICATES.has(name) && ownCertificates.has(name.toUpperCase());
-        const isGiven =
-            named.has(same(name)) || inherited.has(same(name)) || isCertificate;
-        if (!isGiven || isReplaced || PRIVATE.test(name)) withheld.push(name);
-        else if (isCertificate && !path.isAbsolute(value))
-            environment[name] = path.resolve(value);
-    }
-    return { environment, withheld: withheld.sort() };
+    const odd = named.find((name) => !isInheritable(name));
+    if (odd !== undefined)
+        throw new Skip(
+            `it needs the environment variable "${odd}", which the bridge cannot hand on under this name`,
+        );
+    // A certificate of the server's own takes the place of the user's, in whatever case it is written.
+    const own = new Set(Object.keys(env).map((name) => name.toUpperCase()));
+    const files = [...CERTIFICATES].filter(
+        (name) => !own.has(name.toUpperCase()) && !named.includes(name),
+    );
+    return launch({
+        command,
+        args,
+        env,
+        inherited: [...new Set([...INHERITED, ...files, ...named])],
+        files,
+        base: process.cwd(),
+    });
 }
 
-/** Runs a command without some variables. Only their names are in the list of processes, no value. */
-function without(names: string[], command: string, args: string[]): string[] {
-    if (!names.length) return [command, ...args];
-    return [
-        '/usr/bin/env',
-        ...names.flatMap((name) => ['-u', name]),
-        // To `env`, such a command would be a variable or an option.
-        ...(/^-|=/.test(command) ? ['/bin/sh', '-c', 'exec "$0" "$@"'] : []),
-        command,
-        ...args,
-    ];
+/**
+ * The variables for a server on Windows, which has no program to withhold others. Those that opencode has now,
+ * and Codex CLI wouldn't hand on, become empty. That at least gives nothing away.
+ */
+function emptied(
+    given: Record<string, string>,
+    variables: string[],
+    outer: Machine['env'],
+): Record<string, string> {
+    const env = withoutPrivate(given);
+    const own = new Set(Object.keys(env).map((name) => name.toUpperCase()));
+    const named = new Set(variables.map((name) => name.toUpperCase()));
+    const others: Record<string, string> = {};
+    for (const [name, value] of Object.entries(outer)) {
+        const upper = name.toUpperCase();
+        if (value === undefined || own.has(upper)) continue;
+        const isCertificate = CERTIFICATES.has(name) && value !== '';
+        const isGiven =
+            named.has(upper) ||
+            INHERITED_ON_WINDOWS.has(upper) ||
+            isCertificate;
+        if (!isGiven || PRIVATE.test(name)) others[name] = '';
+        else if (isCertificate && !path.isAbsolute(value))
+            others[name] = path.resolve(value);
+    }
+    return { ...others, ...env };
 }
 
 function reachRemote(
