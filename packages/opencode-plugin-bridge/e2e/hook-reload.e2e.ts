@@ -53,19 +53,25 @@ describe.each(HARNESSES)('a guard of %s', (harness) => {
         while (!(await isDone()))
             await new Promise((resolve) => setTimeout(resolve, 20));
     };
-    /** Starts opencode, and changes its plugins while the guard is asked about the first of two calls. */
-    const during = async (...plugins: unknown[]) => {
+    /** Starts opencode, and makes a change while the guard is asked about the first of two calls. */
+    const changing = async (
+        change: () => void,
+        prepare?: () => Promise<unknown>,
+    ) => {
         rmSync(at('asked'), { force: true });
         rmSync(at('one'), { force: true });
         await rig.startOpencode();
+        await prepare?.();
         const id = await rig.newSession();
         const end = rig.goOn(id, shell('one'), shell('two'));
         await until(() => existsSync(at('asked')));
-        configure(...plugins);
+        change();
         const { results } = await end;
         rig.stopOpencode();
         return { results, ran: existsSync(at('one')) };
     };
+    const during = (...plugins: unknown[]) =>
+        changing(() => configure(...plugins));
 
     beforeAll(async () => {
         if (harness === 'codex') {
@@ -101,6 +107,74 @@ describe.each(HARNESSES)('a guard of %s', (harness) => {
         const { results, ran } = await during(withOptions(options));
         expect(results).toEqual(['RAN\n', 'RAN\n']);
         expect(ran).toBe(true);
+    });
+
+    /** A plugin of opencode that takes its time to start, once the guard is asked. */
+    const slowPlugin = (seconds: number) => {
+        const folder = `slow-${seconds}`;
+        rig.write(`${folder}/package.json`, {
+            name: folder,
+            version: '1.0.0',
+            type: 'module',
+            exports: { '.': './index.js' },
+        });
+        rig.write(
+            `${folder}/index.js`,
+            `export default {
+    id: '${folder}',
+    setup: () => new Promise((resolve) => setTimeout(resolve, ${seconds * 1000})),
+};`,
+        );
+        return at(folder);
+    };
+
+    it('asks a next bridge that starts slowly', async () => {
+        const plugins = [slowPlugin(1), withOptions({ hooks: false })];
+        const { results, ran } = await during(...plugins);
+        expect(results).toEqual(['RAN\n', 'RAN\n']);
+        expect(ran).toBe(true);
+    });
+
+    it('refuses the call when the next bridge starts too late', async () => {
+        const plugins = [slowPlugin(5), withOptions({ hooks: false })];
+        const { results, ran } = await during(...plugins);
+        expect(results[0]).toContain('The bridge stopped before');
+        expect(ran).toBe(false);
+    });
+
+    it('refuses the call when the next bridge does not start for its options', async () => {
+        const { results, ran } = await during(
+            withOptions({ hooks: false, nope: true }),
+        );
+        expect(results[0]).toContain('The bridge stopped before');
+        expect(ran).toBe(false);
+        expect(/unknown option \\*"nope/.test(rig.log)).toBe(true);
+    });
+
+    it('does not ask the bridge of another folder', async () => {
+        const inOther = (options: object) =>
+            rig.write('other/opencode.json', {
+                plugins: [withOptions({ hooks: false, ...options })],
+            });
+        inOther({});
+        const { results, ran } = await changing(
+            () => {
+                // Only the other project has a next one, which has no hooks.
+                inOther({ skills: false });
+                configure();
+            },
+            async () => {
+                // A turn there starts its bridge.
+                const { id } = await rig.api<{ id: string }>(
+                    'POST',
+                    '/api/session',
+                    { location: { directory: at('other') } },
+                );
+                await rig.goOn(id);
+            },
+        );
+        expect(results[0]).toContain('The bridge stopped before');
+        expect(ran).toBe(false);
     });
 
     it('does not keep opencode from ending', async () => {

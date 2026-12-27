@@ -6,8 +6,8 @@ const WAIT_MS = 3000;
 type Tell = (plugins: BridgedPlugin[]) => void;
 
 /**
- * Bridges that have stopped, by folder. It is for the whole process: opencode loads this module once, and stops a
- * bridge before it starts the next one with other options.
+ * Bridges that have stopped, by folder. The next one in a folder has the same map: opencode doesn't load this module
+ * again for it. For another folder it can, or not. It stops a bridge before it starts the next one with other options.
  */
 const waiting = new Map<string, Set<Tell>>();
 
