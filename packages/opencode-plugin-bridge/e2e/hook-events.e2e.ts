@@ -422,6 +422,25 @@ describe('hooks of Copilot CLI', () => {
     });
     afterAll(() => rig.stop());
 
+    it('are told of an error of the model in the spelling of their event', async () => {
+        const names = ['errorOccurred', 'ErrorOccurred'];
+        const [cli, own] = await both(
+            Object.assign(
+                {},
+                ...names.map((name) => hook(name, rig.record(name))),
+            ),
+            [{ status: 400 }],
+            [{ status: 400 }],
+        );
+        // What the error says differs, and so do its trace and the session.
+        const fields = ({ inputs }: Session, name: string) =>
+            Object.keys(inputs.find((item) => item.name === name)?.input ?? {});
+        for (const name of names) {
+            expect(fields(cli, name)).not.toEqual([]);
+            expect(fields(own, name).sort()).toEqual(fields(cli, name).sort());
+        }
+    });
+
     it.each([
         [
             'its own spelling',

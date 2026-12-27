@@ -22,6 +22,7 @@ import {
 } from './judge.ts';
 import { CALLER, HiddenAgents, VERIFIER } from './hidden.ts';
 import { ToolCalls } from './mcp-tool.ts';
+import { toPascal } from './payload.ts';
 import {
     agentName,
     copilotAgentName,
@@ -92,9 +93,10 @@ interface State {
 /** The fields of a hook's input that only its event has. */
 interface Fields {
     claude?: object;
-    /** Copilot CLI's, in both of its spellings. */
-    camel?: object;
-    pascal?: object;
+    /** Copilot CLI's, in its own spelling. */
+    copilot?: object;
+    /** The name of the tool that they are about, in Claude Code's spelling. */
+    tool?: string;
 }
 
 /** Runs the hooks of plugins on the events of opencode. */
@@ -419,7 +421,7 @@ export class HookHost {
                               parent_agent_id: parent,
                           }
                         : {}),
-                    ...fields.camel,
+                    ...fields.copilot,
                 };
             return {
                 hook_event_name: spelt,
@@ -433,7 +435,7 @@ export class HookHost {
                           parent_agent_id: parent,
                       }
                     : {}),
-                ...(fields.pascal ?? fields.camel),
+                ...toPascal(fields.copilot ?? {}, fields.tool),
             };
         };
     }
@@ -638,12 +640,12 @@ export class HookHost {
             (hook) => {
                 const { name: tool, alias = tool, input } = theirs();
                 return this.payload(state, name, {
-                    camel: { toolCallId: id, toolName: alias, toolArgs: input },
-                    pascal: {
-                        tool_use_id: id,
-                        tool_name: tool,
-                        tool_input: input,
+                    copilot: {
+                        toolCallId: id,
+                        toolName: alias,
+                        toolArgs: input,
                     },
+                    tool,
                 })(hook);
             },
             (outcome) => {
@@ -670,14 +672,14 @@ export class HookHost {
         { remote, input }: OwnCall,
         id: string,
     ): Promise<void> {
-        const camel = {
+        const copilot = {
             toolCallId: id,
             serverName: remote?.server,
             toolName: remote?.tool,
             arguments: input,
         };
         // It has no other form for this event.
-        await this.copilot(state, { name: 'PreMcpToolCall' }, { camel });
+        await this.copilot(state, { name: 'PreMcpToolCall' }, { copilot });
     }
 
     private change(
@@ -811,7 +813,7 @@ export class HookHost {
             state,
             { name, subject: own },
             {
-                camel: {
+                copilot: {
                     hookName: 'permissionRequest',
                     toolName: own.alias ?? own.name,
                     toolInput: own.input,
@@ -1006,15 +1008,10 @@ export class HookHost {
         if (!part) return;
         const { name: tool, alias = tool, input } = part;
         const isFailed = event.status === 'error';
-        const camel = {
+        const about = {
             toolCallId: event.id,
             toolName: alias,
             toolArgs: input,
-        };
-        const pascal = {
-            tool_use_id: event.id,
-            tool_name: tool,
-            tool_input: input,
         };
         const guidance = (outcomes: Outcome[], how: string, hook: string) => {
             const text = outcomes.flatMap(({ context }) =>
@@ -1029,7 +1026,7 @@ export class HookHost {
             const outcomes = await this.copilot(
                 state,
                 { name: 'PostToolUseFailure' },
-                { camel: { ...camel, error }, pascal: { ...pascal, error } },
+                { copilot: { ...about, error }, tool },
             );
             const note = guidance(outcomes, 'failed', 'postToolUseFailure');
             if (note) state.notes.push(note);
@@ -1041,20 +1038,14 @@ export class HookHost {
             (hook) => {
                 const text = textIn(event.result.content);
                 return this.payload(state, 'PostToolUse', {
-                    camel: {
-                        ...camel,
+                    copilot: {
+                        ...about,
                         toolResult: {
                             resultType: 'success',
                             textResultForLlm: text,
                         },
                     },
-                    pascal: {
-                        ...pascal,
-                        tool_result: {
-                            result_type: 'success',
-                            text_result_for_llm: text,
-                        },
-                    },
+                    tool,
                 })(hook);
             },
             (outcome) => {
@@ -1103,7 +1094,7 @@ export class HookHost {
         for (const outcome of await this.copilot(
             state,
             { name },
-            { camel: { prompt: text } },
+            { copilot: { prompt: text } },
         )) {
             const { block, context, instead } = outcome;
             if (block !== undefined) refuse(block);
@@ -1135,10 +1126,9 @@ export class HookHost {
             state,
             { name: 'SessionStart' },
             {
-                camel: { source, ...(prompt ? { initialPrompt: prompt } : {}) },
-                pascal: {
+                copilot: {
                     source,
-                    ...(prompt ? { initial_prompt: prompt } : {}),
+                    ...(prompt ? { initialPrompt: prompt } : {}),
                 },
             },
         );
@@ -1173,7 +1163,7 @@ export class HookHost {
         const outcomes = await this.copilot(
             state,
             { name, subject: { name: copilotAgentName(agent) } },
-            { camel: { agentName: copilotAgentName(agent) } },
+            { copilot: { agentName: copilotAgentName(agent) } },
         );
         for (const { context } of outcomes)
             if (context) state.notes.push(forModel(context));
@@ -1253,13 +1243,7 @@ export class HookHost {
         const others = await this.copilot(
             state,
             { name: 'Stop' },
-            {
-                camel: stop,
-                pascal: {
-                    stop_reason: 'end_turn',
-                    stop_hook_active: isContinuing,
-                },
-            },
+            { copilot: stop },
         );
         if (parent)
             others.push(
@@ -1267,15 +1251,10 @@ export class HookHost {
                     state,
                     { name },
                     {
-                        camel: {
+                        copilot: {
                             ...stop,
                             agentName: copilotAgentName(agent),
                             response: answer,
-                        },
-                        pascal: {
-                            stop_reason: 'end_turn',
-                            stop_hook_active: isContinuing,
-                            last_assistant_message: answer,
                         },
                     },
                 )),
@@ -1337,7 +1316,7 @@ export class HookHost {
             state,
             { name, subject: { name: own } },
             {
-                camel: {
+                copilot: {
                     message,
                     hook_event_name: name,
                     notification_type: own,
@@ -1375,7 +1354,7 @@ export class HookHost {
         await this.copilot(
             state,
             { name, subject: { name: trigger } },
-            { camel: { trigger, customInstructions: '' } },
+            { copilot: { trigger, customInstructions: '' } },
         );
     }
 
@@ -1395,7 +1374,7 @@ export class HookHost {
         await this.copilot(
             state,
             { name, ...(signal ? { signal } : {}) },
-            { camel: { reason: 'complete' } },
+            { copilot: { reason: 'complete' } },
         );
     }
 
@@ -1504,7 +1483,7 @@ export class HookHost {
                     state,
                     { name: 'ErrorOccurred' },
                     {
-                        camel: {
+                        copilot: {
                             error: { message, name: String(error.type) },
                             errorContext: 'model_call',
                             recoverable: false,
