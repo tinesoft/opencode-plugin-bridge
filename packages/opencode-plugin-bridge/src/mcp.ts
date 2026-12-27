@@ -8,6 +8,7 @@ import type {
     McpServerDef,
     SkippedComponent,
 } from './types.ts';
+import { replaceBraces } from './variables.ts';
 
 /** The MCP servers a plugin declares, and whose rules they follow. */
 export interface DeclaredServers {
@@ -212,7 +213,7 @@ type Fill = (text: string, owner: Owner, surroundings: Surroundings) => string;
  */
 const FILL: Record<DeclaredServers['rules'], Fill> = {
     claude: (text, owner, { env, projectDir, sensitive, secrets }) =>
-        text.replace(/\$\{([^}]*)\}/g, (whole, inner: string) => {
+        replaceBraces(text, (whole, inner) => {
             if (inner === 'CLAUDE_PLUGIN_ROOT') return owner.root;
             if (inner === 'CLAUDE_PLUGIN_DATA') return owner.dataDir;
             if (inner === 'CLAUDE_PROJECT_DIR') return projectDir;
@@ -238,15 +239,17 @@ const FILL: Record<DeclaredServers['rules'], Fill> = {
             return whole;
         }),
     copilot: (text, { root }, { env }) =>
-        text.replace(
-            /\$\{([^}]*)\}|\$([A-Za-z_]\w*)/g,
-            (whole, inner: string | undefined, bare: string | undefined) => {
-                if (inner === undefined)
-                    return lookUp(env, bare ?? '') ?? whole;
-                return /^(CLAUDE_|COPILOT_)?PLUGIN_ROOT$/.test(inner)
+        replaceBraces(
+            text,
+            (whole, inner) =>
+                /^(CLAUDE_|COPILOT_)?PLUGIN_ROOT$/.test(inner)
                     ? root
-                    : fromEnv(whole, inner, env);
-            },
+                    : fromEnv(whole, inner, env),
+            (rest) =>
+                rest.replace(
+                    /\$([A-Za-z_]\w*)/g,
+                    (whole, name: string) => lookUp(env, name) ?? whole,
+                ),
         ),
     standard: (text, { root, dataDir }) =>
         text.replace(/\$\{PLUGIN_(ROOT|DATA)\}/g, (_whole, name) =>

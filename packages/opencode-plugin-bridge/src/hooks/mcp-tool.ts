@@ -6,6 +6,7 @@ import { ownServer, toolPrefix } from '../mcp.ts';
 import { effectOf } from '../agents.ts';
 import { aborted, Countdown } from '../time.ts';
 import type { BridgedPlugin, Rule } from '../types.ts';
+import { replaceBraces } from '../variables.ts';
 import { claudeReply, type Reply } from './answers.ts';
 import { codexAnswer } from './codex-answers.ts';
 import { approvedRootOf, labelOf } from './command.ts';
@@ -19,8 +20,6 @@ const LATE_MS = 5000;
 /** Fills `${path.to.field}` in every text of a value, from the hook's input. */
 export function fillPaths(value: unknown, input: object): unknown {
     if (typeof value === 'string') {
-        // Without what follows the last `}`: for each `${` in it, the search would go to the end of the text.
-        const end = value.lastIndexOf('}') + 1;
         const fill = (_: string, path: string) => {
             const found = path
                 .split('.')
@@ -38,10 +37,7 @@ export function fillPaths(value: unknown, input: object): unknown {
                   ? JSON.stringify(found)
                   : String(found);
         };
-        return (
-            value.slice(0, end).replace(/\$\{([^}]*)\}/g, fill) +
-            value.slice(end)
-        );
+        return replaceBraces(value, fill);
     }
     if (Array.isArray(value))
         return value.map((item) => fillPaths(item, input));

@@ -50,6 +50,16 @@ describe('Claude Code', () => {
         home.write('p/.mcp.json', { mcpServers });
     const data = () => home.at('home/.claude/plugins/data/p-m');
 
+    it('goes through a long text with open braces in good time', () => {
+        home.machine.env.X = 'x';
+        const long = '${'.repeat(200_000);
+        mcp({ a: run(`${long}X}\${X}${long}$X`) });
+        install();
+        const before = performance.now();
+        expect(servers()).toEqual({ 'p:a': `${long}X}x${long}$X` });
+        expect(performance.now() - before).toBeLessThan(1000);
+    });
+
     it('adds the servers of the manifest to those of .mcp.json, and lets it win', () => {
         manifest({ mcpServers: ['./more.json', { inline: run('inline') }] });
         mcp({ both: run('file'), file: run('file') });
@@ -463,6 +473,16 @@ describe('Copilot CLI', () => {
         expect(servers()).toEqual({ 'p:b': 'github' });
         home.write('p/.mcp.json', { c: run('dot') });
         expect(servers()).toEqual({ 'p:c': 'dot' });
+    });
+
+    it('goes through a long text with open braces in good time', () => {
+        home.machine.env.X = 'x';
+        const long = '${'.repeat(200_000);
+        home.write('p/.mcp.json', { a: run(`${long}X}\${X}${long}$X\${`) });
+        install();
+        const before = performance.now();
+        expect(servers()).toEqual({ 'p:a': `${long}X}x${long}x\${` });
+        expect(performance.now() - before).toBeLessThan(1000);
     });
 
     it('reads the servers of a local marketplace entry', () => {
