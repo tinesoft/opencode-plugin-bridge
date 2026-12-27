@@ -20,3 +20,7 @@ export function withoutDots(text: string): string {
     while (text.charAt(end - 1) === '.') end--;
     return text.slice(0, end);
 }
+
+/** The order of Rust, which differs from that of JavaScript beyond U+FFFF. */
+export const byBytes = (a: string, b: string): number =>
+    Buffer.compare(Buffer.from(a), Buffer.from(b));

@@ -123,7 +123,7 @@ const LABELS: Record<string, string> = {
 };
 /** How many characters a token has, for Codex CLI. */
 const TOKEN = 4;
-const DEFAULT_LIMIT = 2500;
+export const DEFAULT_LIMIT = 2500;
 
 /** Why an answer counts as a failure. */
 class Failed extends Error {}

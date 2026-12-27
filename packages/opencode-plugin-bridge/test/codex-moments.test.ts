@@ -16,7 +16,7 @@ vi.mock('../src/codex-content.ts', async (load) => {
         await new Promise((resolve) => setTimeout(resolve, hashing.ms));
         return real.contentHash(...given);
     };
-    return { contentHash: slow };
+    return { ...real, contentHash: slow };
 });
 
 // A store that changes while a hook is about to run, and hooks that run at once. The rest is in `e2e/`.

@@ -3,7 +3,7 @@ import { lstatSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { setImmediate as turn } from 'node:timers/promises';
 import type { HookState } from './codex-config.ts';
-import { contentHash } from './codex-content.ts';
+import { contentHash, lengthOf } from './codex-content.ts';
 import type { CodexHook } from './codex-hooks.ts';
 import { versionInUse } from './codex-version.ts';
 import { aborted } from './time.ts';
@@ -80,7 +80,7 @@ export function settleHooks(
                 hook.type === 'command'
                     ? hook.event
                     : `${hook.event} (${hook.type})`;
-            skipped.set(`${id} ${why}`, { id, reason: why ?? '' });
+            skipped.set(`${id} ${why}`, { id, reason: why });
         }
     }
     return { hooks, skippedHooks: [...skipped.values()] };
@@ -91,9 +91,7 @@ export function baselineOf(config: string, key: string): string {
     const hash = createHash('sha256');
     for (const part of [config, key]) {
         const bytes = Buffer.from(part);
-        const length = Buffer.alloc(8);
-        length.writeBigUInt64LE(BigInt(bytes.length));
-        hash.update(length).update(bytes);
+        hash.update(lengthOf(bytes.length)).update(bytes);
     }
     return path.join(path.dirname(config), '.hook-trust', hash.digest('hex'));
 }

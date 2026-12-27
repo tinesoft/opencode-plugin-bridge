@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { Budget } from './budget.ts';
 import { codexMatcher } from './codex-matcher.ts';
-import { trimmed } from './codex-text.ts';
-import { contains, isFile, readText } from './files.ts';
+import { byBytes, trimmed } from './codex-text.ts';
+import { contains, isFile, readText, record } from './files.ts';
 import { isRecord } from './frontmatter.ts';
+import { DEFAULT_LIMIT } from './hooks/codex-answers.ts';
 import type { HookDef } from './types.ts';
 
 type Fields = Record<string, unknown>;
@@ -54,7 +55,6 @@ const TAKES_CONTEXT = [
     'UserPromptSubmit',
     'SubagentStart',
 ];
-const DEFAULT_LIMIT = 2500;
 const MAX_MCP_LIMIT = 10_000;
 
 /** A number as its file spells it, which counts in Codex CLI's hash. */
@@ -309,8 +309,6 @@ function hookOf(
     };
 }
 
-const record = (value: unknown) => (isRecord(value) ? value : {});
-
 /** What Codex CLI hashes: the fields with their defaults filled in. Undefined for a type that it doesn't run. */
 function withDefaults(event: string, declared: Fields): Fields | undefined {
     const { type, statusMessage, onFailure, includeWorkspaceRoots } = declared;
@@ -413,9 +411,6 @@ function hashOf(declaration: Fields): string | undefined {
         ? undefined
         : `sha256:${createHash('sha256').update(text).digest('hex')}`;
 }
-
-const byBytes = (a: string, b: string) =>
-    Buffer.compare(Buffer.from(a), Buffer.from(b));
 
 function canonical(value: unknown): string | undefined {
     if (value instanceof Num) return exactNumber(value.source);

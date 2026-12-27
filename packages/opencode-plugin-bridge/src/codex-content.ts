@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { setImmediate as breathe } from 'node:timers/promises';
+import { byBytes } from './codex-text.ts';
 
 const MB = 1024 * 1024;
 /** Codex CLI has no limits here. A check beyond these would take seconds, before every tool call. */
@@ -40,13 +41,12 @@ export async function contentHash(
     return `sha256:${hash.digest('hex')}`;
 }
 
-const lengthOf = (size: number) => {
+/** A length as Codex CLI hashes it. */
+export const lengthOf = (size: number) => {
     const bytes = Buffer.alloc(8);
     bytes.writeBigUInt64LE(BigInt(size));
     return bytes;
 };
-const byBytes = (a: string, b: string) =>
-    Buffer.compare(Buffer.from(a), Buffer.from(b));
 
 /** Adds a plugin's files to the hash. It stops after each small step. */
 function* walk(root: string, hash: Hash, left: typeof LIMITS): Generator<void> {
