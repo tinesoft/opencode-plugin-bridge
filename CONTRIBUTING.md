@@ -34,6 +34,7 @@ In `packages/opencode-plugin-bridge/src`:
 | `discover.ts`                        | The one entry to discovery: every plugin to bridge, and why others not              |
 | `claude.ts`,`copilot.ts`, `codex.ts` | Find installed, enabled plugins in each harness's store                             |
 | `codex-config.ts`                    | The few settings the bridge uses of Codex CLI's config, which can hold secrets      |
+| `codex-features.ts`                  | The features that Codex CLI takes only as a switch, or never as one                 |
 | `codex-plugin.ts`                    | Read a plugin's components by Codex CLI's rules                                     |
 | `codex-content.ts`                   | The hash of a plugin's files that Codex CLI keeps with an approval                  |
 | `codex-frontmatter.ts`               | Read a SKILL.md as Codex CLI does: what it repairs, and what it refuses             |

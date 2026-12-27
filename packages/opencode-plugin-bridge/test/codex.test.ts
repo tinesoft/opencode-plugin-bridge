@@ -730,7 +730,9 @@ it.each([
     `${X}[features]\nhooks = 3`,
     `${X}[features]\nplugins = {}`,
     `${X}[features]\nhooks = {enabled = true}`,
-    `${X}[features]\nunknown = {}`,
+    `${X}[features]\ncodex_hooks = {}`,
+    `${X}[features]\nplugin_sharing = {}`,
+    `${X}[features]\nunknown = 3`,
     `${X}[features]\ntool_registry = true`,
     `${X}apps.a = 3`,
     `${X}apps.a.enabled = 3`,
@@ -741,6 +743,22 @@ it.each([
     expect(Object.values(home.reasons())).toEqual([
         'not a valid config, so nothing is loaded from Codex CLI',
     ]);
+});
+
+it('refuses a table for a switch in the requirements, but not for a feature that it does not know', () => {
+    home.codexPlugin('x');
+    home.codex(X);
+    const ids = (features: string) => {
+        home.write('managed/requirements.toml', `[features]\n${features}`);
+        return home.ids();
+    };
+    expect(ids('runtime_agent_instances = {}')).toEqual(['x:s']);
+    expect(ids('newer = {}')).toEqual(['x:s']);
+    for (const name of ['plugins', 'hooks', 'codex_hooks', 'code_mode'])
+        expect(ids(`${name} = {}`)).toEqual([]);
+    // Beside one, the switches still count.
+    expect(ids('newer = {}\nplugins = false')).toEqual([]);
+    expect(home.reasons()['codex:x@m']).toBe('blocked by managed settings');
 });
 
 it('reads a config with settings that Codex CLI allows', () => {
@@ -763,6 +781,7 @@ catalog_layout = "descriptions_and_names"
 [features]
 hooks = true
 unknown = true
+newer = { enabled = true }
 code_mode = {}
 tool_registry = {}
 [plugins."x@m".apps.a]

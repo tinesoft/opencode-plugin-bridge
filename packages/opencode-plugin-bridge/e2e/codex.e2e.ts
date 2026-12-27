@@ -276,11 +276,13 @@ it.each([
     },
 );
 
-it('takes a table for the same features as Codex CLI', async () => {
+it('takes a table for the same features as Codex CLI, of those that it has', async () => {
     const names = (await rig.cli('codex', 'features', 'list'))
         .split('\n')
         .flatMap((line) => /^\w+(?=\s)/.exec(line) ?? []);
     expect(names).toContain('plugins');
+    // Its old names, which it doesn't list.
+    names.push('codex_hooks', 'connectors', 'web_search');
     const refuses = async (feature: string) => {
         let isRefused = false;
         await withConfig(`[features]\n${feature}`, async () => {
