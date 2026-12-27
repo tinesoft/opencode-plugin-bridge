@@ -1,4 +1,5 @@
 import { homedir } from 'node:os';
+import { codexMatcher } from '../codex-matcher.ts';
 import { record } from '../files.ts';
 import { isRecord } from '../frontmatter.ts';
 import type { BridgedPlugin, HookDef, HookType } from '../types.ts';
@@ -72,10 +73,24 @@ const identity = ({ type, handler }: HookDef) => {
     ]);
 };
 
+/** How many `async` hooks Codex CLI runs at once. */
+const MAX_ASYNC = 8;
+
+/** Whether the matcher of a Codex CLI hook covers a subject. */
+const covers = ({ matcher }: HookDef, subject?: Subject): boolean => {
+    const matches = codexMatcher(matcher);
+    return (
+        !subject ||
+        [subject.name, ...(subject.also ?? [])].some((name) => matches?.(name))
+    );
+};
+
 /** Finds the hooks of a moment and runs them, in the order and with the time their harness gives them. */
 export class Engine {
     readonly processes = new Processes();
     private readonly running = new Map<string, AbortController>();
+    /** The `async` hooks of Codex CLI that run now. */
+    private readonly background = new Set<Promise<void>>();
     private readonly runners: Partial<Record<HookType, Runner>>;
 
     constructor(
@@ -109,6 +124,10 @@ export class Engine {
                     .filter((hook) => {
                         const { format, matcher, handler } = hook;
                         const rule = handler.if;
+                        if (format === 'codex')
+                            return (
+                                hook.moment === name && covers(hook, subject)
+                            );
                         const seenAs =
                             format === 'pascal' || !subject
                                 ? subject
@@ -163,6 +182,48 @@ export class Engine {
             }),
         );
         return outcomes;
+    }
+
+    /**
+     * Runs hooks of Codex CLI, all at once. The outcomes come in the order in which the hooks are declared,
+     * without those of `async` hooks: `later` gets these. `input` is from the last hook that ended with one.
+     */
+    async codex(
+        moment: Moment,
+        payload: Payload,
+        later: (outcome: Outcome) => void = () => undefined,
+    ): Promise<{ outcomes: Outcome[]; input?: Outcome }> {
+        let input: Outcome | undefined;
+        const outcomes = await Promise.all(
+            this.matching('codex', moment).map(async ({ owner, hook }) => {
+                const run = () => this.run(owner, hook, moment, payload);
+                if (
+                    hook.handler.async === true &&
+                    moment.name !== 'SessionEnd'
+                ) {
+                    void this.inTurn(run).then(later);
+                    return [];
+                }
+                const outcome = await run();
+                if (outcome.input !== undefined) input = outcome;
+                return [outcome];
+            }),
+        );
+        return { outcomes: outcomes.flat(), ...(input ? { input } : {}) };
+    }
+
+    /** Runs what goes on by itself, not too much of it at once. */
+    private async inTurn<T>(run: () => Promise<T>): Promise<T> {
+        while (this.background.size >= MAX_ASYNC)
+            await Promise.race(this.background);
+        const running = run();
+        const done = running.then(() => undefined);
+        this.background.add(done);
+        try {
+            return await running;
+        } finally {
+            this.background.delete(done);
+        }
     }
 
     /** Runs hooks of Copilot CLI one after the other. `next` can end that, and changes their input. */

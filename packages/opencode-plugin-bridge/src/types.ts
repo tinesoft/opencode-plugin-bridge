@@ -99,10 +99,22 @@ export interface AgentDef {
 export type HookType = 'command' | 'http' | 'mcp_tool' | 'prompt' | 'agent';
 
 /**
- * How a hook is spoken to: Claude Code's way, or one of Copilot CLI's two. Which of those depends on how
- * the event is spelt: `preToolUse`, or `PreToolUse` as in Claude Code.
+ * How a hook is spoken to: Claude Code's way, Codex CLI's, or one of Copilot CLI's two. Which of those depends
+ * on how the event is spelt: `preToolUse`, or `PreToolUse` as in Claude Code.
  */
-export type HookFormat = 'claude' | 'camel' | 'pascal';
+export type HookFormat = 'claude' | 'codex' | 'camel' | 'pascal';
+
+/** What the user approved of a hook in Codex CLI. It is compared again each time the hook runs (ADR 0009). */
+export interface HookApproval {
+    /** The hook's key in Codex CLI. */
+    key: string;
+    /** The plugin's folder, which holds one for each version. */
+    folder: string;
+    /** The hash of the plugin's files. */
+    content: string;
+    /** The hook itself is another than the approved one. */
+    isChanged: boolean;
+}
 
 export interface HookDef {
     /** The event, as its plugin spells it. */
@@ -116,6 +128,8 @@ export interface HookDef {
     handler: Record<string, unknown>;
     /** The folder of the file it is written in. */
     directory: string;
+    /** Only a hook of Codex CLI has one, and always. */
+    approval?: HookApproval;
 }
 
 /** A part of a plugin the bridge found and left out, and why. */

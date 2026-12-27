@@ -1,5 +1,6 @@
 import { isRecord } from '../frontmatter.ts';
 import type { HookDef } from '../types.ts';
+import { codexAnswer } from './codex-answers.ts';
 import type { Ending } from './processes.ts';
 
 /** What a hook wants. Nothing set means that it has no objection, or couldn't be asked. */
@@ -202,6 +203,7 @@ export function claudeReply(
 
 /** What a hook that couldn't be asked at all means to its harness. */
 export function noAnswer(hook: HookDef, about: About, error: string): Answer {
+    if (hook.format === 'codex') return codexAnswer(hook, { error });
     if (hook.format !== 'claude') return copilotAnswer(hook, about, { error });
     // Claude Code has no `onFailure` for those that a model decides.
     if (hook.type === 'prompt' || hook.type === 'agent')
@@ -337,7 +339,12 @@ const copilotReason = (
 
 /** Text of a hook, ready for the model: not longer than its harness allows, and unable to pose as it. */
 export const forModel = (text: string) =>
-    (text.length > MAX_CONTEXT
-        ? `${text.slice(0, MAX_CONTEXT)}\n[cut off by the bridge]`
-        : text
-    ).replace(/<(\/?system[-_]reminder)/gi, '&lt;$1');
+    harmless(
+        text.length > MAX_CONTEXT
+            ? `${text.slice(0, MAX_CONTEXT)}\n[cut off by the bridge]`
+            : text,
+    );
+
+/** The same for a text of the right length. */
+export const harmless = (text: string) =>
+    text.replace(/<(\/?system[-_]reminder)/gi, '&lt;$1');

@@ -132,6 +132,7 @@ const plugin: Plugin.Plugin = {
             // A server that is left out for another of its name is no plugin's: a repository can have one.
             running,
             agents.isLimited,
+            (action) => approvals.asks(action),
         );
         await hooks.register();
 

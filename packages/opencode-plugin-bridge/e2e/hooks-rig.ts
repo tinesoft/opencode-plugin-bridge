@@ -51,8 +51,8 @@ export class HookRig extends Rig {
     subagent: Step[] = [];
     /** Answers the model that a hook asks. */
     check?: (request: ModelRequest) => Step;
-    private changes = 0;
-    private readonly records = path.join(this.root, 'records');
+    protected changes = 0;
+    protected readonly records = path.join(this.root, 'records');
 
     constructor(
         readonly harness: Cli,
@@ -146,7 +146,7 @@ exit "\${3:-0}"
             await new Promise((resolve) => setTimeout(resolve, 50));
     }
 
-    private begin(steps: Step[]): () => Session {
+    protected begin(steps: Step[]): () => Session {
         rmSync(this.records, { recursive: true, force: true });
         const left = [...steps];
         const ofSubagent = [...this.subagent];

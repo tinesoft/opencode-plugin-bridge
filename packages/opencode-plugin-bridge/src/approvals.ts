@@ -41,8 +41,11 @@ export class Approvals {
         });
     }
 
-    /** Of servers whose names opencode writes alike, one that asks is enough. */
-    private asks(action: string): boolean {
+    /**
+     * Whether the user has to be asked before each call of a tool, whoever makes it. Of servers whose names opencode
+     * writes alike, one that asks is enough.
+     */
+    asks(action: string): boolean {
         return [...this.known].some(([id, approval]) => {
             const start = `${toolPrefix(id)}_`;
             if (!approval || !action.startsWith(start)) return false;

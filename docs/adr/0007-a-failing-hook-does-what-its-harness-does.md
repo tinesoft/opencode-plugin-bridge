@@ -12,4 +12,4 @@ We considered always blocking. One broken hook would then stop every tool call i
 
 Where a harness lets the call through, a broken check doesn't guard in opencode either.
 
-The two harnesses can differ for the same failure. When a new CLI version changes a case, the bridge follows it.
+The harnesses can differ for the same failure. In Codex CLI, an approval that has ended is one too (ADR 0009). When a new CLI version changes a case, the bridge follows it.

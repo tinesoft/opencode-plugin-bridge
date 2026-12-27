@@ -71,8 +71,8 @@ export interface ModelRequest {
 /** What the stub model answers: a text, calls of tools, an error, or nothing at all. */
 export type Step =
     | string
-    // Codex CLI has the tools of an MCP server in a namespace.
-    | { tool: string; input: object; namespace?: string }[]
+    // Codex CLI has the tools of an MCP server in a namespace. Its patch is a tool whose input is a text.
+    | { tool: string; input: object | string; namespace?: string }[]
     | { status: number }
     | 'HANG';
 
@@ -186,7 +186,9 @@ class StubModel {
                 namespace,
                 id: `call_${++this.calls}`,
                 name: tool,
-                input: JSON.stringify(input),
+                input:
+                    typeof input === 'string' ? input : JSON.stringify(input),
+                isText: typeof input === 'string',
             }),
         );
         const text = typeof step === 'string' ? step : '';
@@ -265,20 +267,26 @@ function answerCodex({ messages }: ModelRequest): Step {
 function sendCodex(
     response: ServerResponse,
     text: string,
-    calls: { id: string; name: string; input: string; namespace?: string }[],
+    calls: {
+        id: string;
+        name: string;
+        input: string;
+        namespace?: string;
+        isText?: boolean;
+    }[],
 ): void {
     const send = (type: string, data: object) =>
         response.write(
             `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`,
         );
     const items = calls.length
-        ? calls.map(({ id, name, input, namespace }) => ({
-              type: 'function_call',
+        ? calls.map(({ id, name, input, namespace, isText }) => ({
+              type: isText ? 'custom_tool_call' : 'function_call',
               namespace,
               id: `item_${id}`,
               call_id: id,
               name,
-              arguments: input,
+              ...(isText ? { input } : { arguments: input }),
           }))
         : [
               {
@@ -598,21 +606,37 @@ export default {
             .sort();
     }
 
+    /** The flags that give Codex CLI the stub as its model. */
+    get codexModel(): string[] {
+        const provider = `{name="stub",base_url="${this.modelUrl}",wire_api="responses"}`;
+        return [
+            ...['-c', 'model="stub"', '-c', 'model_provider="stub"'],
+            ...['-c', `model_providers.stub=${provider}`],
+        ];
+    }
+
+    /** Starts the server through which other programs use Codex CLI. It ends with its input. */
+    codexServer(): ChildProcess {
+        return spawn(binary('codex'), ['app-server', ...this.codexModel], {
+            cwd: this.project,
+            env: { ...this.env, STARTED_BY: 'codex' },
+            stdio: ['pipe', 'pipe', 'ignore'],
+        });
+    }
+
     /** Runs one prompt in a real Codex CLI session with the stub as its model, and returns its requests. */
     async codexPrompt(
         prompt: string,
         ...flags: string[]
     ): Promise<ModelRequest[]> {
         const before = this.model.requests.length;
-        const provider = `{name="stub",base_url="${this.modelUrl}",wire_api="responses"}`;
         const child = run(
             binary('codex'),
             [
                 'exec',
                 '--skip-git-repo-check',
                 ...(flags.includes('-s') ? [] : ['-s', 'danger-full-access']),
-                ...['-c', 'model="stub"', '-c', 'model_provider="stub"'],
-                ...['-c', `model_providers.stub=${provider}`],
+                ...this.codexModel,
                 ...flags,
                 prompt,
             ],

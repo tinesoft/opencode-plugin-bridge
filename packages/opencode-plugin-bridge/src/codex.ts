@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import {
     readCodexConfig,
@@ -14,7 +13,10 @@ import {
     resolveCodexServers,
     type CodexServers,
 } from './codex-servers.ts';
+import { baselineOf, settleHooks } from './codex-trust.ts';
+import { versionInUse } from './codex-version.ts';
 import { entries, real, record } from './files.ts';
+import { withoutHooks } from './hooks/settings.ts';
 import type { BridgedPlugin, Discovery, Machine } from './types.ts';
 
 /**
@@ -125,6 +127,23 @@ function readStore(
             : undefined;
     };
 
+    const hooksSwitch = ({ hookFeatures }: CodexConfig) =>
+        hookFeatures.some(isNotOn) ? false : hookFeatures[0];
+    const whyNoHooks =
+        requirements.allowsOnlyManagedHooks === true
+            ? 'managed settings allow only their own hooks'
+            : hooksSwitch(requirements) === false ||
+                hooksSwitch(managed) === false
+              ? 'blocked by managed settings'
+              : isNotOn(decide(hooksSwitch))
+                ? 'the hooks feature is off in Codex CLI'
+                : undefined;
+    // Codex CLI resolves the folder only when it is told to use it.
+    const config = path.join(
+        machine.env.CODEX_HOME ? real(store) : store,
+        'config.toml',
+    );
+
     const isServerAllowed = serverPolicy(requirements);
     /** By name, the plugin whose server Codex CLI takes: the first by key, whether it is on or not. */
     const taken = new Map<string, string>();
@@ -184,7 +203,7 @@ function readStore(
                 ? undefined
                 : loadCodexPlugin(root, name, isSkillOff);
             if (found) {
-                const { declared, ...components } = found;
+                const { declared, declaredHooks, ...components } = found;
                 const dataDir = path.join(
                     store,
                     'plugins',
@@ -195,8 +214,28 @@ function readStore(
                 );
                 const owner = { name: components.name, root, dataDir };
                 const { issues, ...servers } = serversOf(key, owner, declared);
+                const baseline = baselineOf(config, key);
+                const settled = settleHooks(declaredHooks.hooks, {
+                    key,
+                    folder: folder ?? '',
+                    states: user.hookStates,
+                    baseline,
+                });
+                // The version's folder doesn't change when one of its files does.
+                watched.push(...declaredHooks.files, baseline);
                 loaded = {
                     ...components,
+                    ...settled,
+                    ...(whyNoHooks
+                        ? withoutHooks(
+                              {
+                                  hooks: declaredHooks.hooks.map(
+                                      ({ hook }) => hook,
+                                  ),
+                              },
+                              whyNoHooks,
+                          )
+                        : {}),
                     ...servers,
                     issues: [...components.issues, ...issues],
                     dataDir,
@@ -325,53 +364,6 @@ function split(key: string): { name: string; market: string } {
 
 /** Both parts become folders, so nothing else will do. */
 const isKey = (key: string) => /^[\w-]+(?:\.[\w-]+)*@[\w-]+$/.test(key);
-
-/** The version that Codex CLI uses: `local`, or else the highest. */
-function versionInUse(folder: string): string | undefined {
-    let versions: string[] = [];
-    try {
-        versions = readdirSync(folder, { withFileTypes: true })
-            // A link doesn't count.
-            .filter((entry) => entry.isDirectory())
-            .map(({ name }) => name)
-            .filter((name) => /^[\w.+-]+$/.test(name));
-    } catch {
-        // Not installed.
-    }
-    return versions.includes('local')
-        ? 'local'
-        : versions.sort(compareVersions).at(-1);
-}
-
-const VERSION =
-    /^(\d+)\.(\d+)\.(\d+)(?:-([\dA-Za-z.-]+))?(?:\+([\dA-Za-z.-]+))?$/;
-
-/** By the rules of semantic versions, or as text when either isn't one. */
-function compareVersions(a: string, b: string): number {
-    const [left, right] = [VERSION.exec(a), VERSION.exec(b)];
-    if (!left || !right) return a < b ? -1 : 1;
-    for (const part of [1, 2, 3]) {
-        const difference = Number(left[part]) - Number(right[part]);
-        if (difference) return difference;
-    }
-    // A version comes after its previews, and before its own builds.
-    if (!left[4] !== !right[4]) return left[4] ? -1 : 1;
-    return compareParts(left[4], right[4]) || compareParts(left[5], right[5]);
-}
-
-function compareParts(a = '', b = ''): number {
-    const [left, right] = [a.split('.'), b.split('.')];
-    for (const [index, one] of left.entries()) {
-        const other = right[index];
-        if (other === undefined) return 1;
-        if (one === other) continue;
-        const numbers = [one, other].map((part) => /^\d+$/.test(part));
-        if (numbers[0] && numbers[1]) return Number(one) - Number(other);
-        if (numbers[0] !== numbers[1]) return numbers[0] ? -1 : 1;
-        return one < other ? -1 : 1;
-    }
-    return left.length - right.length;
-}
 
 const sha256 = (text: string) =>
     createHash('sha256').update(text).digest('hex');

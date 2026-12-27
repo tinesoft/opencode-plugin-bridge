@@ -5,6 +5,7 @@ import * as clack from '@clack/prompts';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import { withLimits } from './agents.ts';
+import { failingBecause } from './codex-trust.ts';
 import {
     bridgeEntries,
     configFiles,
@@ -21,7 +22,7 @@ import {
     projectTarget,
     type Target,
 } from './install.ts';
-import { withoutTaken } from './mcp.ts';
+import { ownServer, withoutTaken } from './mcp.ts';
 import { readOptions, type Options } from './options.ts';
 import { printable, printableLines } from './printable.ts';
 import type {
@@ -105,7 +106,7 @@ function limited(
 
 /** The `mcp_tool` hooks that can't run, since opencode doesn't have their server. */
 function withoutServer(
-    { hooks }: BridgedPlugin,
+    { harness, hooks }: BridgedPlugin,
     plugins: BridgedPlugin[],
     configured: string[],
     isOn: boolean,
@@ -131,11 +132,26 @@ function withoutServer(
             'no plugin that is on has such a server'
         );
     };
+    /** A hook of Codex CLI names a server as the file of its plugin does. */
+    const reasonInCodex = (server: string): string | undefined => {
+        const isThere = plugins.some(
+            (plugin) =>
+                plugin.harness === 'codex' &&
+                plugin.mcpServers.some(
+                    ({ id }) => ownServer(plugin, id) === server,
+                ),
+        );
+        if (isThere) return undefined;
+        return isOn
+            ? 'no Codex CLI plugin that is on has such a server'
+            : 'MCP servers are off in the bridge options';
+    };
     const issues = hooks
         .filter(({ type }) => type === 'mcp_tool')
         .flatMap(({ event, handler }) => {
             const server = String(handler.server);
-            const reason = reasonOf(server);
+            const reason =
+                harness === 'codex' ? reasonInCodex(server) : reasonOf(server);
             return reason === undefined
                 ? []
                 : [
@@ -170,11 +186,13 @@ function fillIn(userConfig: Options['userConfig']): Options['userConfig'] {
 function describe(
     { plugins, skipped }: Discovery,
     yours: SkippedComponent[],
+    failing: Map<HookDef, string>,
 ): string {
     const lines: string[] = [];
     for (const plugin of plugins) {
+        const hooks = plugin.hooks.filter((hook) => !failing.has(hook));
         lines.push(
-            `+ ${plugin.key} (${plugin.harness}): ${count(plugin.skills.length, 'skill')}, ${count(plugin.commands.length, 'command')}, ${count(plugin.agents.length, 'agent')}, ${count(plugin.mcpServers.length, 'MCP server')}, ${count(plugin.hooks.length, 'hook')}`,
+            `+ ${plugin.key} (${plugin.harness}): ${count(plugin.skills.length, 'skill')}, ${count(plugin.commands.length, 'command')}, ${count(plugin.agents.length, 'agent')}, ${count(plugin.mcpServers.length, 'MCP server')}, ${count(hooks.length, 'hook')}`,
             `    from ${plugin.root}`,
         );
         const ids = [
@@ -184,8 +202,8 @@ function describe(
             ...plugin.mcpServers,
         ].map(({ id }) => id);
         if (ids.length) lines.push(`    ${ids.join(', ')}`);
-        if (plugin.hooks.length)
-            lines.push(`    hooks on ${hookNames(plugin.hooks).join(', ')}`);
+        if (hooks.length)
+            lines.push(`    hooks on ${hookNames(hooks).join(', ')}`);
         if (plugin.notCarriedOver.length)
             lines.push(
                 `    not carried over: ${plugin.notCarriedOver.join(', ')}`,
@@ -207,6 +225,13 @@ function describe(
             lines.push(`    - MCP server ${id}: ${reason}`);
         for (const { id, reason } of plugin.skippedHooks)
             lines.push(`    - hook ${id}: ${reason}`);
+        const texts = plugin.hooks.flatMap((hook) => {
+            const reason = failing.get(hook);
+            return reason === undefined
+                ? []
+                : [`    ! hook ${hookNames([hook]).join()}: ${reason}`];
+        });
+        lines.push(...new Set(texts));
         for (const issue of plugin.issues) lines.push(`    ! ${issue}`);
     }
     for (const { key, harness, reason } of skipped)
@@ -230,7 +255,7 @@ const hookNames = (hooks: HookDef[]) => [
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
-function list(directory: string, asJson: boolean): void {
+async function list(directory: string, asJson: boolean): Promise<void> {
     const target = path.resolve(directory);
     const folders = foldersTo(target);
     const { options, servers, hasAgent } = configured(folders);
@@ -243,6 +268,11 @@ function list(directory: string, asJson: boolean): void {
             ...withoutServer(plugin, result.plugins, servers, options.mcp),
         );
     const yours = limited(result, hasAgent);
+    const failing = new Map<HookDef, string>();
+    for (const hook of result.plugins.flatMap(({ hooks }) => hooks)) {
+        const reason = await failingBecause(hook);
+        if (reason !== undefined) failing.set(hook, reason);
+    }
     if (asJson) {
         const plugins = result.plugins.map((plugin) => ({
             ...plugin,
@@ -256,7 +286,11 @@ function list(directory: string, asJson: boolean): void {
             })),
             // A server's configuration can hold secrets.
             mcpServers: plugin.mcpServers.map(({ id }) => ({ id })),
-            hooks: plugin.hooks.map(({ event, type }) => ({ event, type })),
+            hooks: plugin.hooks.map((hook) => ({
+                event: hook.event,
+                type: hook.type,
+                failing: failing.get(hook),
+            })),
             userConfig: undefined,
             secrets: undefined,
             httpLimits: undefined,
@@ -271,7 +305,7 @@ function list(directory: string, asJson: boolean): void {
                 ),
             ),
         );
-    } else console.log(describe(result, yours));
+    } else console.log(describe(result, yours, failing));
 }
 
 /** Asks where to add the bridge. Undefined when the user cancels. */

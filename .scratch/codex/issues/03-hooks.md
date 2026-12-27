@@ -4,24 +4,24 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A hook trusted in the real Codex CLI runs in opencode, end to end, and an untrusted one doesn't
-- [ ] The bridge's two hashes equal those of the real CLI, for each hook type, with and without a matcher, a timeout and the other fields
-- [ ] A change to the hook, or to any file of the plugin that counts, ends the trust, also when it happens after discovery
-- [ ] A hook the user turned off doesn't run, trusted or not
-- [ ] An approval without a hash of the files counts only with a matching baseline, and the bridge writes none
-- [ ] A repository can't mark a hook as trusted, nor run one of a plugin that the user didn't enable (ADR 0002)
-- [ ] Managed settings that allow only managed hooks count
-- [ ] Hooks get Codex CLI's event names, tool names, fields and environment variables, pinned end to end
-- [ ] A failing, crashing or slow hook does what it does in Codex CLI, per kind of failure (ADR 0007)
-- [ ] What happens in Codex CLI to a call when a hook's trust has ended meanwhile is pinned, and matched
-- [ ] `prompt` and `agent` hooks are skipped, with a reason
-- [ ] An `mcp_tool` hook calls the plugin's server, under the bridge's rules for such hooks
-- [ ] `list` names each untrusted hook by its event, and says to approve it in Codex CLI
-- [ ] The hooks of a plugin loaded from another harness run without trust in Codex CLI
-- [ ] `hooks: false` runs none
-- [ ] Hooks leave the README's "Not yet" for Codex CLI, and its Security section describes trust
+- [x] A hook trusted in the real Codex CLI runs in opencode, end to end, and an untrusted one doesn't
+- [x] The bridge's two hashes equal those of the real CLI, for each hook type, with and without a matcher, a timeout and the other fields
+- [x] A change to the hook, or to any file of the plugin that counts, ends the trust, also when it happens after discovery
+- [x] A hook the user turned off doesn't run, trusted or not
+- [x] An approval without a hash of the files counts only with a matching baseline, and the bridge writes none
+- [x] A repository can't mark a hook as trusted, nor run one of a plugin that the user didn't enable (ADR 0002)
+- [x] Managed settings that allow only managed hooks count
+- [x] Hooks get Codex CLI's event names, tool names, fields and environment variables, pinned end to end
+- [x] A failing, crashing or slow hook does what it does in Codex CLI, per kind of failure (ADR 0007)
+- [x] What happens in Codex CLI to a call when a hook's trust has ended meanwhile is pinned, and matched
+- [x] `prompt` and `agent` hooks are skipped, with a reason
+- [x] An `mcp_tool` hook calls the plugin's server, under the bridge's rules for such hooks
+- [x] `list` names each untrusted hook by its event, and says to approve it in Codex CLI
+- [x] The hooks of a plugin loaded from another harness run without trust in Codex CLI
+- [x] `hooks: false` runs none
+- [x] Hooks leave the README's "Not yet" for Codex CLI, and its Security section describes trust
 
 ## Comments
 
@@ -50,3 +50,34 @@ Source, not yet reproduced:
 - An old approval's baseline is in `.hook-trust/`, in a file named after a hash of the config's path and the plugin's key. Codex CLI creates it on first use.
 
 Not seen yet: a hook running in a real session. That needs the stub model to speak the API that Codex CLI uses.
+
+### Implemented
+
+- `settleHooks()` in `codex-trust.ts` sorts a plugin's hooks at discovery by the declaration's hash. `HookDef.approval` carries what the check before each run needs. `approvedRoot()` does that check and gives the folder to run from.
+- `HookFormat` has `codex`. `Engine.codex()` runs the hooks of a moment, `CodexMoments` says what each moment gives them, `codexAnswer()` reads an answer.
+- `Approvals.asks()` is public: whoever makes calls of their own has to respect it.
+- `e2e/codex-rig.ts` (`CodexRig`) puts hooks in an installed plugin, approves them through the real CLI's `config/batchWrite`, and runs the same prompt in both. `app()` drives `codex app-server`, for a compaction or an interruption.
+- `test/codex-hashes.ts` and `test/codex-answers.txt` were recorded from the real CLI. The hashes are compared with it again in `e2e/`, the answers only in part.
+
+### Decisions
+
+- A changed hook counts as failed, and an unapproved one is absent (ADR 0009 and the spec corrected).
+- No hook of any harness passes an approval that the user set for a server, also when the agent has limits, a rule allows the tool or the user once chose "always". Codex CLI itself never asks for a hook's call.
+- An `allow` of a `PermissionRequest` hook doesn't count: the rule that asks is one of opencode's.
+- A plugin over 512 MB or 50,000 entries has hooks that fail, rather than being skipped: its size is only known when the files are read, which discovery doesn't do.
+- Numbers: opencode's runtime gives `JSON.parse` a number's source text, so those in an `mcp_tool` input can be hashed. Where it doesn't, or the number can't be written as Codex CLI writes it, the hook is left out.
+- A matcher that JavaScript can't read as Rust does leaves the hook out, with the reason in `list`.
+- Tools that Codex CLI doesn't have keep opencode's names. A `Bash` matcher doesn't see `read`.
+- A new patch from a hook in place of a `write` or `edit` has to be one change of the same kind, or the call is refused.
+- Hooks can make the model go on 8 times in a row, as for the other harnesses. Codex CLI has no limit.
+- When both names of the feature switch disagree, hooks are off. `hooks = true` in `requirements.toml` doesn't lift the user's `false`, which it does in Codex CLI.
+
+### Known limits
+
+- Only observed on Linux. macOS and Windows rest on the source: which shell runs a command, and `commandWindows`.
+- `transcript_path` is always null, `permission_mode` always `default`, `systemMessage` isn't shown, and a `PermissionRequest` hook gets neither `description` nor `sandbox_permissions`.
+- A hook that vanished from the declaration after its approval is absent after the next discovery, as in a new session of Codex CLI.
+- Between the last read of the files and the start of the hook a store can still change, as in Codex CLI. A symlink ends the approval.
+- No end-to-end test covers managed settings, as in tickets 01 and 02. Unit tests do.
+- `PreCompact` with `trigger: "auto"` wasn't seen in Codex CLI.
+- When a hook refuses the start of a session, the next prompt goes on, as in Codex CLI: such a hook runs once.

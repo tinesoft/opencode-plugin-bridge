@@ -1,9 +1,12 @@
 import { accessSync, constants, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { isFile } from '../files.ts';
+import { approvedRoot } from '../codex-trust.ts';
+import { isFile, readText } from '../files.ts';
 import { asString } from '../frontmatter.ts';
 import type { BridgedPlugin, HookDef } from '../types.ts';
 import { claudeAnswer, copilotAnswer, type Answer } from './answers.ts';
+import { waitable } from '../time.ts';
+import { codexAnswer } from './codex-answers.ts';
 import type { Launch, Processes } from './processes.ts';
 
 export interface Surroundings {
@@ -27,6 +30,8 @@ export async function runCommand(
     input: object,
     surroundings: Surroundings,
 ): Promise<Answer> {
+    if (hook.format === 'codex')
+        return runApproved(processes, owner, hook, input, surroundings);
     const isClaude = hook.format === 'claude';
     const about = { label: labelOf(hook), key: owner.key };
     const read = isClaude ? claudeAnswer : copilotAnswer;
@@ -49,6 +54,52 @@ export async function runCommand(
     });
     // Its plugin was turned off meanwhile, so it has no say any more.
     return signal.aborted ? {} : read(hook, about, ending);
+}
+
+/**
+ * Runs a `command` hook of Codex CLI, once it is sure that the user's approval still holds. The time that this
+ * takes is the hook's, as it is there.
+ */
+async function runApproved(
+    processes: Processes,
+    owner: BridgedPlugin,
+    hook: HookDef,
+    input: object,
+    { env, projectDir, signal, timeoutMs = 0 }: Surroundings,
+): Promise<Answer> {
+    const startedAt = Date.now();
+    const text = JSON.stringify(input);
+    const file = userShell(env);
+    const timeout = AbortSignal.timeout(waitable(timeoutMs));
+    let root: string | undefined;
+    try {
+        root = await approvedRootOf(hook, AbortSignal.any([signal, timeout]));
+    } catch (error) {
+        if (signal.aborted) return {};
+        return codexAnswer(hook, {
+            error: error instanceof Error ? error.message : String(error),
+            timedOut: timeout.aborted,
+        });
+    }
+    // The plugin is gone, and its hooks with it.
+    if (root === undefined || signal.aborted) return {};
+    // Nothing may wait from here on: the files could change.
+    const ending = await processes.run(ownerOf(owner), {
+        ...codexLaunch({ ...owner, root }, hook, { env, projectDir, file }),
+        input: text,
+        signal,
+        timeoutMs: Math.max(1, timeoutMs - (Date.now() - startedAt)),
+    });
+    return signal.aborted ? {} : codexAnswer(hook, ending);
+}
+
+/** The folder that a hook of Codex CLI may run from now. */
+export function approvedRootOf(
+    { approval }: HookDef,
+    signal: AbortSignal,
+): Promise<string | undefined> {
+    if (!approval) throw new Error('the user has not approved it');
+    return approvedRoot(approval, signal);
 }
 
 /** The same key can be in both stores. */
@@ -131,6 +182,62 @@ function claudeLaunch(
         file: process.platform === 'win32' ? 'bash' : '/bin/sh',
         args: ['-c', command],
     };
+}
+
+/** The variables of Codex CLI for the folders of a plugin. */
+const codexPaths = ({
+    root,
+    dataDir,
+}: Pick<BridgedPlugin, 'root' | 'dataDir'>): Record<string, string> => ({
+    PLUGIN_ROOT: root,
+    CLAUDE_PLUGIN_ROOT: root,
+    PLUGIN_DATA: dataDir,
+    CLAUDE_PLUGIN_DATA: dataDir,
+});
+
+function codexLaunch(
+    owner: BridgedPlugin,
+    { handler }: HookDef,
+    {
+        env,
+        projectDir,
+        file,
+    }: Pick<Surroundings, 'env' | 'projectDir'> & { file: string },
+) {
+    const paths = codexPaths(owner);
+    // In the text itself, so also between single quotes.
+    const command = Object.entries(paths).reduce(
+        (text, [name, value]) => text.replaceAll(`\${${name}}`, () => value),
+        String(handler.command),
+    );
+    return {
+        cwd: projectDir,
+        env: { ...env, ...paths },
+        ...(process.platform === 'win32'
+            ? powershell(command)
+            : { file, args: ['-lc', command] }),
+    };
+}
+
+/**
+ * The shell that the user logs in with, if it is one that Codex CLI knows. That goes by the user database, whatever
+ * `$SHELL` says. On macOS most users aren't in its file, so there the variable has to do.
+ */
+function userShell(env: Surroundings['env']): string {
+    const isMac = process.platform === 'darwin';
+    const id = String(process.getuid?.());
+    const entry = (readText('/etc/passwd') ?? '')
+        .split('\n')
+        .map((line) => line.split(':'))
+        .find((fields) => fields[2] === id);
+    const own = entry?.[6]?.trim() ?? (isMac ? env.SHELL : undefined) ?? '';
+    const others = isMac ? ['zsh', 'bash'] : ['bash', 'zsh'];
+    return (
+        [
+            ...(/^\/.*\/(?:ba|z)?sh$/.test(own) ? [own] : []),
+            ...others.flatMap((name) => [`/bin/${name}`, `/usr/bin/${name}`]),
+        ].find(isFile) ?? '/bin/sh'
+    );
 }
 
 const powershell = (command: string) => ({

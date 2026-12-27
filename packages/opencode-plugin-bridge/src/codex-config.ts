@@ -22,6 +22,13 @@ export interface ServerSetting {
     ema_auth?: unknown;
 }
 
+/** What the user said of a hook. */
+export interface HookState {
+    enabled?: boolean;
+    trusted_hash?: string;
+    trusted_content_hash?: string;
+}
+
 /**
  * What the bridge uses of a config of Codex CLI. The rest can hold secrets, so it is dropped as soon as
  * the file is read (docs/adr/0008).
@@ -42,6 +49,12 @@ export interface CodexConfig {
     skills: SkillSwitch[];
     /** Whether plugins are on at all. */
     feature?: unknown;
+    /** Whether hooks are, by either name of the switch. */
+    hookFeatures: unknown[];
+    /** `[hooks.state]`, by the key of a hook. Only the user's counts. */
+    hookStates: Map<string, HookState>;
+    /** In the requirements: only hooks of the administrator may run. */
+    allowsOnlyManagedHooks?: unknown;
     /** The names of the servers in `[mcp_servers]`, which can hold secrets. Undefined without that section. */
     servers?: Set<string>;
 }
@@ -67,6 +80,9 @@ export function readCodexConfig(
     plugins.delete('_default');
     const features = toml.features ?? toml.feature_requirements;
     const { config: skills = [] } = record(toml.skills);
+    // Codex CLI takes any other value than a table for none.
+    const { state: states } = isRequirements ? {} : record(toml.hooks);
+    const { allow_managed_hooks_only: onlyManaged } = toml;
     broken ||= !(
         isTable(toml.plugins, () => true) &&
         isTable(
@@ -86,7 +102,11 @@ export function readCodexConfig(
             (value, name) =>
                 is(value, 'boolean') || (name !== 'plugins' && isRecord(value)),
         ) &&
-        isTable(toml.skills, isSkillSetting)
+        isTable(toml.skills, isSkillSetting) &&
+        isTable(states, isHookState) &&
+        (!isRequirements ||
+            onlyManaged === undefined ||
+            is(onlyManaged, 'boolean'))
     );
     return {
         broken,
@@ -97,6 +117,13 @@ export function readCodexConfig(
         marketplaces: record(toml.marketplaces),
         skills: Array.isArray(skills) ? skills.filter(isSkillSwitch) : [],
         feature: record(features).plugins,
+        hookFeatures: ['hooks', 'codex_hooks']
+            .map((name) => record(features)[name])
+            .filter((value) => value !== undefined),
+        hookStates: readStates(record(states)),
+        ...(isRequirements && onlyManaged !== undefined
+            ? { allowsOnlyManagedHooks: onlyManaged }
+            : {}),
         ...(toml.mcp_servers === undefined
             ? {}
             : { servers: new Set(Object.keys(record(toml.mcp_servers))) }),
@@ -192,6 +219,23 @@ const isSkillSetting = (value: unknown, name: string) => {
             ))
     );
 };
+
+const isHookState = (value: unknown): value is HookState =>
+    isRecord(value) &&
+    (value.enabled === undefined || is(value.enabled, 'boolean')) &&
+    isText(value.trusted_hash) &&
+    isText(value.trusted_content_hash);
+
+/** By key. Codex CLI ignores spaces around one, and joins entries of the same key. */
+function readStates(states: Record<string, unknown>): Map<string, HookState> {
+    const result = new Map<string, HookState>();
+    for (const [name, state] of Object.entries(states))
+        if (isHookState(state)) {
+            const key = name.trim();
+            result.set(key, { ...result.get(key), ...state });
+        }
+    return result;
+}
 
 const isText = (value: unknown) =>
     value === undefined || typeof value === 'string';

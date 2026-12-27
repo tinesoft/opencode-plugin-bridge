@@ -1,0 +1,132 @@
+import {
+    linkSync,
+    mkdirSync,
+    renameSync,
+    rmSync,
+    symlinkSync,
+    truncateSync,
+} from 'node:fs';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { contentHash } from '../src/codex-content.ts';
+import { approvedRoot } from '../src/codex-trust.ts';
+import { FakeHome } from './fake-home.ts';
+
+let home: FakeHome;
+const folder = 'store/x';
+const root = `${folder}/1.0.0`;
+/** What the real CLI gave for these files. */
+const HASH =
+    'sha256:1a01767fd9a7b6bba912e4b2c73d8d1b2ef584f0dc68645aef7244d149e3fa01';
+const HOOKS =
+    '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"echo"}]}]}}';
+
+beforeEach(() => {
+    home = new FakeHome();
+    put(root);
+});
+afterEach(() => home.remove());
+
+function put(target: string): void {
+    home.write(`${target}/.codex-plugin/plugin.json`, '{"name":"x"}')
+        .write(`${target}/hooks/hooks.json`, HOOKS)
+        .write(`${target}/a/b.txt`, 'hi\n')
+        .write(`${target}/a.txt`, '')
+        .write(`${target}/a-b/c`, '1')
+        .write(`${target}/A/z`, '2')
+        .write(`${target}/é.txt`, 'é');
+    mkdirSync(home.at(target, 'empty'));
+}
+const check = (isChanged = false) =>
+    approvedRoot({
+        key: 'k',
+        folder: home.at(folder),
+        content: HASH,
+        isChanged,
+    });
+const ended = 'plugin contents changed; hook approval required';
+
+it('finds the hash of Codex CLI, and leaves out what that does', async () => {
+    expect(await check()).toBe(home.at(root));
+    for (const name of [
+        '__pycache__/x',
+        'a/__pycache__/y',
+        '.venv/z',
+        'm.pyc',
+        'p.egg-info/q',
+    ])
+        home.write(`${root}/${name}`, 'no');
+    expect(await check()).toBe(home.at(root));
+});
+
+it.each<[string, () => unknown]>([
+    ['a changed file', () => home.write(`${root}/a/b.txt`, 'ho\n')],
+    ['a new file', () => home.write(`${root}/.git/HEAD`, '')],
+    ['a new folder', () => mkdirSync(home.at(root, 'new'))],
+    ['a file less', () => rmSync(home.at(root, 'a.txt'))],
+    [
+        'another name',
+        () => renameSync(home.at(root, 'a.txt'), home.at(root, 'b.txt')),
+    ],
+    ['an update', () => home.write(`${folder}/1.0.1/a`, '')],
+])('ends an approval with %s', async (_, change) => {
+    change();
+    await expect(check()).rejects.toThrow(ended);
+});
+
+it('ends an approval of a hook that is another now', async () => {
+    await expect(check(true)).rejects.toThrow(ended);
+});
+
+it('ends an approval with a link in the plugin, or in its place', async () => {
+    symlinkSync(home.at(root, 'a.txt'), home.at(root, 'link'));
+    await expect(check()).rejects.toThrow(/has a link/);
+    rmSync(home.at(root, 'link'));
+    renameSync(home.at(root), home.at('store/y'));
+    symlinkSync(home.at('store/y'), home.at(root));
+    // Codex CLI doesn't take a link for a version either.
+    expect(await check()).toBeUndefined();
+    await expect(contentHash(home.at(root))).rejects.toThrow(/is none$/);
+});
+
+it('goes on with the same files in the folder of another version', async () => {
+    put(`${folder}/2.0.0`);
+    expect(await check()).toBe(home.at(folder, '2.0.0'));
+});
+
+it('finds no folder for a plugin that is gone', async () => {
+    rmSync(home.at(folder), { recursive: true });
+    expect(await check()).toBeUndefined();
+});
+
+it('has a limit for files and for their size', async () => {
+    const limits = { bytes: 200, entries: 13 };
+    expect(await contentHash(home.at(root), undefined, limits)).toBe(HASH);
+    const less = (part: Partial<typeof limits>) =>
+        contentHash(home.at(root), undefined, { ...limits, ...part });
+    await expect(less({ bytes: 80 })).rejects.toThrow(/too large to check$/);
+    await expect(less({ entries: 12 })).rejects.toThrow(/too many files/);
+    // One without content on the disk costs nothing to make, but a lot to read.
+    truncateSync(home.at(root, 'a.txt'), 2 ** 40);
+    await expect(check()).rejects.toThrow(/too large to check$/);
+});
+
+it('lets opencode go on during a long check, and ends when told', async () => {
+    const big = home.at(root, 'big');
+    home.write(`${root}/big`, '');
+    truncateSync(big, 2 ** 26);
+    for (let index = 0; index < 4; index++)
+        linkSync(big, home.at(root, `big${index}`));
+    let last = performance.now();
+    let longest = 0;
+    const timer = setInterval(() => {
+        longest = Math.max(longest, performance.now() - last);
+        last = performance.now();
+    }, 1);
+    await contentHash(home.at(root));
+    clearInterval(timer);
+    expect(longest).toBeLessThan(150);
+    const controller = new AbortController();
+    const going = contentHash(home.at(root), controller.signal);
+    controller.abort(new Error('told'));
+    await expect(going).rejects.toThrow('told');
+});

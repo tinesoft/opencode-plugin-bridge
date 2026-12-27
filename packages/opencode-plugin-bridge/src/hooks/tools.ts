@@ -288,7 +288,7 @@ export function toTheirs(
 }
 
 /** A patch with the files in the home folder as opencode finds them. */
-const withHome = (patch: unknown) =>
+export const withHome = (patch: unknown) =>
     typeof patch === 'string'
         ? patch.replace(
               /^(\s*\*\*\* (?:(?:Add|Update|Delete) File|Move to): )(.*)$/gm,

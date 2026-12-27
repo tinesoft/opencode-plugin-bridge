@@ -12,7 +12,7 @@
 
 Use the plugins you installed with Claude Code, GitHub Copilot CLI and OpenAI's Codex CLI in
 [opencode](https://opencode.ai) v2. Their skills, commands, agents and MCP servers show up as if they were opencode's own,
-and their hooks run. From Codex CLI, skills, converted commands and MCP servers come over [so far](#what-is-supported).
+and their hooks run. What comes over from each is [listed below](#what-is-supported).
 
 ```json
 { "plugins": ["opencode-plugin-bridge"] }
@@ -87,7 +87,7 @@ hand them work, and you can ask it to.
 The MCP servers of your enabled plugins start with opencode, and the model can call their tools.
 
 The hooks of your enabled plugins run at the matching moments: before and after a tool call, with your
-prompt, when the model stops, and so on.
+prompt, when the model stops, and so on. Those of a Codex CLI plugin run once you have approved them there, with `/hooks`.
 
 To see what is available, where it comes from and why something is missing:
 
@@ -199,12 +199,11 @@ names such agents of yours.
 | Remote MCP servers                                   | HTTP only                                      | HTTP only                                          | HTTP only                           |
 | Agents                                               | Yes, subfolders included                       | Yes, named after their file                        | No, as in Codex CLI                 |
 | An agent's `tools` and `disallowedTools`             | Yes                                            | Yes, though Copilot CLI ignores `disallowedTools`  | No                                  |
-| Hooks                                                | Yes, of every type                             | Yes, except `prompt`                               | Not yet                             |
+| Hooks                                                | Yes, of every type                             | Yes, except `prompt`                               | Those you approved there            |
 | Hooks in the frontmatter of a skill or an agent      | Not yet                                        | Not yet                                            | Not yet                             |
 | Portable hooks of Agent Plugins 1.1                  | Not yet                                        | Not yet                                            | Not yet                             |
 
-The hooks of Codex CLI plugins are planned. Until then `list` names them as not carried over, and so it does with their
-apps and agents.
+`list` names the apps and agents of a Codex CLI plugin as not carried over.
 
 ### Good to know
 
@@ -291,6 +290,15 @@ apps and agents.
 - An `if` rule that can't be compared with a command, because the bridge can't take that apart, counts as a
   match: the hook runs once too often rather than not at all.
 - When a hook refuses your prompt, opencode shows only a server error.
+- A hook of a Codex CLI plugin sees opencode's `shell` as `Bash`, and any change of a file as `apply_patch`. Tools that
+  Codex CLI doesn't have, such as `read`, keep opencode's names: there, files are read through the shell, so a check
+  of `Bash` alone doesn't see them.
+- Codex CLI's `prompt` and `agent` hooks are skipped, as it does itself. Its hooks get no transcript here, and can
+  make the model go on 8 times in a row at most.
+- Each run of a Codex CLI hook first reads all files of its plugin, to see whether your approval still holds. For a plugin
+  over 512 MB or 50,000 files, that fails.
+- An `mcp_tool` hook asks you before its call when you set the server to `prompt` or `writes` in Codex CLI, which
+  itself doesn't ask then.
 - Claude Code's `prompt` and `agent` hooks ask a model, at your cost: the one they name if exactly one of your
   own providers has it, else the one you chose for your session, its agent or as your default. When you chose
   none, the one your session last ran on is used, but never one of opencode's own: then the hook fails, and
@@ -337,7 +345,7 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
   trust; the bridge obeys an off switch in any, except in a repository's settings file over 1 MB, which it ignores.
   Only an administrator's `managed_config.toml` for Codex CLI beats it.
 - **Codex CLI's config can hold secrets.** The bridge reads it, since only it says which plugins are on. It uses the
-  settings for plugins, marketplaces and skills, and the names of your own MCP servers, and never shows or logs
+  settings for plugins, marketplaces, skills and hooks, and the names of your own MCP servers, and never shows or logs
   anything else of it. It never opens `auth.json`, which holds your sign-in.
 - **Claude Code can enable a plugin for a folder by itself.** If you run it in a repository whose settings
   enable a plugin that you installed only for another project, it can record the plugin as installed there
@@ -351,6 +359,12 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
   are programs that run as you, and `http` hooks send what a tool is called with to an address of the plugin.
   They end when you disable the plugin, except for a program that detaches itself from its process group. Set
   `"hooks": false` to run none.
+- **A hook of a Codex CLI plugin runs only when you trusted it there.** Codex CLI has you approve each hook, and so
+  records what it and its plugin were like. The bridge compares both before every run. A hook you never approved is left
+  out. One whose plugin has changed since doesn't run either, and counts as a hook that failed: if it is made to block
+  then (`onFailure: "block"`), it blocks until you approve it again. `list` names both. The bridge can't approve
+  anything, nor can a repository. When Claude Code or Copilot CLI has the same plugin, that copy is loaded, and
+  its hooks run **without** this trust.
 - An `agent` hook works under your rules and the limits of the agent it checks. It has no tools to edit files,
   start agents or ask you, and doesn't get a project's `AGENTS.md`, `instructions` or list of skills. **It does
   have the shell**, to run tests for example, when those rules and limits allow it, and a shell command can

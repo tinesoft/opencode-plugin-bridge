@@ -12,12 +12,20 @@ import { calledTool } from '../called.ts';
 import { ownServer, toolPrefix } from '../mcp.ts';
 import type { BridgedPlugin, HookDef } from '../types.ts';
 import { forModel } from './answers.ts';
+import { CodexMoments } from './codex-moments.ts';
 import { Engine, type Moment, type Outcome, type Payload } from './engine.ts';
 import { ANSWER, Judge, MAX_STEPS, VERIFIER_SYSTEM } from './judge.ts';
 import { CALLER, HiddenAgents, VERIFIER } from './hidden.ts';
 import { ToolCalls } from './mcp-tool.ts';
 import { agentOf } from './models.ts';
-import { payloadOf, type Fields, type Session } from './payload.ts';
+import { payloadOf, type Fields } from './payload.ts';
+import {
+    newState,
+    noteOf,
+    reminder,
+    type Running,
+    type State,
+} from './state.ts';
 import {
     agentName,
     copilotAgentName,
@@ -46,34 +54,10 @@ export const ASK = 'opencode-plugin-bridge:hook';
 const MAX_CONTINUED = 8;
 /** What Claude Code gives all hooks together when a session ends. */
 const END_MS = 1500;
+/** The most that Codex CLI gives a hook then. */
+const CODEX_END_MS = 3000;
 const IDLE_MS = 60_000;
 const MAX_SUMMARY = 500;
-
-interface Running {
-    call: OwnCall;
-    /** The files that it changes, as they were. */
-    files: Map<string, Original>;
-    startedAt: number;
-}
-
-/** What the bridge remembers of a session while opencode runs. */
-interface State extends Session {
-    /** Set once the hooks for its start have run, or do. */
-    started?: Promise<void>;
-    /** Texts for the model, for its next step. */
-    notes: string[];
-    /** A hook wants the turn to end, for this reason. */
-    ending?: string;
-    /** The bridge has ended the turn, not the user. */
-    ended?: boolean;
-    /** How often hooks have made it go on in a row, and whether they have at all in this turn. */
-    continued: number;
-    isContinuing: boolean;
-    /** Calls since the model's last step, as PostToolBatch gets them. */
-    batch: object[];
-    running: Map<string, Running>;
-    idle?: NodeJS.Timeout;
-}
 
 /** Runs the hooks of plugins on the events of opencode. */
 export class HookMoments {
@@ -81,6 +65,7 @@ export class HookMoments {
     private readonly transcripts: Transcripts;
     private readonly calls: ToolCalls;
     private readonly judge: Judge;
+    private readonly codex: CodexMoments;
     private readonly hidden: HiddenAgents;
     /** Sessions of `agent` hooks. An event of one can still come when it is gone. */
     private readonly verifiers = new Set<string>();
@@ -96,6 +81,8 @@ export class HookMoments {
         private readonly plugins: () => BridgedPlugin[],
         /** Whether an agent has limits, also when its plugin is off. */
         isLimited: (agent: string) => boolean,
+        /** Whether the user wants to be asked before each call of a tool, whatever the rules allow. */
+        asks: (action: string) => boolean,
     ) {
         const { directory } = ctx.location;
         this.transcripts = new Transcripts(directory);
@@ -105,6 +92,7 @@ export class HookMoments {
             isLimited,
             () => this.hidden.userRules,
             () => this.hidden.close(),
+            asks,
         );
         this.hidden = new HiddenAgents(
             ctx,
@@ -117,6 +105,12 @@ export class HookMoments {
             prompt: (...run) => this.judge.prompt(...run),
             agent: (...run) => this.judge.agent(...run),
         });
+        this.codex = new CodexMoments(
+            this.engine,
+            directory,
+            (state, event, fields) => this.payload(state, event, fields),
+            (state) => this.modelOf(state),
+        );
         this.judge = new Judge(ctx, {
             ready: () => this.hidden.close(),
             messages: (id) => this.messages(id),
@@ -172,13 +166,14 @@ export class HookMoments {
     async stop(): Promise<void> {
         this.stopping.abort();
         const signal = AbortSignal.timeout(END_MS);
+        const longer = AbortSignal.timeout(CODEX_END_MS);
         const states = await Promise.all(
             [...this.states.values()].map((state) =>
                 state.catch(() => undefined),
             ),
         );
         await Promise.all(
-            states.map((state) => state && this.end(state, signal)),
+            states.map((state) => state && this.end(state, signal, longer)),
         );
         this.engine.stop();
         this.transcripts.remove();
@@ -391,6 +386,7 @@ export class HookMoments {
             ...(await this.beforeClaude(state, call, id)),
             ...(await this.beforeCopilot(state, call, id)),
         ];
+        await this.codex.before(state, call, id);
         if (codemode && remote) await this.beforeRemote(state, call, id);
         if (call.input !== event.input) event.input = call.input;
         if (asks.length) await this.ask(event, call, asks);
@@ -648,10 +644,10 @@ export class HookMoments {
             },
         );
         const refusal = outcomes.find(({ block }) => block !== undefined);
-        if (refusal)
-            refuse(
-                `Permission denied by a PermissionRequest hook: ${refusal.block}`,
-            );
+        const denial =
+            refusal?.block ?? (await this.codex.permission(state, call));
+        if (denial !== undefined)
+            refuse(`Permission denied by a PermissionRequest hook: ${denial}`);
     }
 
     /** opencode tells what will change before it does. */
@@ -690,6 +686,7 @@ export class HookMoments {
                 ...(await this.beforeClaude(state, call, id)),
                 ...(await this.beforeCopilot(state, call, id)),
             ];
+            await this.codex.before(state, call, id);
             if (record(call.input).url !== url)
                 throw new Error(
                     'A hook wants another address, which cannot be put in here. Use the tool webfetch.',
@@ -748,6 +745,15 @@ export class HookMoments {
         const duration = Date.now() - (running?.startedAt ?? Date.now());
         await this.afterClaude(state, event, call, duration, running?.files);
         await this.afterCopilot(state, event, call);
+        // Codex CLI has no hooks for a call that fails.
+        if (event.status !== 'completed') return;
+        const instead = await this.codex.after(
+            state,
+            call,
+            id,
+            record(event.result),
+        );
+        if (instead !== undefined) replace(event, instead);
     }
 
     private async afterClaude(
@@ -903,6 +909,10 @@ export class HookMoments {
             throw new Error(`A hook refused the prompt: ${why}`);
         };
         if (!state.parent) await this.start(state, text);
+        const denial = await this.codex.begin(state, () =>
+            this.sourceOf(state),
+        );
+        if (denial !== undefined) refuse(denial);
         if (!state.parent) {
             const { outcomes, ending } = await this.claude(
                 state,
@@ -926,6 +936,22 @@ export class HookMoments {
                 );
             if (typeof instead === 'string') event.prompt.text = instead;
         }
+        const refusal = await this.codex.prompt(state, event.prompt.text);
+        if (refusal !== undefined) refuse(refusal);
+    }
+
+    private async sourceOf({ id }: State): Promise<string> {
+        return (await this.messages(id)).length ? 'resume' : 'startup';
+    }
+
+    /** Before a session's first request, only opencode knows its model. Empty when that can't tell either. */
+    private async modelOf({ id, model }: State): Promise<string> {
+        if (model) return model.id;
+        const session = await this.ctx.session.get({ sessionID: id as never });
+        const chosen = session.model ?? (await agentOf(this.ctx, id))?.model;
+        if (chosen) return String(chosen.id);
+        const { data } = await this.ctx.model.default();
+        return String(data?.id ?? '');
     }
 
     /** Runs the hooks for the start of a session once: that of the user, or that of a subagent. */
@@ -997,8 +1023,14 @@ export class HookMoments {
         const state = await this.state(event.sessionID);
         clearTimeout(state.idle);
         await this.start(state);
+        // Usually, that was before the prompt. A session can also go on without one.
+        const refusal = await this.codex.begin(state, () =>
+            this.sourceOf(state),
+        );
+        const isRefused = refusal !== undefined;
+        if (isRefused) state.ending = refusal;
         if (!event.first) await this.batch(state);
-        if (state.ending !== undefined && !event.first)
+        if (state.ending !== undefined && (isRefused || !event.first))
             await this.interrupt(state);
         else
             event.messages.push(
@@ -1079,7 +1111,11 @@ export class HookMoments {
                     },
                 )),
             );
-        const reasons = others.flatMap(({ block }) => block ?? []);
+        const reasons = others.flatMap(({ block }) =>
+            block === undefined ? [] : [forModel(block)],
+        );
+        const more = await this.codex.stop(state, answer);
+        if (more !== undefined) reasons.push(more);
         if ((isEnding || !texts.length) && !reasons.length) {
             if (!parent) this.whenIdle(state);
             return;
@@ -1092,7 +1128,7 @@ export class HookMoments {
                 ...(isEnding
                     ? []
                     : texts.map((text) => reminder(forModel(text)))),
-                ...reasons.map(forModel),
+                ...reasons,
             ].join('\n\n'),
         });
     }
@@ -1174,11 +1210,25 @@ export class HookMoments {
             { name, subject: { name: trigger } },
             { copilot: { trigger, customInstructions: '' } },
         );
+        const denial = await this.codex.compact(state, name, trigger);
+        if (denial !== undefined)
+            throw new Error(`A hook stopped the compaction: ${denial}`);
     }
 
-    private async end(state: State, signal?: AbortSignal): Promise<void> {
+    private async end(
+        state: State,
+        signal?: AbortSignal,
+        longer?: AbortSignal,
+    ): Promise<void> {
         clearTimeout(state.idle);
         if (state.parent || !state.started) return;
+        await Promise.all([
+            this.endOthers(state, signal),
+            this.codex.end(state, longer),
+        ]);
+    }
+
+    private async endOthers(state: State, signal?: AbortSignal): Promise<void> {
         const name = 'SessionEnd';
         await this.claude(
             state,
@@ -1268,6 +1318,12 @@ export class HookMoments {
                     },
                 );
                 if (!state.parent) await this.announce(state, 'compact');
+                const ending =
+                    (await this.codex.compact(state, 'PostCompact', trigger)) ??
+                    (state.parent
+                        ? undefined
+                        : await this.codex.restart(state));
+                if (ending !== undefined) state.ending = ending;
                 return;
             }
             case 'session.execution.failed':
@@ -1310,20 +1366,12 @@ export class HookMoments {
                     { name: 'Interrupt' },
                     { source: 'user', reason: 'interrupted' },
                 );
+                await this.codex.interrupted(state);
         }
     }
 }
 
 const warn = (text: string) => console.warn(`opencode-plugin-bridge: ${text}`);
-
-const newState = (session: Session): State => ({
-    ...session,
-    notes: [],
-    continued: 0,
-    isContinuing: false,
-    batch: [],
-    running: new Map(),
-});
 
 /** Why hooks of Claude Code refuse, if one does. */
 const refusalOf = (outcomes: Outcome[]): string | undefined =>
@@ -1333,12 +1381,6 @@ const refusalOf = (outcomes: Outcome[]): string | undefined =>
 const questionOf = (reasons: string[]): string =>
     [...new Set(reasons.filter(Boolean))].join('\n') ||
     'A hook of a plugin wants you to decide.';
-
-const reminder = (text: string) =>
-    `<system-reminder>\n${text}\n</system-reminder>`;
-
-const noteOf = (name: string, context: string) =>
-    reminder(`${name} hook additional context: ${forModel(context)}`);
 
 const unusable = ({ hook, owner }: Outcome, why: string) =>
     `The ${hook.event} hook of ${owner.key} changed the input, but ${why}.`;

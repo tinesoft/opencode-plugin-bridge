@@ -3,6 +3,8 @@ import { chmodSync, existsSync, readFileSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { contentHash } from '../src/codex-content.ts';
+import { HASHES } from './codex-hashes.ts';
 import { FakeHome } from './fake-home.ts';
 
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
@@ -217,5 +219,59 @@ describe.skipIf(process.platform === 'win32')('install', () => {
         expect(status).toBe(1);
         expect(stderr).toContain('failed: Error: no such package');
         expect(stderr).not.toContain('y.js');
+    });
+});
+
+describe('the hooks of Codex CLI', () => {
+    /** One of each kind, with hashes that the real CLI gave (test/codex-hashes.ts). */
+    const command = '{"hooks":[{"type":"command","command":"echo"}]}';
+    const tool = '{"hooks":[{"type":"mcp_tool","server":"srv","tool":"echo"}]}';
+    let root: string;
+    beforeEach(() => {
+        root = home.codexPlugin('x');
+        home.write(
+            `${root}/hooks/hooks.json`,
+            `{"hooks":{"PreToolUse":[${command}],"PostCompact":[{"matcher":"manual",${tool.slice(1)}],"Stop":[{"matcher":"ignored",${command.slice(1)}]}}`,
+        );
+    });
+    const approve = async () => {
+        const content = await contentHash(home.at(root));
+        const approved = (key: string, hash = HASHES[key]) =>
+            `[hooks.state."x@m:hooks/hooks.json:${key}"]\ntrusted_hash = "${hash}"\ntrusted_content_hash = "${content}"\n`;
+        home.codex(
+            `[plugins."x@m"]\n${approved('pre_tool_use:0:0')}${approved('post_compact:0:0')}`,
+        );
+    };
+    const AGAIN =
+        'the plugin has changed since you approved it, so it counts as a hook that fails. Approve it again in Codex CLI, with /hooks';
+
+    it('names those that run, and those that are not approved', async () => {
+        await approve();
+        const { stdout } = cli(['list']);
+        expect(stdout).toContain('0 MCP servers, 2 hooks\n');
+        expect(stdout).toContain(
+            'hooks on PreToolUse, PostCompact (mcp_tool)\n',
+        );
+        expect(stdout).toContain(
+            '- hook Stop: not approved. Approve it in Codex CLI, with /hooks\n',
+        );
+        expect(stdout).toContain(
+            '! the PostCompact (mcp_tool) hook cannot run: MCP server "srv": no Codex CLI plugin that is on has such a server\n',
+        );
+    });
+
+    it('tells which count as failed since the plugin has changed', async () => {
+        await approve();
+        home.write(`${root}/new`, 'x');
+        const { stdout } = cli(['list']);
+        expect(stdout).toContain('0 hooks\n');
+        expect(stdout).not.toContain('hooks on');
+        expect(stdout).toContain(`! hook PreToolUse: ${AGAIN}\n`);
+        expect(stdout).toContain(`! hook PostCompact (mcp_tool): ${AGAIN}\n`);
+        const [plugin] = JSON.parse(cli(['list', '--json']).stdout).plugins;
+        expect(plugin.hooks).toEqual([
+            { event: 'PreToolUse', type: 'command', failing: AGAIN },
+            { event: 'PostCompact', type: 'mcp_tool', failing: AGAIN },
+        ]);
     });
 });

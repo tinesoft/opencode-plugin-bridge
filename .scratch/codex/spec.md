@@ -101,11 +101,15 @@ MCP servers
 Hooks
 
 - A hook runs only when the user trusted it in Codex CLI and neither its declaration nor the plugin's files have changed since (ADR 0009). The files are checked again each time a hook runs, as Codex CLI does.
+- A hook that was approved, and whose declaration or plugin has changed since, never runs and counts as one that fails, as in Codex CLI (decided by the maintainer). With `onFailure: "block"` it blocks the call until the user approves it again, and `list` says so. One that was never approved is simply not there.
 - A hook the user turned off stays off, trusted or not.
 - An approval from an older Codex CLI has no hash of the files. It counts only when the baseline that Codex CLI keeps for it matches. Without a baseline the hook is untrusted: the bridge doesn't create one.
 - Trust counts only for a plugin loaded from Codex CLI. The hooks of Claude Code's or Copilot CLI's copy run without it.
 - Codex CLI skips `prompt` and `agent` hooks. So does the bridge, with the reason in `list`.
 - A hook that fails does what it does in Codex CLI (ADR 0007).
+- An `mcp_tool` hook calls a server by the name in its plugin's file: its own plugin's, else that of another Codex CLI plugin, never one that the user or a repository gave opencode. Codex CLI never asks for such a call. The bridge does when the user set an approval for the server, for the hooks of every harness (decided by the maintainer).
+- All hooks of a moment run at once. The first refusal in the order of their declaration counts, and the last new input to arrive.
+- A hook can't allow what opencode's rules ask for or deny, as with the other harnesses.
 
 ## Testing Decisions
 

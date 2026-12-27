@@ -3,6 +3,7 @@ import { lstatSync, readdirSync, readFileSync, type Dirent } from 'node:fs';
 import path from 'node:path';
 import { Budget } from './budget.ts';
 import { readCodexSkill } from './codex-frontmatter.ts';
+import { readCodexHooks, type CodexHooks } from './codex-hooks.ts';
 import type { CodexServers } from './codex-servers.ts';
 import { otherParts } from './components.ts';
 import {
@@ -20,6 +21,8 @@ import type { Components, SkillDef, SkippedComponent } from './types.ts';
 export interface CodexPlugin extends Components {
     /** Its MCP servers, before they are made ready to start. */
     declared: CodexServers;
+    /** Its hooks, whether the user approved them or not. */
+    declaredHooks: CodexHooks;
 }
 
 const MANIFESTS = [
@@ -47,7 +50,8 @@ export function loadCodexPlugin(
     const budget = new Budget();
     const found = findManifest(root, budget);
     if (!found && !budget.refused) return undefined;
-    const { manifest, isStandard } = found ?? {
+    const { file, manifest, isStandard } = found ?? {
+        file: '',
         manifest: {} as Record<string, unknown>,
         isStandard: false,
     };
@@ -96,9 +100,17 @@ export function loadCodexPlugin(
     const has = (field: unknown, ...names: string[]) =>
         field !== undefined ||
         names.some((item) => isFile(path.join(root, item)));
+    const declaredHooks = readCodexHooks(
+        root,
+        { file, hooks, isStandard },
+        (value) => manifestPaths(root, value, 'hooks', issues),
+        issues,
+        budget,
+    );
     return {
         name,
         declared,
+        declaredHooks,
         skills: [...skills.values()],
         skippedSkills,
         commands: [],
@@ -120,9 +132,6 @@ export function loadCodexPlugin(
                 ? ['agents']
                 : []),
             ...(has(apps, '.app.json') ? ['apps'] : []),
-            ...((isStandard ? has(hooks) : has(hooks, 'hooks/hooks.json'))
-                ? ['hooks']
-                : []),
             ...otherParts(root, manifest),
         ],
         issues,
@@ -134,7 +143,9 @@ export function loadCodexPlugin(
 function findManifest(
     root: string,
     budget: Budget,
-): { manifest: Record<string, unknown>; isStandard: boolean } | undefined {
+):
+    | { file: string; manifest: Record<string, unknown>; isStandard: boolean }
+    | undefined {
     const kind = (name: string) => {
         const entry = lstatSync(path.join(root, name), {
             throwIfNoEntry: false,
@@ -144,11 +155,12 @@ function findManifest(
     try {
         const standard = kind('plugin.json');
         if (standard === 'other') return undefined;
-        const own = readObject(path.join(root, 'plugin.json'), budget);
+        const file = path.join(root, 'plugin.json');
+        const own = readObject(file, budget);
         const schema = asString(own?.$schema);
         if (own && schema?.startsWith(STANDARD))
             return schema === `${STANDARD}1.0.0/plugin.schema.json`
-                ? { manifest: own, isStandard: true }
+                ? { file, manifest: own, isStandard: true }
                 : undefined;
         for (const name of MANIFESTS) {
             const folder = path.join(root, path.dirname(name));
@@ -160,7 +172,13 @@ function findManifest(
                 found === 'file'
                     ? readObject(path.join(root, name), budget)
                     : undefined;
-            return manifest && { manifest, isStandard: false };
+            return (
+                manifest && {
+                    file: path.join(root, name),
+                    manifest,
+                    isStandard: false,
+                }
+            );
         }
     } catch {
         // No permission.

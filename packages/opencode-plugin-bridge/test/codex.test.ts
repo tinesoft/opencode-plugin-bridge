@@ -183,12 +183,10 @@ it('names what it does not carry over', () => {
     home.write(`${root}/agents/a.md`, 'x')
         .write(`${root}/.app.json`, {})
         .write(`${root}/.mcp.json`, {})
-        .write(`${root}/hooks/hooks.json`, {})
         .codex(X);
     expect(home.discover().plugins[0]?.notCarriedOver).toEqual([
         'agents',
         'apps',
-        'hooks',
     ]);
 });
 

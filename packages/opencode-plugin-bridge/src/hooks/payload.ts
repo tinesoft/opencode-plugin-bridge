@@ -20,6 +20,7 @@ export interface Session {
 /** The fields of a hook's input that only its event has. */
 export interface Fields {
     claude?: object;
+    codex?: object;
     /** Copilot CLI's, in its own spelling. */
     copilot?: object;
     /** The name of the tool that they are about, in Claude Code's spelling. */
@@ -60,6 +61,11 @@ const toPascal = (
 /** Copilot CLI speaks to these as to those in its own spelling. */
 const ONLY_CAMEL = ['PermissionRequest', 'SubagentStart', 'Notification'];
 
+/** Codex CLI's events whose input doesn't tell how permissions are handled. */
+const WITHOUT_MODE = ['PreCompact', 'PostCompact', 'SessionEnd'];
+/** Those whose input can tell the folders of the project. */
+const WITH_ROOTS = ['PreToolUse', 'PostToolUse', 'Stop', 'SubagentStop'];
+
 /** The input of the hooks of one moment, in the words of their harness. */
 export function payloadOf(
     { id, parent, root, agent = '', model, prompt, isVerifier }: Session,
@@ -71,7 +77,7 @@ export function payloadOf(
 ): Payload {
     const now = new Date();
     let written: Promise<string> | undefined;
-    return async ({ format, event: spelt }: HookDef) => {
+    return async ({ format, event: spelt, handler }: HookDef) => {
         if (format === 'claude') {
             written ??= transcript();
             return {
@@ -90,6 +96,26 @@ export function payloadOf(
                 ...fields.claude,
             };
         }
+        if (format === 'codex')
+            return {
+                session_id: root,
+                // One in Codex CLI's form doesn't exist here.
+                transcript_path: null,
+                cwd,
+                hook_event_name: event,
+                ...(event === 'SessionStart' || event === 'SessionEnd'
+                    ? {}
+                    : { turn_id: prompt ?? id }),
+                ...(WITHOUT_MODE.includes(event)
+                    ? {}
+                    : { permission_mode: 'default' }),
+                ...(parent ? { agent_id: id, agent_type: agent } : {}),
+                ...(handler.includeWorkspaceRoots === true &&
+                WITH_ROOTS.includes(event)
+                    ? { workspace_roots: [cwd] }
+                    : {}),
+                ...fields.codex,
+            };
         // The start and end of a subagent are events of the session above it.
         const isAbout = event === 'SubagentStart' || event === 'SubagentStop';
         const sessionId = isAbout ? (parent ?? id) : id;
