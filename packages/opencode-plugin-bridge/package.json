@@ -1,7 +1,7 @@
 {
   "name": "opencode-plugin-bridge",
   "version": "0.0.0",
-  "description": "Use the Claude Code and GitHub Copilot CLI plugins you already installed in opencode: skills, commands, agents, MCP servers and hooks, live, without copying anything",
+  "description": "Use your installed Claude Code and Copilot CLI plugins in opencode: skills 🧠, commands ⚡, agents 🤖, MCP servers 🔌 and hooks 🪝, with nothing to install twice.",
   "keywords": [
     "opencode",
     "opencode-plugin",
