@@ -245,6 +245,20 @@ function stopGroup(child: ChildProcess): void {
     }
 }
 
+/** Nothing listens there, so what a CLI sends anywhere but to this machine fails. */
+const NOWHERE = 'http://127.0.0.1:9';
+const OFFLINE = Object.fromEntries(
+    Object.entries({
+        HTTP_PROXY: NOWHERE,
+        HTTPS_PROXY: NOWHERE,
+        ALL_PROXY: NOWHERE,
+        NO_PROXY: '127.0.0.1,127.0.0.2,localhost,.localhost,::1',
+    }).flatMap(([name, value]) => [
+        [name, value],
+        [name.toLowerCase(), value],
+    ]),
+);
+
 /** A throwaway home where the real CLIs install plugins and a real opencode server runs. */
 export class Rig {
     readonly root = realpathSync(
@@ -271,6 +285,7 @@ export class Rig {
             DISABLE_AUTOUPDATER: '1',
             CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
             COPILOT_AUTO_UPDATE: 'false',
+            ...OFFLINE,
             ...extra,
         };
         for (const directory of [home, this.project])

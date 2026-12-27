@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, expect, it, vi } from 'vitest';
@@ -8,35 +8,33 @@ import { PACKAGE, Rig } from './rig.ts';
 
 const NAME = 'opencode-plugin-bridge';
 const rig = new Rig();
-let tarball: Buffer;
+/** The packed bridge and what it depends on, by name. */
+const packages = new Map<string, { manifest: object; tarball: Buffer }>();
 
-/** An npm registry that has the packed bridge, and sends every other request to npmjs.org. */
+/** An npm registry that has only these, so that nothing comes from the internet. */
 const registry = createServer((request, response) => {
-    if (request.url === '/bridge.tgz') return void response.end(tarball);
-    if (request.url !== `/${NAME}`)
-        return void response
-            .writeHead(302, {
-                location: `https://registry.npmjs.org${request.url}`,
-            })
-            .end();
-    const manifest = JSON.parse(
-        readFileSync(`${PACKAGE}/package.json`, 'utf8'),
-    );
-    const version = {
-        ...manifest,
-        version: '0.1.0',
-        devDependencies: undefined,
-        dist: {
-            tarball: `${address()}/bridge.tgz`,
-            integrity: `sha512-${createHash('sha512').update(tarball).digest('base64')}`,
-        },
-    };
+    const [, name = '', isTarball] =
+        /^\/([^/?]+)(\/-\/package\.tgz)?/.exec(request.url ?? '') ?? [];
+    const found = packages.get(name);
+    if (!found) return void response.writeHead(404).end('{}');
+    const { manifest, tarball } = found;
+    if (isTarball) return void response.end(tarball);
+    const { version } = manifest as { version: string };
     response.setHeader('content-type', 'application/json');
     response.end(
         JSON.stringify({
-            name: NAME,
-            'dist-tags': { latest: '0.1.0' },
-            versions: { '0.1.0': version },
+            name,
+            'dist-tags': { latest: version },
+            versions: {
+                [version]: {
+                    ...manifest,
+                    devDependencies: undefined,
+                    dist: {
+                        tarball: `${address()}/${name}/-/package.tgz`,
+                        integrity: `sha512-${createHash('sha512').update(tarball).digest('base64')}`,
+                    },
+                },
+            },
         }),
     );
 });
@@ -49,11 +47,27 @@ afterAll(() => {
 });
 
 it('loads by its npm name', async () => {
-    rig.write('packed/.keep', '');
-    const packed = `${rig.root}/packed`;
-    execFileSync('npm', ['pack', PACKAGE], { cwd: packed, stdio: 'ignore' });
-    const file = readdirSync(packed).find((name) => name.endsWith('.tgz'));
-    tarball = readFileSync(`${packed}/${file}`);
+    const own = JSON.parse(readFileSync(`${PACKAGE}/package.json`, 'utf8'));
+    for (const name of [NAME, ...Object.keys(own.dependencies)]) {
+        const folder =
+            name === NAME ? PACKAGE : `${PACKAGE}/node_modules/${name}`;
+        rig.write(`packed/${name}/.keep`, '');
+        const packed = `${rig.root}/packed/${name}`;
+        const options = ['pack', '--ignore-scripts', realpathSync(folder)];
+        execFileSync('npm', options, { cwd: packed, stdio: 'ignore' });
+        const file = readdirSync(packed).find((item) => item.endsWith('.tgz'));
+        const manifest = JSON.parse(
+            readFileSync(`${folder}/package.json`, 'utf8'),
+        );
+        packages.set(name, {
+            manifest: {
+                ...manifest,
+                // The one in the repository is no release yet.
+                version: name === NAME ? '0.1.0' : manifest.version,
+            },
+            tarball: readFileSync(`${packed}/${file}`),
+        });
+    }
     await new Promise<void>((resolve) =>
         registry.listen(0, '127.0.0.1', resolve),
     );
