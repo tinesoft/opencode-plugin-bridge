@@ -233,10 +233,11 @@ describe('the agents that work for hooks', () => {
                     );
                 return left.shift() ?? 'done';
             };
+            const before = await rig.busySince(session);
             await rig.api('POST', `/api/session/${session}/prompt`, {
                 text: 'OTHERTASK',
             });
-            await rig.untilIdle(session);
+            await rig.untilIdle(session, before);
             rig.model.script = own;
         }
         await waiting;

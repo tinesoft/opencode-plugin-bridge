@@ -608,10 +608,14 @@ describe.each(['user', 'repository'])(
                         ...(whose === 'user' ? mine : {}),
                     });
                     const call = code('return await tools.demo_srv.echo({})');
-                    await vi.waitFor(async () =>
-                        expect(
-                            JSON.stringify(await rig.api('GET', '/api/mcp')),
-                        ).toContain('connected'),
+                    await vi.waitFor(
+                        async () =>
+                            expect(
+                                JSON.stringify(
+                                    await rig.api('GET', '/api/mcp'),
+                                ),
+                            ).toContain('connected'),
+                        { timeout: 15_000, interval: 200 },
                     );
                     // The agent may use it, as its list says.
                     const id = await rig.newSession('demo:look');

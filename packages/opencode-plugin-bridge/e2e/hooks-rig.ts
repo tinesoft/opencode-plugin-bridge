@@ -59,12 +59,13 @@ export class HookRig extends Rig {
         extra: NodeJS.ProcessEnv = {},
     ) {
         super({ COPILOT_HOOK_ALLOW_LOCALHOST: '1', ...extra });
+        const records = this.records.replaceAll('\\', '/');
         this.write(
             'record.sh',
             `#!/bin/sh
 # record.sh NAME [OUTPUT] [CODE]: keeps what a hook is given, and answers.
-mkdir -p "${this.records}"
-file="${this.records}/$(date +%s%N)-$1-$$"
+mkdir -p "${records}"
+file="${records}/$(date +%s%N)-$1-$$"
 cat > "$file.part"; env > "$file.env"; mv "$file.part" "$file.in"
 [ -n "$2" ] && printf '%s' "$2"
 exit "\${3:-0}"
@@ -78,7 +79,7 @@ exit "\${3:-0}"
             typeof answer === 'object'
                 ? JSON.stringify(answer)
                 : (answer ?? '');
-        return `sh ${this.root}/record.sh ${name} '${text}' ${code}`;
+        return `sh ${this.root.replaceAll('\\', '/')}/record.sh ${name} '${text}' ${code}`;
     }
 
     get key(): string {
@@ -228,17 +229,29 @@ exit "\${3:-0}"
 
     async goOn(id: string, ...steps: Step[]): Promise<Session> {
         const end = this.begin(steps);
+        const before = await this.busySince(id);
         await this.api('POST', `/api/session/${id}/prompt`, { text: 'hi' });
-        await this.untilIdle(id);
+        await this.untilIdle(id, before);
         return end();
     }
 
-    async untilIdle(id: string): Promise<void> {
+    private times = async (id: string) =>
+        (
+            await this.api<{ time: { busy?: number; idle?: number } }>(
+                'GET',
+                `/api/session/${id}`,
+            )
+        ).time;
+
+    /** When the last turn of a session began. */
+    busySince = async (id: string): Promise<number> =>
+        (await this.times(id)).busy ?? 0;
+
+    /** Waits for the end of a turn that began after `before`: a prompt is taken before its turn begins. */
+    async untilIdle(id: string, before = 0): Promise<void> {
         for (;;) {
-            const { time } = await this.api<{
-                time: { busy?: number; idle?: number };
-            }>('GET', `/api/session/${id}`);
-            if (time.busy && time.idle && time.idle >= time.busy) return;
+            const { busy = 0, idle = 0 } = await this.times(id);
+            if (busy > before && idle >= busy) return;
             await new Promise((resolve) => setTimeout(resolve, 30));
         }
     }

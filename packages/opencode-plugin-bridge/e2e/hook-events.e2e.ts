@@ -432,6 +432,12 @@ describe('hooks of Copilot CLI', () => {
             [{ status: 400 }],
             [{ status: 400 }],
         );
+        // The turn doesn't wait for them.
+        await vi.waitFor(
+            () => expect(rig.inputs()).toHaveLength(names.length),
+            5000,
+        );
+        own.inputs = rig.inputs();
         // What the error says differs, and so do its trace and the session.
         const fields = ({ inputs }: Session, name: string) =>
             Object.keys(inputs.find((item) => item.name === name)?.input ?? {});
@@ -870,8 +876,9 @@ describe('hooks in opencode', () => {
             ),
         );
         await expect(rig.inOpencode('done')).rejects.toThrow('500');
-        await vi.waitFor(() =>
-            expect(rig.log).toContain('a hook refused the prompt'),
+        await vi.waitFor(
+            () => expect(rig.log).toContain('a hook refused the prompt'),
+            5000,
         );
         await set(
             on(
@@ -880,8 +887,9 @@ describe('hooks in opencode', () => {
             ),
         );
         await rig.inOpencode(shell());
-        await vi.waitFor(() =>
-            expect(rig.log).toContain('a hook ended the turn: ENDS ***'),
+        await vi.waitFor(
+            () => expect(rig.log).toContain('a hook ended the turn: ENDS ***'),
+            5000,
         );
         expect(rig.log).not.toContain(SECRET);
     });
