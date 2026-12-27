@@ -7,6 +7,18 @@ import { HookMoments } from '../src/hooks/moments.ts';
 import type { BridgedPlugin, McpServerDef } from '../src/types.ts';
 import { FakeHome } from './fake-home.ts';
 
+/** How long each hash of a plugin's files takes, and how many there were. */
+const hashing = vi.hoisted(() => ({ ms: 0, count: 0 }));
+vi.mock('../src/codex-content.ts', async (load) => {
+    const real = await load<typeof import('../src/codex-content.ts')>();
+    const slow: typeof real.contentHash = async (...given) => {
+        hashing.count++;
+        await new Promise((resolve) => setTimeout(resolve, hashing.ms));
+        return real.contentHash(...given);
+    };
+    return { contentHash: slow };
+});
+
 // A store that changes while a hook is about to run, and hooks that run at once. The rest is in `e2e/`.
 
 type Event = Record<string, unknown>;
@@ -21,6 +33,7 @@ beforeEach(() => {
     home = new FakeHome();
     root = home.codexPlugin('x');
     warnings = [];
+    hashing.ms = 0;
     stop = () => Promise.resolve();
     vi.spyOn(console, 'warn').mockImplementation((text: string) => {
         warnings.push(text);
@@ -207,6 +220,22 @@ it('runs an approved hook, which can refuse a call', async () => {
     );
 });
 
+it('gives a hook no credential that Codex CLI keeps to itself', async () => {
+    vi.stubEnv('NODE_REPL_AUTH_TOKEN', 'one');
+    vi.stubEnv('codex_guardian_decisions_api_key', 'two');
+    vi.stubEnv('KEPT', 'three');
+    const { shell } = await start({
+        PreToolUse: [{ command: 'env >&2; exit 2' }],
+    });
+    const { message } = await shell().then(
+        () => new Error('not refused'),
+        (error: Error) => error,
+    );
+    vi.unstubAllEnvs();
+    expect(message).toContain('KEPT=three');
+    expect(message).not.toMatch(/AUTH_TOKEN|guardian/);
+});
+
 it('counts a hook whose approval has ended as one that fails', async () => {
     const guard = { command: 'echo no >&2; exit 2' };
     const { shell } = await start({ PreToolUse: [guard] });
@@ -314,12 +343,41 @@ it('takes the input of the hook that ends last', async () => {
     expect(Date.now() - startedAt).toBeLessThan(1500);
 });
 
-it('counts the check as part of the time of a hook', async () => {
+it('ends a hook after its time', async () => {
     const { shell } = await start({
         PreToolUse: [{ command: 'sleep 5', timeout: 1, ...STRICT }],
     });
     await expect(shell()).rejects.toThrow(BLOCKED);
     expect(warnings.join()).toContain('hook timed out after 1s');
+});
+
+it.each([
+    ['command', { command: 'sleep 0.3; echo no >&2; exit 2' }],
+    [
+        'mcp_tool',
+        { ...TOOL, input: { answer: '{"decision":"block","reason":"no"}' } },
+    ],
+])(
+    'does not take the time to check the files from a %s hook',
+    async (_type, hook) => {
+        const { shell } = await start(
+            { PreToolUse: [{ ...hook, timeout: 1 }] },
+            { effect: 'allow' },
+        );
+        hashing.ms = 1200;
+        await expect(shell()).rejects.toThrow(/hook: no$/);
+    },
+);
+
+it('checks the files once for hooks that start together', async () => {
+    const hooks = Array.from({ length: 8 }, () => ({ command: 'true' }));
+    const { shell } = await start({ PreToolUse: hooks });
+    hashing.count = 0;
+    await shell();
+    expect(hashing.count).toBe(1);
+    // Never one from before.
+    await shell();
+    expect(hashing.count).toBe(2);
 });
 
 it('refuses a prompt for the start of a session once, as Codex CLI does', async () => {

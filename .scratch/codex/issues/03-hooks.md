@@ -72,8 +72,13 @@ Not seen yet: a hook running in a real session. That needs the stub model to spe
 - Hooks can make the model go on 8 times in a row, as for the other harnesses. Codex CLI has no limit.
 - When both names of the feature switch disagree, hooks are off. `hooks = true` in `requirements.toml` doesn't lift the user's `false`, which it does in Codex CLI.
 
+- Of every combination of what Codex CLI can save of an approval, the outcome was recorded (`test/codex-approvals.txt`). The bridge differs in one: an old approval without a baseline.
+- The time that the check of the files takes isn't the hook's own, unlike in Codex CLI: the bridge must not let a call through more often than that does. Hooks that start together share one hash.
+- A waiting `async` hook, or one whose input is still being made, never starts once its plugin, its own entry or the bridge is off, for any harness.
+
 ### Known limits
 
+- A file name that isn't UTF-8 makes every hook of its plugin fail. Codex CLI runs them.
 - Only observed on Linux. macOS and Windows rest on the source: which shell runs a command, and `commandWindows`.
 - `transcript_path` is always null, `permission_mode` always `default`, `systemMessage` isn't shown, and a `PermissionRequest` hook gets neither `description` nor `sandbox_permissions`.
 - A hook that vanished from the declaration after its approval is absent after the next discovery, as in a new session of Codex CLI.

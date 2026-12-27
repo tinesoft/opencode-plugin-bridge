@@ -112,8 +112,8 @@ export interface HookApproval {
     folder: string;
     /** The hash of the plugin's files. */
     content: string;
-    /** The hook itself is another than the approved one. */
-    isChanged: boolean;
+    /** Why it fails whatever the files are: it is another hook than the approved one, or that can't be told. */
+    failure?: string;
 }
 
 export interface HookDef {

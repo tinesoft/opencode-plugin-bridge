@@ -360,11 +360,11 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
   They end when you disable the plugin, except for a program that detaches itself from its process group. Set
   `"hooks": false` to run none.
 - **A hook of a Codex CLI plugin runs only when you trusted it there.** Codex CLI has you approve each hook, and so
-  records what it and its plugin were like. The bridge compares both before every run. A hook you never approved is left
-  out. One whose plugin has changed since doesn't run either, and counts as a hook that failed: if it is made to block
-  then (`onFailure: "block"`), it blocks until you approve it again. `list` names both. The bridge can't approve
-  anything, nor can a repository. When Claude Code or Copilot CLI has the same plugin, that copy is loaded, and
-  its hooks run **without** this trust.
+  records what it and its plugin were like. The bridge compares both before every run. A hook you never approved is
+  left out. One whose plugin has changed since, or whose approval can't be read, doesn't run either, and counts as a
+  hook that failed: if it is made to block then (`onFailure: "block"`), it blocks until you approve it again. `list`
+  names both. The bridge can't approve anything, nor can a repository. When Claude Code or Copilot CLI has the same
+  plugin, that copy is loaded, and its hooks run **without** this trust.
 - An `agent` hook works under your rules and the limits of the agent it checks. It has no tools to edit files,
   start agents or ask you, and doesn't get a project's `AGENTS.md`, `instructions` or list of skills. **It does
   have the shell**, to run tests for example, when those rules and limits allow it, and a shell command can

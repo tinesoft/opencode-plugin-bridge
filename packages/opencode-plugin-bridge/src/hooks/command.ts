@@ -1,5 +1,6 @@
 import { accessSync, constants, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { withoutPrivate } from '../codex-private.ts';
 import { approvedRoot } from '../codex-trust.ts';
 import { isFile, readText } from '../files.ts';
 import { asString } from '../frontmatter.ts';
@@ -57,8 +58,9 @@ export async function runCommand(
 }
 
 /**
- * Runs a `command` hook of Codex CLI, once it is sure that the user's approval still holds. The time that this
- * takes is the hook's, as it is there.
+ * Runs a `command` hook of Codex CLI, once it is sure that the user's approval still holds. In Codex CLI
+ * that takes from the hook's own time. The bridge is slower at it, so the hook gets all of its time here: a guard must
+ * not let a call through for the time that its check took.
  */
 async function runApproved(
     processes: Processes,
@@ -67,18 +69,15 @@ async function runApproved(
     input: object,
     { env, projectDir, signal, timeoutMs = 0 }: Surroundings,
 ): Promise<Answer> {
-    const startedAt = Date.now();
     const text = JSON.stringify(input);
     const file = userShell(env);
-    const timeout = AbortSignal.timeout(waitable(timeoutMs));
     let root: string | undefined;
     try {
-        root = await approvedRootOf(hook, AbortSignal.any([signal, timeout]));
+        root = await approvedRootOf(hook, signal, timeoutMs);
     } catch (error) {
         if (signal.aborted) return {};
         return codexAnswer(hook, {
             error: error instanceof Error ? error.message : String(error),
-            timedOut: timeout.aborted,
         });
     }
     // The plugin is gone, and its hooks with it.
@@ -88,18 +87,30 @@ async function runApproved(
         ...codexLaunch({ ...owner, root }, hook, { env, projectDir, file }),
         input: text,
         signal,
-        timeoutMs: Math.max(1, timeoutMs - (Date.now() - startedAt)),
+        timeoutMs,
     });
     return signal.aborted ? {} : codexAnswer(hook, ending);
 }
 
+/** What the check of a plugin's files may take at least, however little time a hook has itself. */
+const CHECK_MS = 60_000;
+
 /** The folder that a hook of Codex CLI may run from now. */
-export function approvedRootOf(
+export async function approvedRootOf(
     { approval }: HookDef,
     signal: AbortSignal,
+    timeoutMs = 0,
 ): Promise<string | undefined> {
     if (!approval) throw new Error('the user has not approved it');
-    return approvedRoot(approval, signal);
+    const limit = AbortSignal.timeout(waitable(Math.max(CHECK_MS, timeoutMs)));
+    try {
+        return await approvedRoot(approval, AbortSignal.any([signal, limit]));
+    } catch (error) {
+        if (!limit.aborted) throw error;
+        throw new Error('the check of its files took too long', {
+            cause: error,
+        });
+    }
 }
 
 /** The same key can be in both stores. */
@@ -212,7 +223,7 @@ function codexLaunch(
     );
     return {
         cwd: projectDir,
-        env: { ...env, ...paths },
+        env: { ...withoutPrivate(env), ...paths },
         ...(process.platform === 'win32'
             ? powershell(command)
             : { file, args: ['-lc', command] }),

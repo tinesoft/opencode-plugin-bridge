@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { isPrivate, withoutPrivate } from './codex-private.ts';
 import { isServerSetting, type ServerSetting } from './codex-config.ts';
 import { contains, destination, isDirectory, record } from './files.ts';
 import { asString, isRecord } from './frontmatter.ts';
@@ -492,15 +493,6 @@ const CERTIFICATES = new Set(
         ' ',
     ),
 );
-/** Never handed on, not even when a server names them. */
-const PRIVATE =
-    /^(?:CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN|NODE_REPL_AUTH_TOKEN|CODEX_GUARDIAN_DECISIONS_API_KEY|OPENAI_(?:FEDERATION_RULE_ID|IDENTITY_TOKEN_FILE|IDENTITY_TOKEN_SOURCE|SPIFFE_AUDIENCE|SPIFFE_ID|WORKLOAD_IDENTITY_CONTEXT))$/i;
-
-const withoutPrivate = (env: Record<string, string>) =>
-    Object.fromEntries(
-        Object.entries(env).filter(([name]) => !PRIVATE.test(name)),
-    );
-
 /** Starts a server with the variables that Codex CLI gives it: opencode would hand on all of its own. */
 function withCodexVariables(
     command: string,
@@ -510,7 +502,7 @@ function withCodexVariables(
 ): { command: string[]; environment: Record<string, string> } {
     const env = withoutPrivate(given);
     const named = variables.filter(
-        (name) => !PRIVATE.test(name) && !Object.hasOwn(env, name),
+        (name) => !isPrivate(name) && !Object.hasOwn(env, name),
     );
     const odd = named.find((name) => !isInheritable(name));
     if (odd !== undefined)
@@ -553,7 +545,7 @@ function emptied(
             named.has(upper) ||
             INHERITED_ON_WINDOWS.has(upper) ||
             isCertificate;
-        if (!isGiven || PRIVATE.test(name)) others[name] = '';
+        if (!isGiven || isPrivate(name)) others[name] = '';
         else if (isCertificate && !path.isAbsolute(value))
             others[name] = path.resolve(value);
     }

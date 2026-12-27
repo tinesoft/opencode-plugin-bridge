@@ -41,6 +41,8 @@ In `packages/opencode-plugin-bridge/src`:
 | `codex-matcher.ts`                   | What a matcher of a Codex CLI hook covers                                           |
 | `codex-policy.ts`                    | Which marketplaces Codex CLI's managed requirements allow                           |
 | `codex-servers.ts`                   | Make the MCP servers of a Codex CLI plugin ready to start, by Codex CLI's rules     |
+| `codex-private.ts`                   | The variables that Codex CLI hands on to no program                                 |
+| `codex-text.ts`                      | A text without the space around it, as Codex CLI sees that                          |
 | `codex-trust.ts`                     | Whether the user's approval of a hook in Codex CLI holds, also right before it runs |
 | `codex-version.ts`                   | The version of a plugin that Codex CLI uses                                         |
 | `launch.ts`                          | Starts a server with some variables only, decided when it starts                    |

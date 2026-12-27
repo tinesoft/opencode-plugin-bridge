@@ -4,7 +4,7 @@ import type { Plugin } from '@opencode/plugin';
 import { isRecord } from '../frontmatter.ts';
 import { ownServer, toolPrefix } from '../mcp.ts';
 import { effectOf } from '../agents.ts';
-import { aborted, timeoutSignal } from '../time.ts';
+import { aborted, Countdown } from '../time.ts';
 import type { BridgedPlugin, Rule } from '../types.ts';
 import { claudeReply, type Reply } from './answers.ts';
 import { codexAnswer } from './codex-answers.ts';
@@ -139,8 +139,8 @@ export class ToolCalls {
     readonly run: Runner = async (owner, hook, input, surroundings) => {
         const { signal, timeoutMs, moment } = surroundings;
         const { handler } = hook;
-        const timeout = timeoutSignal(timeoutMs);
-        const both = AbortSignal.any([signal, ...(timeout ? [timeout] : [])]);
+        const time = new Countdown(timeoutMs);
+        const both = AbortSignal.any([signal, time.signal]);
         const id = `hook_${randomUUID()}`;
         const isCodex = hook.format === 'codex';
         let reply: Reply;
@@ -159,8 +159,9 @@ export class ToolCalls {
                     ...(isCodex
                         ? {
                               isGone: async () =>
-                                  (await approvedRootOf(hook, both)) ===
-                                  undefined,
+                                  (await time.without(() =>
+                                      approvedRootOf(hook, signal, timeoutMs),
+                                  )) === undefined,
                           }
                         : {}),
                 },
@@ -172,9 +173,10 @@ export class ToolCalls {
         } catch (error) {
             reply = {
                 error: error instanceof Error ? error.message : String(error),
-                timedOut: timeout?.aborted === true,
+                timedOut: time.signal.aborted,
             };
         } finally {
+            time.stop();
             this.calls.delete(id);
         }
         if (signal.aborted) return {};

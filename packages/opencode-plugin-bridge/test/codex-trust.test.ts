@@ -41,7 +41,7 @@ const check = (isChanged = false) =>
         key: 'k',
         folder: home.at(folder),
         content: HASH,
-        isChanged,
+        ...(isChanged ? { failure: ended } : {}),
     });
 const ended = 'plugin contents changed; hook approval required';
 

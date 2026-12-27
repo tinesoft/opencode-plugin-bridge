@@ -16,3 +16,44 @@ export const aborted = (signal: AbortSignal) =>
         if (signal.aborted) end();
         else signal.addEventListener('abort', end, { once: true });
     });
+
+/** A time limit that can stand still. */
+export class Countdown {
+    private readonly controller = new AbortController();
+    readonly signal: AbortSignal = this.controller.signal;
+    private startedAt = 0;
+    private timer?: NodeJS.Timeout;
+
+    private left: number | undefined;
+
+    constructor(ms: number | undefined) {
+        this.left = ms;
+        this.start();
+    }
+
+    private start(): void {
+        if (this.left === undefined) return;
+        this.startedAt = Date.now();
+        this.timer = setTimeout(
+            () => this.controller.abort(),
+            waitable(this.left),
+        );
+        this.timer.unref();
+    }
+
+    stop(): void {
+        clearTimeout(this.timer);
+    }
+
+    /** Does something that doesn't count. */
+    async without<Value>(run: () => Promise<Value>): Promise<Value> {
+        this.stop();
+        if (this.left !== undefined)
+            this.left = Math.max(1, this.left - (Date.now() - this.startedAt));
+        try {
+            return await run();
+        } finally {
+            if (!this.signal.aborted) this.start();
+        }
+    }
+}

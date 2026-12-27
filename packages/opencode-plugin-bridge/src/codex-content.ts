@@ -25,7 +25,7 @@ const LEFT_OUT = /^(?:__pycache__|\.venv)$|\.(?:pyc|egg-info)$/;
  */
 export async function contentHash(
     root: string,
-    signal?: AbortSignal,
+    signal?: Pick<AbortSignal, 'throwIfAborted'>,
     limits = LIMITS,
 ): Promise<string> {
     const hash = createHash('sha256').update('codex-plugin-bundle-v1');

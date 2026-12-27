@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest';
+import { setImmediate as turn } from 'node:timers/promises';
+import { describe, expect, it } from 'vitest';
 import { Engine, type Runner } from '../src/hooks/engine.ts';
 import type { BridgedPlugin, HookDef, HookType } from '../src/types.ts';
 
@@ -72,4 +73,132 @@ it('does the same for a type that it cannot run', async () => {
     const claude = await run({ format: 'claude', handler }, none);
     expect(claude.block).toContain('blocking because onFailure');
     expect((await run({ format: 'camel' }, none)).block).toBeDefined();
+});
+
+describe('a hook that has yet to start', () => {
+    type Harness = BridgedPlugin['harness'];
+    /** A plugin with hooks that go on until they are told to end. */
+    const setUp = (harness: Harness, count: number) => {
+        const started: string[] = [];
+        const ends: (() => void)[] = [];
+        const make = (names: string[]): BridgedPlugin => {
+            const hooks = names.map((name) => ({
+                event: 'PreToolUse',
+                moment: 'PreToolUse',
+                type: 'command',
+                format: harness === 'copilot' ? 'camel' : harness,
+                directory: '/p',
+                handler: { command: name, async: harness === 'codex' },
+                ...(harness === 'codex' ? { approval: { key: name } } : {}),
+            }));
+            const fields = { harness, key: 'p@m', hooks, secrets: {} };
+            return { ...fields, userConfig: {} } as unknown as BridgedPlugin;
+        };
+        const names = Array.from({ length: count }, (_, index) => `h${index}`);
+        let plugins = [make(names)];
+        const command: Runner = (_, { handler }, __, { signal }) => {
+            started.push(String(handler.command));
+            return new Promise((resolve) => {
+                ends.push(() => resolve({}));
+                signal.addEventListener('abort', () => resolve({}));
+            });
+        };
+        const engine = new Engine(
+            () => plugins,
+            '/project',
+            {},
+            () => undefined,
+            { command },
+        );
+        /** What the bridge does once it has read the stores again. */
+        const refresh = (next: BridgedPlugin[]) => {
+            plugins = next;
+            engine.keepOnly(next);
+        };
+        const settle = async () => {
+            for (let index = 0; index < 5; index++) await turn();
+        };
+        const finish = async () => {
+            ends.splice(0).forEach((end) => end());
+            await settle();
+        };
+        return { engine, started, names, make, refresh, settle, finish };
+    };
+    const moment = { name: 'PreToolUse', sessionID: 's' };
+
+    it('waits for one of eight places', async () => {
+        const { engine, started, names, settle, finish } = setUp('codex', 10);
+        await engine.codex(moment, () => ({}));
+        await settle();
+        expect(started).toEqual(names.slice(0, 8));
+        await finish();
+        expect(started).toEqual(names);
+        engine.stop();
+    });
+
+    type Rig = ReturnType<typeof setUp>;
+    const WAYS: [string, (rig: Rig) => void][] = [
+        ['its plugin is off', ({ refresh }) => refresh([])],
+        ['hooks are off', ({ refresh, make }) => refresh([make([])])],
+        [
+            'its plugin was off for a while',
+            ({ refresh, make, names }) => {
+                refresh([]);
+                refresh([make(names)]);
+            },
+        ],
+        ['the engine has stopped', ({ engine }) => engine.stop()],
+    ];
+    it.each<[string, (rig: Rig) => void]>([
+        ...WAYS,
+        [
+            'its own entry is off',
+            ({ refresh, make, names }) => refresh([make(names.slice(0, 8))]),
+        ],
+    ])('never does for Codex CLI once %s', async (_way, change) => {
+        const rig = setUp('codex', 10);
+        await rig.engine.codex(moment, () => ({}));
+        await rig.settle();
+        change(rig);
+        await rig.finish();
+        expect(rig.started).toEqual(rig.names.slice(0, 8));
+        rig.engine.stop();
+    });
+
+    it.each(WAYS)(
+        'never does for Copilot CLI once %s',
+        async (_way, change) => {
+            const rig = setUp('copilot', 2);
+            const all = rig.engine.copilot(
+                () => moment,
+                () => ({}),
+            );
+            await rig.settle();
+            change(rig);
+            await rig.finish();
+            await all;
+            expect(rig.started).toEqual(['h0']);
+            rig.engine.stop();
+        },
+    );
+
+    it.each(['claude', 'copilot', 'codex'] as const)(
+        'never does for %s when that happens while its input is made',
+        async (harness) => {
+            for (const [, change] of WAYS) {
+                const rig = setUp(harness, 1);
+                const payload = async () => {
+                    await turn();
+                    change(rig);
+                    return {};
+                };
+                if (harness === 'copilot')
+                    await rig.engine.copilot(() => moment, payload);
+                else await rig.engine[harness](moment, payload);
+                await rig.settle();
+                expect(rig.started).toEqual([]);
+                rig.engine.stop();
+            }
+        },
+    );
 });

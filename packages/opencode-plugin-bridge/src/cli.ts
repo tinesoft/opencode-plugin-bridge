@@ -119,7 +119,13 @@ function withoutServer(
         );
         if (id === server) {
             if (isThere) return `it is "plugin:${id}" to a hook`;
-            return configured.includes(id)
+            // It has the name that opencode knows it under.
+            const isTheirs = plugins.some(
+                (plugin) =>
+                    plugin.harness !== 'claude' &&
+                    plugin.mcpServers.some((item) => item.id === id),
+            );
+            return configured.includes(id) || isTheirs
                 ? undefined
                 : 'it is not in your opencode config';
         }
@@ -269,10 +275,14 @@ async function list(directory: string, asJson: boolean): Promise<void> {
         );
     const yours = limited(result, hasAgent);
     const failing = new Map<HookDef, string>();
-    for (const hook of result.plugins.flatMap(({ hooks }) => hooks)) {
-        const reason = await failingBecause(hook);
-        if (reason !== undefined) failing.set(hook, reason);
-    }
+    // Those of one plugin together: then its files are read once.
+    for (const { hooks } of result.plugins)
+        await Promise.all(
+            hooks.map(async (hook) => {
+                const reason = await failingBecause(hook);
+                if (reason !== undefined) failing.set(hook, reason);
+            }),
+        );
     if (asJson) {
         const plugins = result.plugins.map((plugin) => ({
             ...plugin,

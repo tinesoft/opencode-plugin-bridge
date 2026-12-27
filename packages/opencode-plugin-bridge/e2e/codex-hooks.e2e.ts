@@ -1,11 +1,14 @@
 import {
     appendFileSync,
     existsSync,
+    mkdirSync,
     readFileSync,
     rmSync,
     writeFileSync,
 } from 'node:fs';
+import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { baselineOf } from '../src/codex-trust.ts';
 import { DECLARATIONS, HOOKS_FILE } from '../test/codex-declarations.ts';
 import { HASHES } from '../test/codex-hashes.ts';
 import { CodexRig, say } from './codex-rig.ts';
@@ -53,7 +56,11 @@ const tool = (more: object = {}) => ({
     ...more,
 });
 
-const rig = new CodexRig();
+const rig = new CodexRig({
+    NODE_REPL_AUTH_TOKEN: 'private',
+    CODEX_GUARDIAN_DECISIONS_API_KEY: 'private',
+    KEPT: 'kept',
+});
 beforeAll(async () => {
     await rig.install({});
     await rig.startOpencode();
@@ -148,6 +155,83 @@ describe('the trust in a hook', () => {
             '- hook PreToolUse: not approved. Approve it in Codex CLI, with /hooks\n',
         );
     });
+
+    it.each<[string, (config: string) => string, string | undefined]>([
+        [
+            'an old one of another hook',
+            (config) =>
+                config
+                    .replace(/^trusted_content_hash.*\n/gm, '')
+                    .replace(/^trusted_hash.*$/gm, 'trusted_hash = "sha256:0"'),
+            undefined,
+        ],
+        [
+            'an old one with an empty baseline',
+            (config) => config.replace(/^trusted_content_hash.*\n/gm, ''),
+            '',
+        ],
+        [
+            'one with an empty hash of the files',
+            (config) =>
+                config.replace(
+                    /^trusted_content_hash.*$/gm,
+                    'trusted_content_hash = ""',
+                ),
+            undefined,
+        ],
+        ['a good one with a baseline that is no text', (config) => config, 'x'],
+    ])('counts as a failed hook with %s', async (_what, change, baseline) => {
+        rig.setHooks(hook('PreToolUse', `touch ${rig.root}/ran`, BLOCK));
+        await rig.approve();
+        writeFileSync(rig.config, change(readFileSync(rig.config, 'utf8')));
+        const file = baselineOf(rig.config, 'demo@market');
+        rmSync(path.dirname(file), { recursive: true, force: true });
+        if (baseline !== undefined) {
+            mkdirSync(path.dirname(file));
+            writeFileSync(file, baseline && Buffer.from([255]));
+        }
+        await rig.reload();
+        const own = await rig.inOpencode(ours());
+        const cli = await rig.inCli(theirs());
+        for (const { results } of [own, cli])
+            expect(results.join()).toContain(FAILED);
+        expect(rig.ran('ran')).toBe(false);
+        rmSync(path.dirname(file), { recursive: true, force: true });
+    });
+
+    it.each(['the plugin', 'opencode'])(
+        'starts no waiting hook once %s is off',
+        async (what) => {
+            const log = `${rig.root}/started`;
+            rmSync(log, { force: true });
+            const slow = run(`echo x >> ${log}; sleep 3`, { async: true });
+            await put({
+                PostToolUse: [
+                    { hooks: Array.from({ length: 10 }, () => slow) },
+                ],
+            });
+            await rig.inOpencode(ours());
+            const count = () =>
+                existsSync(log) ? readFileSync(log, 'utf8').length / 2 : 0;
+            await vi.waitFor(() => expect(count()).toBe(8), 5000);
+            if (what === 'opencode') rig.stopOpencode();
+            else {
+                const config = readFileSync(rig.config, 'utf8');
+                const [head = '', rest = ''] = config.split(
+                    '[plugins."demo@market"]\n',
+                );
+                writeFileSync(
+                    rig.config,
+                    `${head}[plugins."demo@market"]\n${rest.replace('enabled = true', 'enabled = false')}`,
+                );
+                await rig.reload();
+                writeFileSync(rig.config, config);
+            }
+            await new Promise((resolve) => setTimeout(resolve, 4000));
+            expect(count()).toBe(8);
+            if (what === 'opencode') await rig.startOpencode();
+        },
+    );
 
     it('follows an approval of an older Codex CLI once that has its baseline', async () => {
         rig.setHooks(hook('PreToolUse', `touch ${rig.root}/ran`));
@@ -290,6 +374,8 @@ describe('hooks of Codex CLI', () => {
             ])
                 expect(env).toContain(variable);
             expect(env.join()).not.toContain('CLAUDE_PROJECT_DIR');
+            expect(env).toContain('KEPT=kept');
+            expect(env.join()).not.toContain('=private');
             expect(readFileSync(`${rig.root}/text`, 'utf8').trim()).toBe(
                 `${rig.store}|${data}|${rig.project}`,
             );

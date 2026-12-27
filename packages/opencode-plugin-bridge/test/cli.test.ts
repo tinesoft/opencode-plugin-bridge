@@ -1,8 +1,17 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, readFileSync, symlinkSync } from 'node:fs';
+import {
+    chmodSync,
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    rmdirSync,
+    symlinkSync,
+    writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { baselineOf } from '../src/codex-trust.ts';
 import { contentHash } from '../src/codex-content.ts';
 import { HASHES } from './codex-hashes.ts';
 import { FakeHome } from './fake-home.ts';
@@ -273,5 +282,42 @@ describe('the hooks of Codex CLI', () => {
             { event: 'PreToolUse', type: 'command', failing: AGAIN },
             { event: 'PostCompact', type: 'mcp_tool', failing: AGAIN },
         ]);
+    });
+
+    it('tells when a file of Codex CLI for an approval is of no use', async () => {
+        await approve();
+        const config = home.at('home/.codex/config.toml');
+        const baseline = baselineOf(config, 'x@m');
+        const text = readFileSync(config, 'utf8');
+        const old = text.replace(/^trusted_content_hash.*\n/gm, '');
+        home.codex(old);
+        mkdirSync(baseline, { recursive: true });
+        expect(cli(['list']).stdout).toContain(
+            `! hook PreToolUse: it counts as a hook that fails: Codex CLI's record of the approval cannot be read: ${baseline}\n`,
+        );
+        rmdirSync(baseline);
+        writeFileSync(baseline, '');
+        expect(cli(['list']).stdout).toContain(
+            "! hook PreToolUse: Codex CLI's record of the approval holds no hash of the plugin's files, so it counts as a hook that fails. Approve it again in Codex CLI, with /hooks\n",
+        );
+    });
+
+    it('knows that a hook of Claude Code can call a server of Codex CLI', () => {
+        home.write(`${root}/.mcp.json`, {
+            mcpServers: { srv: { command: 'x' } },
+        }).codex('[plugins."x@m"]\n');
+        const hook = (server: string) => ({
+            hooks: [{ type: 'mcp_tool', server, tool: 'echo' }],
+        });
+        home.write('store/c/hooks/hooks.json', {
+            hooks: { PreToolUse: [hook('x:srv'), hook('x:nope')] },
+        }).claude(
+            { 'c@m': [{ scope: 'user', installPath: home.at('store/c') }] },
+            { 'c@m': true },
+        );
+        const { stdout } = cli(['list']);
+        expect(stdout).toContain('c@m (claude)');
+        expect(stdout).toContain('MCP server "x:nope": it is not in your');
+        expect(stdout).not.toContain('"x:srv"');
     });
 });

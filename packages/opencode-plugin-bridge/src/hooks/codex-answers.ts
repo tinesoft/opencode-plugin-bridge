@@ -1,3 +1,4 @@
+import { trimmed } from '../codex-text.ts';
 import { isRecord } from '../frontmatter.ts';
 import type { HookDef } from '../types.ts';
 import type { Answer, Reply } from './answers.ts';
@@ -147,7 +148,7 @@ export function codexAnswer(
     if (timedOut)
         return failed(`hook timed out after ${String(handler.timeout)}s`);
     if (error !== undefined) return failed(error);
-    const errors = stderr.trim();
+    const errors = trimmed(stderr);
     if (code === 2 && REFUSES[moment] && !isFree)
         return errors
             ? { block: errors }
@@ -159,7 +160,7 @@ export function codexAnswer(
             (moment.endsWith('Compact') && errors) ||
                 `hook exited with code ${code}`,
         );
-    const text = stdout.trim();
+    const text = trimmed(stdout);
     if (!text || moment === 'SessionEnd') return {};
     const limit = Number(handler.additionalContextLimit ?? DEFAULT_LIMIT);
     try {
@@ -232,7 +233,7 @@ function answerOf(event: string, said: Fields): Answer {
     const context = contextOf(said);
     /** The reason of a refusal, without which it is none. */
     const refusal = () => {
-        if (!reason?.trim())
+        if (reason === undefined || !trimmed(reason))
             throw new Failed(
                 `${event} hook returned decision:block without a non-empty reason`,
             );
@@ -252,7 +253,7 @@ function answerOf(event: string, said: Fields): Answer {
             if (isStopped)
                 return {
                     block:
-                        reason?.trim() ||
+                        trimmed(reason ?? '') ||
                         (stopReason ?? 'PostToolUse hook stopped execution'),
                     ...(said.suppressOutput === true || isSet(output)
                         ? {}
@@ -275,7 +276,7 @@ function answerOf(event: string, said: Fields): Answer {
         case 'Stop':
         case 'SubagentStop':
             if (isStopped) return { end: stopReason ?? '' };
-            return isRefused ? { block: refusal().trim() } : {};
+            return isRefused ? { block: trimmed(refusal()) } : {};
         case 'SubagentStart':
             return { context };
         default:
@@ -301,7 +302,8 @@ function preToolUse(said: Fields): Answer {
         const reason = textOf(said.reason);
         refuse(event, { 'decision:approve': said.decision === 'approve' });
         if (said.decision === 'block') {
-            if (reason?.trim()) return { block: reason.trim() };
+            const why = trimmed(reason ?? '');
+            if (why) return { block: why };
             throw fail('decision:block without a non-empty reason');
         }
         if (reason !== undefined) throw fail('reason without decision');
@@ -316,7 +318,7 @@ function preToolUse(said: Fields): Answer {
     if (choice === 'allow') return { input };
     if (choice !== 'deny')
         throw fail('permissionDecisionReason without permissionDecision');
-    const reason = textOf(why)?.trim();
+    const reason = trimmed(textOf(why) ?? '');
     if (reason) return { block: reason };
     throw fail(
         'permissionDecision:deny without a non-empty permissionDecisionReason',
@@ -338,7 +340,7 @@ function permission(said: Fields): Answer {
     return behavior === 'deny'
         ? {
               block:
-                  textOf(message)?.trim() ||
+                  trimmed(textOf(message) ?? '') ||
                   'PermissionRequest hook denied approval',
           }
         : {};

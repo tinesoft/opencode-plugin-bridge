@@ -92,6 +92,7 @@ export class Engine {
     /** The `async` hooks of Codex CLI that run now. */
     private readonly background = new Set<Promise<void>>();
     private readonly runners: Partial<Record<HookType, Runner>>;
+    private isStopped = false;
 
     constructor(
         private readonly plugins: () => BridgedPlugin[],
@@ -196,12 +197,22 @@ export class Engine {
         let input: Outcome | undefined;
         const outcomes = await Promise.all(
             this.matching('codex', moment).map(async ({ owner, hook }) => {
+                const { signal } = this.controllerOf(owner);
                 const run = () => this.run(owner, hook, moment, payload);
+                const isOn = () =>
+                    !signal.aborted &&
+                    this.matching('codex', moment).some(
+                        (now) =>
+                            ownerOf(now.owner) === ownerOf(owner) &&
+                            now.hook.approval?.key === hook.approval?.key,
+                    );
                 if (
                     hook.handler.async === true &&
                     moment.name !== 'SessionEnd'
                 ) {
-                    void this.inTurn(run).then(later);
+                    void this.inTurn(run, isOn).then(
+                        (outcome) => outcome && later(outcome),
+                    );
                     return [];
                 }
                 const outcome = await run();
@@ -212,10 +223,17 @@ export class Engine {
         return { outcomes: outcomes.flat(), ...(input ? { input } : {}) };
     }
 
-    /** Runs what goes on by itself, not too much of it at once. */
-    private async inTurn<T>(run: () => Promise<T>): Promise<T> {
+    /**
+     * Runs what goes on by itself, not too much of it at once. What has waited may have been turned off since. The end of
+     * the others is what gives it a place then, so it has to look.
+     */
+    private async inTurn<T>(
+        run: () => Promise<T>,
+        isOn: () => boolean,
+    ): Promise<T | undefined> {
         while (this.background.size >= MAX_ASYNC)
             await Promise.race(this.background);
+        if (!isOn()) return undefined;
         const running = run();
         const done = running.then(() => undefined);
         this.background.add(done);
@@ -232,9 +250,14 @@ export class Engine {
         payload: Payload,
         next: (outcome: Outcome) => boolean = () => true,
     ): Promise<void> {
-        for (const { owner, hook } of this.matching('copilot', moment())) {
-            // It was turned off while an earlier one ran.
-            if (!running(this.plugins()).has(ownerOf(owner))) continue;
+        const found = this.matching('copilot', moment()).map((item) => ({
+            ...item,
+            signal: this.controllerOf(item.owner).signal,
+        }));
+        for (const { owner, hook, signal } of found) {
+            // It was turned off while an earlier one ran, if only for a while.
+            if (signal.aborted || !running(this.plugins()).has(ownerOf(owner)))
+                continue;
             if (!next(await this.run(owner, hook, moment(), payload))) return;
         }
     }
@@ -250,9 +273,20 @@ export class Engine {
             }
     }
 
+    /** For good: no hook starts any more. */
     stop(): void {
+        this.isStopped = true;
         this.keepOnly([]);
         this.processes.stop();
+    }
+
+    /** Ends the hooks of a plugin once it is turned off. One that is on again gets another. */
+    private controllerOf(owner: BridgedPlugin): AbortController {
+        const id = ownerOf(owner);
+        const controller = this.running.get(id) ?? new AbortController();
+        if (this.isStopped) controller.abort();
+        else this.running.set(id, controller);
+        return controller;
     }
 
     /** Runs one hook. It never throws: when it can't run, its harness says what that means (ADR 0007). */
@@ -262,9 +296,7 @@ export class Engine {
         moment: Moment,
         payload: Payload,
     ): Promise<Outcome> {
-        const id = ownerOf(owner);
-        const controller = this.running.get(id) ?? new AbortController();
-        this.running.set(id, controller);
+        const controller = this.controllerOf(owner);
         const run = this.runners[hook.type];
         const label = labelOf(hook);
         const failed = (why: string) =>
@@ -273,18 +305,26 @@ export class Engine {
         const isFree = hook.format === 'claude' && hook.handler.async === true;
         let answer: Answer;
         try {
-            answer = run
-                ? await run(owner, hook, await payload(hook), {
-                      env: this.env,
-                      projectDir: this.projectDir,
-                      sessionID: moment.sessionID,
-                      signal: moment.signal
-                          ? AbortSignal.any([controller.signal, moment.signal])
-                          : controller.signal,
-                      ...(isFree ? {} : { timeoutMs: timeoutOf(hook) * 1000 }),
-                      moment,
-                  })
-                : failed('the bridge cannot run this type');
+            const input = await payload(hook);
+            answer = controller.signal.aborted
+                ? {}
+                : run
+                  ? await run(owner, hook, input, {
+                        env: this.env,
+                        projectDir: this.projectDir,
+                        sessionID: moment.sessionID,
+                        signal: moment.signal
+                            ? AbortSignal.any([
+                                  controller.signal,
+                                  moment.signal,
+                              ])
+                            : controller.signal,
+                        ...(isFree
+                            ? {}
+                            : { timeoutMs: timeoutOf(hook) * 1000 }),
+                        moment,
+                    })
+                  : failed('the bridge cannot run this type');
         } catch (error) {
             answer = controller.signal.aborted
                 ? {}

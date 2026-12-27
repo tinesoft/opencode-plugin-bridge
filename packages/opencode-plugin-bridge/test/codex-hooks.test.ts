@@ -1,6 +1,17 @@
 import { createHash } from 'node:crypto';
-import { readdirSync } from 'node:fs';
+import {
+    chmodSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    symlinkSync,
+    writeFileSync,
+} from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { contentHash } from '../src/codex-content.ts';
+import { approvedRoot, baselineOf } from '../src/codex-trust.ts';
 import { DECLARATIONS, HOOKS_FILE } from './codex-declarations.ts';
 import { HASHES } from './codex-hashes.ts';
 import { FakeHome } from './fake-home.ts';
@@ -47,7 +58,7 @@ it('has the hash of Codex CLI for each hook that is approved', () => {
     const { hooks, skippedHooks, issues } = found();
     expect({ skippedHooks, issues }).toEqual({ skippedHooks: [], issues: [] });
     expect(hooks).toHaveLength(Object.keys(HASHES).length);
-    expect(hooks.filter(({ approval }) => approval?.isChanged)).toEqual([]);
+    expect(hooks.filter(({ approval }) => approval?.failure)).toEqual([]);
     expect(new Set(hooks.map(({ event }) => event))).toEqual(
         new Set(Object.keys(DECLARATIONS)),
     );
@@ -78,10 +89,9 @@ it('keeps a hook that has changed since, so that it can count as a failed one', 
         key: `${PLACE}:${FIRST}`,
         folder: home.at('home/.codex/plugins/cache/m/x'),
         content: 'sha256:c',
-        isChanged: false,
     });
     expect(echo(approved(FIRST, 'sha256:0'))).toMatchObject({
-        isChanged: true,
+        failure: 'plugin contents changed; hook approval required',
     });
 });
 
@@ -113,6 +123,85 @@ it('needs the baseline of Codex CLI for an approval without a hash of the files'
     expect(readdirSync(`${store}/.hook-trust`)).toEqual([name]);
     // One that was approved again doesn't need it.
     expect(echo(approved(FIRST))).toMatchObject({ content: 'sha256:c' });
+});
+
+it('does with every state of an approval what Codex CLI does', async () => {
+    home.write(`${root}/hooks/hooks.json`, ECHO);
+    const files = await contentHash(home.at(root));
+    const hash = HASHES[FIRST] ?? '';
+    const values = { good: hash, empty: '', other: 'sha256:0' };
+    const hashes = { ...values, joined: `${hash}/${files}` };
+    const contents = { ...values, good: files };
+    const baseline = baselineOf(home.at('home/.codex/config.toml'), 'x@m');
+    const put: Record<string, () => unknown> = {
+        missing: () => undefined,
+        good: () => home.write(baselineFile, files),
+        other: () => home.write(baselineFile, 'sha256:0'),
+        empty: () => home.write(baselineFile, ''),
+        folder: () => mkdirSync(baseline, { recursive: true }),
+        bytes: () => writeFileSync(baseline, Buffer.from([255])),
+        unreadable: () => {
+            home.write(baselineFile, files);
+            chmodSync(baseline, 0);
+        },
+        dangling: () => symlinkSync('/nope/x', baseline),
+    };
+    const baselineFile = `home/.codex/.hook-trust/${path.basename(baseline)}`;
+    const table = readFileSync(
+        new URL('codex-approvals.txt', import.meta.url),
+        'utf8',
+    )
+        .trim()
+        .split('\n')
+        .filter((line) => !line.startsWith('#'));
+    const own: string[] = [];
+    for (const row of table) {
+        const [first = '', second = '', third = ''] = row.split(' ');
+        // Root can read any file.
+        if (third === 'unreadable' && process.getuid?.() === 0) {
+            own.push(row);
+            continue;
+        }
+        const folder = path.dirname(baseline);
+        rmSync(folder, { recursive: true, force: true });
+        mkdirSync(folder, { recursive: true });
+        put[third]?.();
+        home.codex(
+            X +
+                state(`${PLACE}:${FIRST}`, {
+                    ...(first === 'none'
+                        ? {}
+                        : { trusted_hash: hashes[first as 'good'] }),
+                    ...(second === 'none'
+                        ? {}
+                        : { trusted_content_hash: contents[second as 'good'] }),
+                }),
+        );
+        const approval = found().hooks[0]?.approval;
+        const now =
+            approval &&
+            (await approvedRoot(approval).then(
+                () => 'runs',
+                () => 'fails',
+            ));
+        own.push([first, second, third, now ?? 'absent'].join(' '));
+    }
+    expect(table.length).toBeGreaterThan(90);
+    // Codex CLI makes the missing baseline itself, and then trusts the files as they are. The bridge can't.
+    const made = 'good none missing';
+    expect(table).toContain(`${made} runs`);
+    expect(own).toEqual(
+        table.map((row) => (row === `${made} runs` ? `${made} absent` : row)),
+    );
+});
+
+it('takes as space around a key what Codex CLI does', () => {
+    const key = `${PLACE}:${FIRST}`;
+    const hashes = { trusted_hash: HASHES[FIRST], trusted_content_hash: 'c' };
+    expect(echo(state(`\u0085\u00a0${key}\u3000`, hashes))).toMatchObject({
+        content: 'c',
+    });
+    expect(echo(state(`${key}\ufeff`, hashes))).toMatch(/^not approved/);
 });
 
 it.each(['project/.codex', 'managed'])(
@@ -152,7 +241,7 @@ it('lets the hooks run where the switches say so', () => {
         .write('managed/managed_config.toml', 'allow_managed_hooks_only = true')
         .write('project/.codex/config.toml', 'allow_managed_hooks_only = true');
     const on = '[features]\nhooks = true\n';
-    expect(echo(on + approved(FIRST))).toMatchObject({ isChanged: false });
+    expect(echo(on + approved(FIRST))).toMatchObject({ content: 'sha256:c' });
     expect(echo(`[features]\ncodex_hooks = false\n${approved(FIRST)}`)).toBe(
         OFF,
     );
@@ -211,6 +300,15 @@ it('never takes a number for another one', () => {
     expect(input('9007199254740993')).toMatch(/JavaScript cannot hold/);
     expect(input('1e999')).toMatch(/JavaScript cannot hold/);
     expect(input('0.10')).toMatch(/^not approved/);
+    // Codex CLI takes nothing of a file with one of these, but does with a larger one.
+    const refused = ['9223372036854775808', '18446744073709551615'];
+    for (const number of refused) {
+        expect(input(number)).toBeUndefined();
+        expect(found().issues.join()).toContain('Codex CLI does not take');
+    }
+    for (const number of ['9223372036854775807', '-9223372036854775809'])
+        expect(input(number)).toMatch(/JavaScript cannot hold/);
+    expect(input('18446744073709551616')).toMatch(/^not approved/);
 });
 
 const places = (manifest: object) => {

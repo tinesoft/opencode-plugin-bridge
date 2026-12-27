@@ -1,3 +1,4 @@
+import { trimmed } from './codex-text.ts';
 import { existsSync } from 'node:fs';
 import { parse } from 'smol-toml';
 import { isOversized, readText, record } from './files.ts';
@@ -231,7 +232,7 @@ function readStates(states: Record<string, unknown>): Map<string, HookState> {
     const result = new Map<string, HookState>();
     for (const [name, state] of Object.entries(states))
         if (isHookState(state)) {
-            const key = name.trim();
+            const key = trimmed(name);
             result.set(key, { ...result.get(key), ...state });
         }
     return result;

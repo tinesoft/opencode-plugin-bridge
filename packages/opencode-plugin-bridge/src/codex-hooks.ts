@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { Budget } from './budget.ts';
 import { codexMatcher } from './codex-matcher.ts';
+import { trimmed } from './codex-text.ts';
 import { contains, isFile, readText } from './files.ts';
 import { isRecord } from './frontmatter.ts';
 import type { HookDef } from './types.ts';
@@ -185,13 +186,21 @@ const SHARED = {
     includeWorkspaceRoots: orMissing(isBoolean),
     additionalContextLimit: orNone(isCount),
 };
-/** Codex CLI passes an input through TOML, which has no `null` and no integer over 64 bits. */
+/**
+ * Codex CLI passes an input through TOML, which has no `null`, and no integer that needs all 64 bits for its
+ * size. One that needs more it takes, as a text.
+ */
+const isTooLarge = ({ source = '' }: Num) =>
+    /^\d+$/.test(source) &&
+    BigInt(source) >= 2n ** 63n &&
+    BigInt(source) < 2n ** 64n;
 const isInput = (value: unknown): boolean =>
     value !== null &&
-    (value instanceof Num ||
-        (Array.isArray(value)
-            ? value.every(isInput)
-            : !isRecord(value) || Object.values(value).every(isInput)));
+    (value instanceof Num
+        ? !isTooLarge(value)
+        : Array.isArray(value)
+          ? value.every(isInput)
+          : !isRecord(value) || Object.values(value).every(isInput));
 
 function isHandler(value: unknown): value is Fields {
     if (!isRecord(value)) return false;
@@ -347,7 +356,7 @@ function whyNot(
     const { command, server, tool, onFailure, async: isAsync } = handler;
     if (
         [command, server, tool].some(
-            (text) => isText(text) && !String(text).trim(),
+            (text) => isText(text) && !trimmed(String(text)),
         )
     )
         return 'it names nothing to run';

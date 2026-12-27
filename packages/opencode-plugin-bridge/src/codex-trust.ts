@@ -1,13 +1,18 @@
 import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { setImmediate as turn } from 'node:timers/promises';
 import type { HookState } from './codex-config.ts';
 import { contentHash } from './codex-content.ts';
 import type { CodexHook } from './codex-hooks.ts';
 import { versionInUse } from './codex-version.ts';
-import { readText } from './files.ts';
+import { aborted } from './time.ts';
 import type { HookApproval, HookDef, SkippedComponent } from './types.ts';
 
+/** What Codex CLI says of a hook whose approval has ended. */
+const ENDED = 'plugin contents changed; hook approval required';
 const APPROVE = 'Approve it in Codex CLI, with /hooks';
+const UNREADABLE = "Codex CLI's record of the approval cannot be read";
 
 /**
  * Sorts the hooks of a plugin by what the user said of them in Codex CLI. One that was approved and has
@@ -39,27 +44,35 @@ export function settleHooks(
             trusted_hash: approved,
             trusted_content_hash: files,
         } = states.get(own) ?? {};
+        const isKnown = hash !== undefined && approved !== undefined;
+        const isChanged = isKnown && hash !== approved;
+        const old = isKnown && !isChanged ? readBaseline(baseline) : undefined;
         // The bridge writes no baseline, unlike Codex CLI. So a missing one approves nothing.
-        const content = files ?? (approved && readText(baseline));
+        const content = files ?? old ?? undefined;
+        const failure = isChanged
+            ? ENDED
+            : old === null
+              ? `${UNREADABLE}: ${baseline}`
+              : undefined;
         const why =
             reason ??
             (enabled === false
                 ? 'disabled in Codex CLI'
                 : approved === undefined
                   ? `not approved. ${APPROVE}`
-                  : !content
-                    ? `it was approved by an older Codex CLI, which kept no hash of the plugin's files. ${APPROVE}`
-                    : hash === undefined
-                      ? 'the bridge cannot tell whether it is the approved one'
+                  : hash === undefined
+                    ? 'the bridge cannot tell whether it is the approved one'
+                    : failure === undefined && content === undefined
+                      ? `it was approved by an older Codex CLI, which kept no hash of the plugin's files. ${APPROVE}`
                       : undefined);
-        if (why === undefined && approved !== undefined && content)
+        if (why === undefined)
             hooks.push({
                 ...hook,
                 approval: {
                     key: own,
                     folder,
-                    content,
-                    isChanged: hash !== approved,
+                    content: content ?? '',
+                    ...(failure === undefined ? {} : { failure }),
                 },
             });
         else {
@@ -85,8 +98,66 @@ export function baselineOf(config: string, key: string): string {
     return path.join(path.dirname(config), '.hook-trust', hash.digest('hex'));
 }
 
-/** What Codex CLI says of a hook whose approval has ended. */
-const ENDED = 'plugin contents changed; hook approval required';
+/** More than any hash. */
+const MAX_BASELINE = 4096;
+
+/**
+ * What a baseline says. Undefined when there is none, and `null` when it can't be read. Then Codex CLI has the hook
+ * fail, whatever else it knows of the approval.
+ */
+function readBaseline(file: string): string | null | undefined {
+    try {
+        lstatSync(file);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+            return undefined;
+        return null;
+    }
+    try {
+        const { size } = statSync(file);
+        // Only a plain file ends for sure.
+        if (!statSync(file).isFile() || size > MAX_BASELINE) return null;
+        return new TextDecoder('utf-8', {
+            fatal: true,
+            ignoreBOM: true,
+        }).decode(readFileSync(file));
+    } catch {
+        return null;
+    }
+}
+
+/** The checks that are about to begin, by folder. */
+const starting = new Map<
+    string,
+    { signals: (AbortSignal | undefined)[]; result: Promise<string> }
+>();
+
+/**
+ * The hash of a plugin's files, read once for all hooks that ask in the same turn. No file is read before the last
+ * of them has asked, so what a hook gets is never older than its own check would be. Several at once would take
+ * longer, each from its first file to its end.
+ */
+async function hashNow(root: string, signal?: AbortSignal): Promise<string> {
+    let check = starting.get(root);
+    if (!check) {
+        const signals: (AbortSignal | undefined)[] = [];
+        const throwIfAborted = () => {
+            // It goes on for as long as one of them waits.
+            if (signals.every((item) => item?.aborted))
+                throw new Error('no hook waits for the check any more');
+        };
+        const result = turn().then(() => {
+            starting.delete(root);
+            return contentHash(root, { throwIfAborted });
+        });
+        check = { signals, result };
+        starting.set(root, check);
+    }
+    check.signals.push(signal);
+    return signal
+        ? Promise.race([check.result, aborted(signal)])
+        : check.result;
+}
 
 /**
  * The folder to run an approved hook from: that of the version in use now, which can be another than at the
@@ -94,14 +165,14 @@ const ENDED = 'plugin contents changed; hook approval required';
  * checked. Nothing may come between this and the start of the hook.
  */
 export async function approvedRoot(
-    { folder, content, isChanged }: HookApproval,
+    { folder, content, failure }: HookApproval,
     signal?: AbortSignal,
 ): Promise<string | undefined> {
     const version = versionInUse(folder);
     if (version === undefined) return undefined;
     const root = path.join(folder, version);
-    if (isChanged || (await contentHash(root, signal)) !== content)
-        throw new Error(ENDED);
+    if (failure !== undefined) throw new Error(failure);
+    if ((await hashNow(root, signal)) !== content) throw new Error(ENDED);
     return root;
 }
 
@@ -118,8 +189,11 @@ export async function failingBecause({
         return undefined;
     } catch (error) {
         const why = error instanceof Error ? error.message : String(error);
-        return why === ENDED
-            ? `the plugin has changed since you approved it, so it counts as a hook that fails. ${APPROVE.replace('it', 'it again')}`
-            : `it counts as a hook that fails: ${why}`;
+        if (why !== ENDED) return `it counts as a hook that fails: ${why}`;
+        const cause =
+            approval.failure === undefined && !approval.content
+                ? "Codex CLI's record of the approval holds no hash of the plugin's files"
+                : 'the plugin has changed since you approved it';
+        return `${cause}, so it counts as a hook that fails. ${APPROVE.replace('it', 'it again')}`;
     }
 }
