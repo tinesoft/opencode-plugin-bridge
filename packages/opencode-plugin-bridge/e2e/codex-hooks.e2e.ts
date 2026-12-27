@@ -527,15 +527,28 @@ describe('hooks of Codex CLI', () => {
                     input: { message: 'SUBTASK' },
                 },
             ],
-            theirs('sleep 2'),
+            // Codex CLI ends with the turn, so that has to outlast the subagent: ten seconds at most.
+            theirs(
+                `for i in $(seq 100); do ls '${rig.records}' | grep -q 'SubagentStop.*in$' && break; sleep 0.1; done`,
+            ),
         );
-        const own = await rig.inOpencode(
+        const ended = await rig.inOpencode(
             call('subagent', {
                 agent: 'general',
                 description: 'd',
                 prompt: 'SUBTASK',
             }),
         );
+        // It runs in the background, so the turn that started it can end first.
+        await vi.waitFor(
+            () =>
+                expect(
+                    rig.inputs().map(({ name }) => name),
+                    'the hooks that ran in opencode',
+                ).toContain('SubagentStop'),
+            20_000,
+        );
+        const own = { ...ended, inputs: rig.inputs() };
         for (const session of [cli, own]) {
             // There can be one more turn, once the model is told that the subagent has ended.
             const seen = names(session).sort();

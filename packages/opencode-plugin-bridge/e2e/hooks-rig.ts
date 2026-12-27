@@ -52,7 +52,7 @@ export class HookRig extends Rig {
     /** Answers the model that a hook asks. */
     check?: (request: ModelRequest) => Step;
     protected changes = 0;
-    protected readonly records = path.join(this.root, 'records');
+    readonly records = path.join(this.root, 'records');
 
     constructor(
         readonly harness: Cli,
