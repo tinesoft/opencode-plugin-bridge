@@ -67,6 +67,7 @@ class Host {
             },
             skill: this.none,
             command: this.none,
+            model: this.none,
             mcp: {
                 transform: (run: (editor: object) => void) => {
                     run({ list: () => [], set: () => undefined });

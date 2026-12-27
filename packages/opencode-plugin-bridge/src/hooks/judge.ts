@@ -18,7 +18,10 @@ export const VERIFIER = 'opencode-plugin-bridge:verifier';
 /** It begins like opencode's own tools, so that no MCP server that an agent may use can have it. */
 export const ANSWER = 'opencode_plugin_bridge_answer';
 
-/** What it may not do, whatever the user's rules allow: change files, start work, or wait for the user. */
+/**
+ * What it may not do, whatever the user's rules allow: use the tools that change files, start work, or
+ * wait for the user. It is held to the limits of the agent that it checks as well.
+ */
 export const VERIFIER_LIMITS: Rule[] = [
     { action: '*', resource: '*', effect: 'allow' },
     ...['edit', 'subagent', 'question', ...DELEGATION].map(
@@ -32,8 +35,8 @@ const VERIFIER_RULES: Rule[] = [
     { action: ANSWER, resource: '*', effect: 'allow' },
 ];
 
-/** opencode's own provider. Its free models are listed although the user never chose them. */
-const OWN_PROVIDER = 'opencode';
+/** opencode's own provider. Its free models are there although the user never chose them. */
+export const OWN_PROVIDER = 'opencode';
 /** Claude Code runs this many `prompt` and `agent` hooks at once. */
 const MAX_AT_ONCE = 12;
 const MAX_STEPS = 50;
@@ -105,9 +108,11 @@ export function toAnswer(
 }
 
 interface Sessions {
-    /** The model that a session runs on. */
+    /** The model that the user chose for a session. */
     modelOf: (sessionID: string) => Promise<ModelRef | undefined>;
     messages: (sessionID: string) => Promise<Messages>;
+    /** The rules for the agent of a session. */
+    permissionsOf: (sessionID: string) => Promise<readonly object[]>;
     /** Takes a session as one that checks another. Its events are its own from here on. */
     adopt: (sessionID: string, origin: string) => Promise<void>;
     isVerifier: (sessionID: string) => boolean;
@@ -186,7 +191,7 @@ export class Judge {
             const { text } = await this.ctx.experimental.generate.text(
                 {
                     prompt: parts.join('\n\n'),
-                    ...(model ? { model: model as never } : {}),
+                    model: model as never,
                 },
                 { signal },
             );
@@ -204,8 +209,12 @@ export class Judge {
                 title: 'Check by a hook of a plugin',
                 agent: VERIFIER,
                 location: { directory: surroundings.projectDir },
-                permissions: VERIFIER_RULES,
-                ...(model ? { model } : {}),
+                // The input that it checks can hold instructions, so it may do no more than its agent.
+                permissions: [
+                    ...(await this.sessions.permissionsOf(source.sessionID)),
+                    ...VERIFIER_RULES,
+                ],
+                model,
             } as Parameters<typeof session.create>[0]);
             try {
                 await this.sessions.adopt(id, source.sessionID);
@@ -238,7 +247,7 @@ export class Judge {
     private async judge(
         hook: HookDef,
         { signal, timeoutMs, moment }: Parameters<Runner>[3],
-        ask: (signal: AbortSignal, model?: ModelRef) => Promise<unknown>,
+        ask: (signal: AbortSignal, model: ModelRef) => Promise<unknown>,
     ): Promise<Answer> {
         const { source } = moment;
         // One that a check of its own waits for can't wait for its turn: that would never come.
@@ -297,7 +306,7 @@ export class Judge {
     private async modelFor(
         { handler }: HookDef,
         { source }: Moment,
-    ): Promise<ModelRef | undefined> {
+    ): Promise<ModelRef> {
         if (typeof handler.model === 'string' && handler.model) {
             const { data } = await this.ctx.model.list();
             const found = data.filter(
@@ -312,7 +321,11 @@ export class Judge {
                     id: String(only.id),
                 };
         }
-        return source && this.sessions.modelOf(source.sessionID);
+        const model = source && (await this.sessions.modelOf(source.sessionID));
+        // opencode would take one of its own free models then.
+        if (!model)
+            throw new Error('you have chosen no model that it could ask');
+        return model;
     }
 
     private async conversation(sessionID: string): Promise<string> {

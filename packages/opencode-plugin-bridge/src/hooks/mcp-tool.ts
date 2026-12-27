@@ -9,6 +9,9 @@ import { labelOf } from './command.ts';
 import type { Runner } from './engine.ts';
 import { textIn } from './tools.ts';
 
+/** Who calls for a hook when the agent of the session can't: only the user's rules hold for it. */
+const CALLER = 'opencode-plugin-bridge:caller';
+
 const CHECK_MS = 100;
 const LATE_MS = 5000;
 
@@ -55,7 +58,23 @@ export class ToolCalls {
     constructor(
         private readonly ctx: Plugin.Context,
         private readonly plugins: () => BridgedPlugin[],
+        private readonly isLimited: (agent: string) => boolean,
     ) {}
+
+    /** Adds the agent for such calls. No model ever runs as it. */
+    async register(): Promise<void> {
+        await this.ctx.agent.transform((editor) => {
+            const isNeeded = this.plugins().some(({ hooks }) =>
+                hooks.some(({ type }) => type === 'mcp_tool'),
+            );
+            if (isNeeded)
+                editor.update(CALLER, (info) => {
+                    info.mode = 'subagent';
+                    info.hidden = true;
+                    info.description = 'Calls tools for the hooks of plugins';
+                });
+        });
+    }
 
     /** Whether a call is a hook's own, so that no hook runs on it. */
     has(id: string | undefined): boolean {
@@ -171,13 +190,17 @@ export class ToolCalls {
         const session = await this.ctx.session.get({
             sessionID: sessionID as never,
         });
-        const isLimited = this.plugins().some(({ agents }) =>
-            agents.some((agent) => agent.id === session.agent),
-        );
+        const { data } = await this.ctx.agent.list();
+        const agent = session.agent ?? data[0]?.id;
+        // One of a plugin has limits of its own, and one that is gone may do nothing.
+        const isUsable =
+            agent !== undefined &&
+            !this.isLimited(agent) &&
+            data.some(({ id }) => id === agent);
         const { content } = await target.execute(input as never, {
             sessionID: sessionID as never,
-            // Whose rules hold. An agent of a plugin has limits of its own.
-            agent: (isLimited ? 'build' : (session.agent ?? 'build')) as never,
+            // Whose rules hold.
+            agent: (isUsable ? agent : CALLER) as never,
             messageID: `msg_${randomUUID()}` as never,
             id: id as never,
             signal,

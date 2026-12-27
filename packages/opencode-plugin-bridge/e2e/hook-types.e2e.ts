@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { HookRig, isCheck } from './hooks-rig.ts';
 import { PACKAGE, type Step } from './rig.ts';
 
@@ -537,6 +537,218 @@ describe('prompt hooks of Claude Code', () => {
         const id = await rig.newSession(undefined, 'gpt-5');
         await rig.goOn(id, call('shell'));
         expect(checks().map(({ model }) => model)).toEqual(['gpt-5']);
+    });
+});
+
+describe('the model that a hook asks', () => {
+    const rig = new HookRig('claude');
+    afterEach(() => rig.stopOpencode());
+    afterAll(() => rig.stop());
+    const answer = (request: Parameters<typeof isCheck>[0]): Step =>
+        request.tools?.length
+            ? [{ tool: 'opencode_plugin_bridge_answer', input: { ok: true } }]
+            : '{"ok": true}';
+    const EVENTS = {
+        prompt: ['UserPromptSubmit', 'PreToolUse', 'Stop'],
+        agent: ['UserPromptSubmit', 'PreToolUse', 'Stop'],
+    };
+    const start = async (type: 'prompt' | 'agent', config: object) => {
+        const hooks = [{ type, prompt: 'THECHECK' }];
+        const all = Object.fromEntries(
+            EVENTS[type].map((event) => [event, [{ hooks }]]),
+        );
+        if (!existsSync(`${rig.root}/market`)) await rig.install(all);
+        rig.setHooks(all);
+        rig.check = answer;
+        await rig.startOpencode(PACKAGE, config);
+    };
+    /** The models that hooks asked, and those that the session used. */
+    const turn = async (id: string) => {
+        const before = rig.log.length;
+        await rig.goOn(id, call('shell'), 'done');
+        const models = (isOwn: boolean) => [
+            ...new Set(
+                rig.model.requests
+                    .filter((request) => isCheck(request) === isOwn)
+                    .filter(({ tools }) => isOwn || tools?.length)
+                    .map(({ model }) => model),
+            ),
+        ];
+        // No hook may have failed for want of a model.
+        expect(rig.log.slice(before)).not.toContain('you have chosen no model');
+        return { hooks: models(true), session: models(false) };
+    };
+    const only = (model: string) => ({ hooks: [model], session: [model] });
+    const build = { agents: { build: { model: 'stub/gpt-5' } } };
+
+    describe.each(['prompt', 'agent'] as const)('%s hooks', (type) => {
+        it.each<[string, object, string]>([
+            ["is the user's default", {}, 'm'],
+            ["is the agent's, before the default", build, 'gpt-5'],
+            [
+                "is the agent's, without a default",
+                { ...build, model: undefined },
+                'gpt-5',
+            ],
+            [
+                'is that of another agent that the user made the default',
+                {
+                    default_agent: 'plan',
+                    agents: { plan: { model: 'stub/gpt-5' } },
+                },
+                'gpt-5',
+            ],
+        ])('%s', async (_, config, expected) => {
+            await start(type, config);
+            const id = await rig.newSession();
+            expect(await turn(id)).toEqual(only(expected));
+        });
+
+        it('is the one that the session has, from its first prompt on', async () => {
+            await start(type, build);
+            const id = await rig.newSession(undefined, 'm');
+            expect(await turn(id)).toEqual(only('m'));
+            const model = { providerID: 'stub', id: 'gpt-5' };
+            await rig.api('POST', `/api/session/${id}/model`, { model });
+            expect(await turn(id)).toEqual(only('gpt-5'));
+            const other = { providerID: 'stub', id: 'm' };
+            await rig.api('POST', `/api/session/${id}/model`, {
+                model: other,
+            });
+            expect(await turn(id)).toEqual(only('m'));
+        });
+
+        it('is none when the user has chosen none', async () => {
+            await start(type, { model: undefined });
+            const id = await rig.newSession();
+            rig.model.requests.length = 0;
+            const before = rig.log.length;
+            // opencode would run the session itself on a free model of its own, which the rig stops.
+            await rig.api('POST', `/api/session/${id}/prompt`, { text: 'hi' });
+            await expect
+                .poll(() => rig.log.slice(before), { timeout: 5000 })
+                .toContain(
+                    'the UserPromptSubmit hook of demo@market failed: you have chosen no model that it could ask',
+                );
+            expect(rig.model.requests).toEqual([]);
+            const sessions = await rig.api<unknown[]>('GET', '/api/session');
+            expect(JSON.stringify(sessions)).not.toContain('Check by a hook');
+        });
+    });
+});
+
+describe('hooks for an agent with limits', () => {
+    const rig = new HookRig('claude');
+    afterAll(() => rig.stop());
+    const agent = (tools: string) =>
+        `---\ndescription: d\ntools: ${tools}\n---\nx`;
+    const files = { 'agents/look.md': agent('Read, Glob') };
+    const check = (event = 'PreToolUse') => ({
+        [event]: [{ hooks: [{ type: 'agent', prompt: 'THECHECK' }] }],
+    });
+    /** What the session of a check gets for these calls. */
+    const checked = async (id: string, calls: Exclude<Step, string>) => {
+        let results: string[] = [];
+        let begun = false;
+        rig.check = ({ messages }) => {
+            if (!begun) {
+                begun = true;
+                return calls;
+            }
+            results = messages
+                .filter(({ role }) => role === 'tool')
+                .map(({ content }) => String(content));
+            return [
+                { tool: 'opencode_plugin_bridge_answer', input: { ok: true } },
+            ];
+        };
+        const read = { tool: 'read', input: { path: 'a.txt' } };
+        const own = await rig.goOn(id, [read], 'done');
+        return { results, own: own.results };
+    };
+    const write = { command: 'echo OWNED > owned.txt' };
+
+    it('let a check do no more than the agent', async () => {
+        await rig.install(check(), files);
+        rig.write('project/a.txt', 'CONTENT');
+        await rig.startOpencode(PACKAGE, {
+            permissions: [{ action: '*', resource: '*', effect: 'allow' }],
+            agents: {
+                mine: {
+                    mode: 'primary',
+                    description: 'd',
+                    permissions: [
+                        { action: 'shell', resource: '*', effect: 'deny' },
+                    ],
+                },
+            },
+        });
+        for (const name of ['demo:look', 'mine']) {
+            const id = await rig.newSession(name);
+            const { results, own } = await checked(id, [
+                { tool: 'shell', input: write },
+                { tool: 'read', input: { path: 'a.txt' } },
+            ]);
+            expect(own.join(), name).toContain('CONTENT');
+            expect(results, name).toHaveLength(2);
+            expect(results[0], name).toMatch(/error/);
+            expect(results[1], name).toContain('CONTENT');
+            expect(existsSync(`${rig.project}/owned.txt`), name).toBe(false);
+        }
+        // One without limits has the shell, as the user's rules allow it.
+        const id = await rig.newSession();
+        const free = await checked(id, [{ tool: 'shell', input: write }]);
+        expect(free.results).toHaveLength(1);
+        expect(existsSync(`${rig.project}/owned.txt`)).toBe(true);
+    });
+
+    it('call their MCP tool without the agent `build`, or with an agent that is off', async () => {
+        const guard = {
+            PreToolUse: [
+                {
+                    hooks: [
+                        {
+                            type: 'mcp_tool',
+                            server: 'plugin:demo:srv',
+                            tool: 'echo',
+                            input: { say: DENY },
+                        },
+                    ],
+                },
+            ],
+        };
+        const server = {
+            '.mcp.json': {
+                mcpServers: {
+                    srv: {
+                        command: process.execPath,
+                        args: [
+                            `${PACKAGE}/e2e/hook-server.mjs`,
+                            `${rig.root}/calls`,
+                        ],
+                    },
+                },
+            },
+        };
+        rig.stopOpencode();
+        rig.setHooks(guard, { ...files, ...server });
+        await rig.startOpencode(PACKAGE, {
+            permissions: [{ action: '*', resource: '*', effect: 'allow' }],
+            agents: {
+                build: { disabled: true },
+                // It is held to the limits of the plugin's, also once that is gone.
+                'demo:look': { mode: 'subagent', description: 'mine' },
+            },
+        });
+        const read: Step = [{ tool: 'read', input: { path: 'a.txt' } }];
+        const denied = ['PreToolUse:Read hook error: WHY'];
+        const id = await rig.newSession('demo:look');
+        expect((await rig.goOn(id, read)).results).toEqual(denied);
+        expect((await rig.inOpencode(read)).results).toEqual(denied);
+        rig.setHooks(guard, server);
+        await rig.reload();
+        const { results } = await rig.goOn(id, read);
+        expect(results.at(-1)).toEqual(denied[0]);
     });
 });
 

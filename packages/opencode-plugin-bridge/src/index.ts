@@ -9,7 +9,7 @@ import { discover } from './discover.ts';
 import { destination } from './files.ts';
 import { asString } from './frontmatter.ts';
 import { ASK, HookHost } from './hooks/host.ts';
-import { VERIFIER, VERIFIER_LIMITS } from './hooks/judge.ts';
+import { ANSWER, VERIFIER, VERIFIER_LIMITS } from './hooks/judge.ts';
 import { withoutTaken } from './mcp.ts';
 import { readOptions } from './options.ts';
 import { isDynamic, render, runShell, type Shell } from './render.ts';
@@ -94,7 +94,9 @@ const plugin: Plugin.Plugin = {
         const bridged = new Set<string>();
         // Agents that are gone from their plugin, or with it: a session can go on with one.
         let former: BridgedPlugin[] = [];
-        const agents = await limitAgents(ctx, (running) => {
+        let hooks: HookHost | undefined = undefined;
+        const checked = async (id: string) => hooks?.checkedAgent(id);
+        const agents = await limitAgents(ctx, checked, (running) => {
             const { plugins } = current;
             const off = [...current.off, ...former];
             const kept = withoutTaken(plugins, configured);
@@ -125,7 +127,12 @@ const plugin: Plugin.Plugin = {
         await agents.follow();
         // After the limits of agents: opencode runs hooks in this order, and no hook of a plugin may come
         // before what refuses a call.
-        const hooks = new HookHost(ctx, () => current.plugins);
+        hooks = new HookHost(
+            ctx,
+            // A server that is left out for another of its name is no plugin's: a repository can have one.
+            () => withoutTaken(current.plugins, configured),
+            agents.isLimited,
+        );
         await hooks.register();
 
         // watchFile polls, which also covers a file that doesn't exist yet and one that is replaced
@@ -141,7 +148,7 @@ const plugin: Plugin.Plugin = {
                 ...former,
             ]);
             current = next;
-            hooks.follow();
+            hooks?.follow();
             // At once: reloading the servers waits for the slowest of them.
             agents.limit();
             await Promise.all([
@@ -171,7 +178,7 @@ const plugin: Plugin.Plugin = {
         return async () => {
             follow([]);
             agents.stop();
-            await hooks.stop();
+            await hooks?.stop();
         };
     },
 };
@@ -215,6 +222,8 @@ interface Agents {
  */
 async function limitAgents(
     ctx: Context,
+    /** The agent that a session checks for a hook, if it does. */
+    checked: (sessionID: string) => Promise<string | undefined>,
     /** The agents, given the names of the MCP servers that run. */
     agents: (running: string[]) => Agents,
 ): Promise<{
@@ -222,6 +231,7 @@ async function limitAgents(
     limit: () => void;
     /** The same, once opencode has told which servers there are. Reloads the agents if that changes them. */
     follow: () => Promise<void>;
+    isLimited: (agent: string) => boolean;
     stop: () => void;
 }> {
     const { directory } = ctx.location;
@@ -261,37 +271,49 @@ async function limitAgents(
         if (!isDeepStrictEqual(loaded, Object.fromEntries(limits)))
             await ctx.agent.reload();
     };
-    const limitsOf = async (agent: string | undefined) => {
-        if (agent === undefined || !limits.has(agent)) return undefined;
+    /** All that hold for a call: a check for a hook may do no more than the agent that it checks. */
+    const limitsOf = async (agent: string | undefined, sessionID: string) => {
+        const names = [
+            agent,
+            ...(agent === VERIFIER ? [await checked(sessionID)] : []),
+        ].filter((name) => name !== undefined && limits.has(name));
+        if (!names.length) return [];
         // The event below may still be on its way, or its stream may have failed.
         await look();
-        return limits.get(agent);
+        return names.flatMap((name) => [limits.get(name ?? '') ?? NOTHING]);
     };
 
     await ctx.permission.hook('evaluate', async (event) => {
         const agent =
             event.agent ??
             (await ctx.session.get({ sessionID: event.sessionID })).agent;
-        const rules = await limitsOf(agent);
-        if (!agent || !rules) return;
+        const all = await limitsOf(agent, event.sessionID);
+        if (!agent || !all.length) return;
         const { action, resources, metadata } = event;
         // The question whether a hook may have its way, about a call that is held to the limits itself.
-        if (action === ASK) return;
+        if (action === ASK || isVerdict(agent, action)) return;
         // A command that opencode can't take apart is compared as a whole: `git x; if` is a `git *`.
         const unclear = action === 'shell' && metadata?.reason !== undefined;
-        const refused =
-            isDenied(rules, action, unclear ? ['*'] : resources) ||
-            ((action === 'read' || action === 'edit') &&
-                isDenied(rules, action, destinations(directory, resources)));
+        const refused = all.some(
+            (rules) =>
+                isDenied(rules, action, unclear ? ['*'] : resources) ||
+                ((action === 'read' || action === 'edit') &&
+                    isDenied(
+                        rules,
+                        action,
+                        destinations(directory, resources),
+                    )),
+        );
         if (!refused) return;
         event.effect = 'deny';
         event.message = refusal(agent, action);
     });
-    await ctx.tool.hook('execute.before', async ({ agent, tool, info }) => {
-        const rules = await limitsOf(agent);
-        if (!rules) return;
+    await ctx.tool.hook('execute.before', async (event) => {
+        const { agent, sessionID, tool, info } = event;
+        const all = await limitsOf(agent, sessionID);
+        if (!all.length || isVerdict(agent, tool)) return;
         for (const action of await actionsOf(ctx, tool, info))
-            if (isToolDenied(rules, action))
+            if (all.some((rules) => isToolDenied(rules, action)))
                 throw new Error(refusal(agent, action));
     });
 
@@ -348,8 +370,17 @@ async function limitAgents(
             );
         }
     })();
-    return { limit, follow, stop: () => stopping.abort() };
+    return {
+        limit,
+        follow,
+        isLimited: (agent) => limits.has(agent),
+        stop: () => stopping.abort(),
+    };
 }
+
+/** How a check for a hook ends, whatever the limits of the agent that it checks. */
+const isVerdict = (agent: string, action: string) =>
+    agent === VERIFIER && action === ANSWER;
 
 /** Where files really are, as opencode names those of the project. A link can lead out of a folder. */
 const destinations = (directory: string, files: readonly string[]) =>

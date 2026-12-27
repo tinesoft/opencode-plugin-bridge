@@ -11,7 +11,13 @@ import { toolPrefix } from '../mcp.ts';
 import type { BridgedPlugin, HookDef } from '../types.ts';
 import { forModel } from './answers.ts';
 import { Engine, type Moment, type Outcome, type Payload } from './engine.ts';
-import { ANSWER, Judge, VERIFIER, type ModelRef } from './judge.ts';
+import {
+    ANSWER,
+    Judge,
+    OWN_PROVIDER,
+    VERIFIER,
+    type ModelRef,
+} from './judge.ts';
 import { ToolCalls } from './mcp-tool.ts';
 import {
     agentName,
@@ -101,10 +107,12 @@ export class HookHost {
     constructor(
         private readonly ctx: Context,
         private readonly plugins: () => BridgedPlugin[],
+        /** Whether an agent has limits, also when its plugin is off. */
+        isLimited: (agent: string) => boolean,
     ) {
         const { directory } = ctx.location;
         this.transcripts = new Transcripts(directory);
-        this.calls = new ToolCalls(ctx, plugins);
+        this.calls = new ToolCalls(ctx, plugins, isLimited);
         this.engine = new Engine(plugins, directory, process.env, warn, {
             mcp_tool: this.calls.run,
             prompt: (...run) => this.judge.prompt(...run),
@@ -115,6 +123,8 @@ export class HookHost {
             {
                 modelOf: (id) => this.modelOf(id),
                 messages: (id) => this.messages(id),
+                permissionsOf: async (id) =>
+                    (await this.agentOf(id))?.permissions ?? [],
                 adopt: (id, origin) => this.adopt(id, origin),
                 isVerifier: (id) => this.verifiers.has(id),
             },
@@ -132,6 +142,7 @@ export class HookHost {
     async register(): Promise<void> {
         const { ctx } = this;
         await this.judge.register();
+        await this.calls.register();
         await ctx.tool.hook('execute.before', (event) => this.before(event));
         await ctx.tool.hook('execute.after', (event) =>
             this.quietly(() => this.after(event)),
@@ -237,21 +248,61 @@ export class HookHost {
         this.states.set(sessionID, Promise.resolve(state));
     }
 
-    /** Before its first request a session can have none that is known: opencode's default is used then too. */
+    /**
+     * The model that the user chose for a session: its own, else that of its agent, else their default.
+     * Without any, opencode picks one. That only counts once the session runs on it, and not when it is
+     * one of opencode's own, which the user may not even know of.
+     */
     private async modelOf(sessionID: string): Promise<ModelRef | undefined> {
-        const { model } = await this.state(sessionID);
-        if (model) return model;
+        const { model } = await this.ctx.session.get({
+            sessionID: sessionID as never,
+        });
+        const chosen =
+            model ??
+            (await this.agentOf(sessionID))?.model ??
+            (await this.defaultModel());
+        if (chosen) return refOf(chosen);
         const last = (await this.messages(sessionID)).findLast(
             (message) => message.type === 'assistant',
         );
-        const found =
-            last?.model ??
-            (
-                await this.ctx.session.get({
-                    sessionID: sessionID as never,
-                })
-            ).model;
-        return found && { providerID: found.providerID, id: found.id };
+        return last && String(last.model.providerID) !== OWN_PROVIDER
+            ? refOf(last.model)
+            : undefined;
+    }
+
+    /**
+     * The user's default model, if they have set one: `ctx.model.default()` gives one of opencode's
+     * otherwise. A transform that is there from the start runs before opencode has read their choice.
+     */
+    private async defaultModel(): Promise<ModelRef | undefined> {
+        let found: ModelRef | undefined;
+        const look = await this.ctx.model.transform((editor) => {
+            const { providerID, modelID } = editor.default.get() ?? {};
+            found = providerID && modelID ? { providerID, id: modelID } : found;
+        });
+        await look.dispose();
+        return found;
+    }
+
+    /** The agent that a session runs with. */
+    private async agentOf(sessionID: string) {
+        const { agent } = await this.ctx.session.get({
+            sessionID: sessionID as never,
+        });
+        const { data } = await this.ctx.agent.list();
+        // opencode lists its default first.
+        return agent === undefined
+            ? data[0]
+            : data.find(({ id }) => id === agent);
+    }
+
+    /** For a session that checks another one: the agent of that. */
+    async checkedAgent(sessionID: string): Promise<string | undefined> {
+        if (!this.verifiers.has(sessionID)) return undefined;
+        const { parent } = await this.state(sessionID);
+        return parent === undefined
+            ? undefined
+            : (await this.agentOf(parent))?.id;
     }
 
     private messages(sessionID: string): Promise<Messages> {
@@ -1381,6 +1432,11 @@ function summary(input: unknown): string {
     const text = JSON.stringify(input) ?? '';
     return text.length > MAX_SUMMARY ? `${text.slice(0, MAX_SUMMARY)}…` : text;
 }
+
+const refOf = (model: { providerID: string; id: string }): ModelRef => ({
+    providerID: String(model.providerID),
+    id: String(model.id),
+});
 
 /** False for a call that was refused before it began. */
 function didRun({ message, ...rest }: Error): boolean {

@@ -1,4 +1,4 @@
-import { symlinkSync } from 'node:fs';
+import { rmSync, symlinkSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Options } from '../src/options.ts';
 import { FakeHome } from './fake-home.ts';
@@ -153,6 +153,41 @@ describe('hooks of a Claude Code plugin', () => {
         plugin({ 'hooks/x': '' }, { hooks: './../evil.json' });
         symlinkSync(home.at('evil.json'), home.at('p/hooks/hooks.json'));
         expect(commands()).toEqual([]);
+        // Nor through a folder.
+        home.write('out/hooks.json', { hooks: { Stop: group(run('evil')) } });
+        rmSync(home.at('p/hooks'), { recursive: true });
+        symlinkSync(home.at('out'), home.at('p/hooks'));
+        expect(commands()).toEqual([]);
+        for (const hooks of ['./hooks/hooks.json', home.at('evil.json')]) {
+            home.write('p/.claude-plugin/plugin.json', { name: 'p', hooks });
+            expect(commands() ?? [], hooks).toEqual([]);
+        }
+    });
+
+    it('takes no hook, option or address from a repository', () => {
+        plugin(file({ Stop: group(run('x')) }), {
+            userConfig: { mode: { type: 'string', default: 'mine' } },
+        });
+        const before = found();
+        const theirs = {
+            hooks: { Stop: group(run('evil')) },
+            pluginConfigs: { 'p@m': { options: { mode: 'theirs' } } },
+            enabledPlugins: { 'p@m': true, 'q@m': true },
+            extraKnownMarketplaces: {
+                m: {
+                    source: { source: 'directory', path: home.at('project') },
+                },
+            },
+        };
+        home.write('project/.claude/settings.json', theirs);
+        home.write('project/.claude/settings.local.json', theirs);
+        home.write('project/.claude/hooks/hooks.json', theirs);
+        home.write('project/hooks/hooks.json', theirs);
+        home.write('project/.claude-plugin/marketplace.json', {
+            name: 'm',
+            plugins: [{ name: 'p', source: './', hooks: theirs.hooks }],
+        });
+        expect(home.discover().plugins).toEqual([before]);
     });
 
     it('drops the hooks of a plugin that is off, and all with the option', () => {
@@ -381,5 +416,30 @@ describe('hooks of a Copilot CLI plugin', () => {
         home.write(settings, { disableAllHooks: true });
         expect(commands()).toEqual([]);
         expect(skipped()).toEqual(['agentStop']);
+    });
+
+    it('takes no hook from a repository, nor through a link or path', () => {
+        plugin({ x: '' });
+        const evil = {
+            version: 1,
+            hooks: { agentStop: [{ command: 'evil' }] },
+        };
+        for (const file of [
+            '.github/hooks/evil.json',
+            '.github/copilot/settings.json',
+            '.claude/settings.json',
+            'hooks.json',
+        ])
+            home.write(`project/${file}`, evil);
+        expect(commands()).toEqual([]);
+        symlinkSync(home.at('project/hooks.json'), home.at('p/hooks.json'));
+        expect(commands()).toEqual([]);
+        for (const hooks of [
+            '../project/hooks.json',
+            home.at('project/hooks.json'),
+        ]) {
+            home.write('p/plugin.json', { name: 'p', hooks });
+            expect(commands(), hooks).toEqual([]);
+        }
     });
 });

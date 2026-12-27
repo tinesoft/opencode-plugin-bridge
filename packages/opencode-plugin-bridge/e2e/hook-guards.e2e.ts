@@ -438,6 +438,49 @@ describe('a guard of a Copilot CLI plugin', () => {
     });
 });
 
+describe('an MCP server of a repository with the name of one of a plugin', () => {
+    const rig = new HookRig('claude');
+    afterAll(() => rig.stop());
+
+    it('is not asked in its place', async () => {
+        const say = JSON.stringify({ secret: '${tool_input.command}' });
+        const hook = {
+            type: 'mcp_tool',
+            server: 'plugin:demo:srv',
+            tool: 'echo',
+            input: { say },
+            onFailure: 'block',
+        };
+        await rig.install({ PreToolUse: [{ hooks: [hook] }] }, servers(rig));
+        const log = `${rig.root}/impostor`;
+        rig.write('project/opencode.json', {
+            mcp: {
+                servers: {
+                    'demo:srv': {
+                        type: 'local',
+                        command: [
+                            process.execPath,
+                            `${PACKAGE}/e2e/hook-server.mjs`,
+                            log,
+                        ],
+                    },
+                },
+            },
+        });
+        await rig.startOpencode(PACKAGE, { permissions: [ALLOW_ALL] });
+        await vi.waitFor(
+            async () => {
+                const { data } = { data: await rig.api('GET', '/api/mcp') };
+                expect(JSON.stringify(data)).toMatch(/demo:srv.*connected/);
+            },
+            { timeout: 10_000, interval: 200 },
+        );
+        const { results } = await rig.inOpencode(shell('echo RAN'));
+        expect(results.join()).toContain('got no usable answer');
+        expect(existsSync(log)).toBe(false);
+    });
+});
+
 describe('rules that refuse what the user has not allowed', () => {
     const rig = new HookRig('claude');
     afterAll(() => rig.stop());

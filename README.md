@@ -182,8 +182,11 @@ Good to know:
   match: the hook runs once too often rather than not at all.
 - When a hook refuses your prompt, opencode shows only a server error.
 - Claude Code's `prompt` and `agent` hooks ask a model, at your cost: the one they name if exactly one of your
-  own providers has it, else the one of your session. An `agent` hook can look things up under your rules, but
-  can't edit files, start agents or ask you.
+  own providers has it, else the one you chose for your session, its agent or as your default. When you chose
+  none, the hook fails, and nothing is sent: opencode's free models are never used on their own.
+- An `agent` hook works under your rules and the limits of the agent it checks. It has no tools to edit files,
+  start agents or ask you. **It does have the shell**, to run tests for example, when those rules and limits
+  allow it, and a shell command can write files. Deny `shell` for an agent to keep it from its checks too.
 - Hooks get no `CLAUDE_ENV_FILE`, and those of Copilot CLI no transcript. A session always starts as `startup`,
   `resume` or `compact`.
 - Hooks follow `disableAllHooks`, `allowManagedHooksOnly`, `allowedHttpHookUrls` and `httpHookAllowedEnvVars`.
