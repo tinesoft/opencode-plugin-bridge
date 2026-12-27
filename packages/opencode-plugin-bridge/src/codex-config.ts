@@ -84,7 +84,9 @@ export function readCodexConfig(
     const plugins = new Map(Object.entries(record(toml.plugins)));
     const byDefault = plugins.get('_default');
     plugins.delete('_default');
-    const features = toml.features ?? toml.feature_requirements;
+    // An old name in the requirements only. Codex CLI refuses a file that has both.
+    const older = isRequirements ? toml.feature_requirements : undefined;
+    const features = toml.features ?? older;
     const { config: skills = [] } = record(toml.skills);
     // Codex CLI takes any other value than a table for none.
     const { state: states } = isRequirements ? {} : record(toml.hooks);
@@ -103,6 +105,7 @@ export function readCodexConfig(
             toml.marketplaces,
             (value) => isRequirements || isMarketplace(value),
         ) &&
+        (toml.features === undefined || older === undefined) &&
         isTable(features, (value, name) =>
             isFeature(value, name, isRequirements),
         ) &&

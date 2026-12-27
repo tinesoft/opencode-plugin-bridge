@@ -745,6 +745,25 @@ it.each([
     ]);
 });
 
+it('reads the features in the requirements by their old name, but not by both', () => {
+    home.codexPlugin('x');
+    home.codex(X);
+    const why = (requirements: string) => {
+        home.write('managed/requirements.toml', requirements);
+        return Object.values(home.reasons());
+    };
+    const old = '[feature_requirements]\nplugins = false\n';
+    expect(why(old)).toEqual(['blocked by managed settings']);
+    // Codex CLI refuses the file, whatever they say.
+    for (const both of [
+        `[features]\nhooks = true\n${old}`,
+        '[features]\n[feature_requirements]\n',
+    ])
+        expect(why(both)).toEqual([
+            'not a valid config, so nothing is loaded from Codex CLI',
+        ]);
+});
+
 it('refuses a table for a switch in the requirements, but not for a feature that it does not know', () => {
     home.codexPlugin('x');
     home.codex(X);
@@ -784,6 +803,8 @@ unknown = true
 newer = { enabled = true }
 code_mode = {}
 tool_registry = {}
+[feature_requirements]
+plugins = false
 [plugins."x@m".apps.a]
 enabled = false
 `,
