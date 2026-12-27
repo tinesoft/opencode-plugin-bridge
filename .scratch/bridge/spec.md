@@ -118,6 +118,7 @@ Hooks
 - `list` names the events of a plugin's hooks, not what they run. No sensitive value of the plugin is in the log, nor in what a hook tells the model or the user. An input that a hook changed keeps them: the call may need them.
 - An `if` rule is never weaker than in Claude Code: a command that the bridge can't take apart counts as a match. `pnpm compare` checks this against the real CLI.
 - Hooks see an MCP tool under its harness's name however the model calls it, and paths with `~` as opencode expands them.
+- A server that took the place of a plugin's (configured under its name, or under one that gives its tools the same names) counts as the plugin's for its hooks and for its agents' limits. Its own name counts too. An `mcp_tool` hook doesn't call it: a repository can bring one.
 - `WebFetch` hooks also run for `fetch` inside `execute`, and for each redirect, from `permission.evaluate`, before the request goes out. There they can refuse or ask, but not change the address, and no hook runs afterwards.
 - `allowedHttpHookUrls` and `httpHookAllowedEnvVars` count for `http` hooks. Claude Code joins the lists of all settings files; here a repository's list only takes away.
 - An `http` hook goes to the addresses its harness allows, checked for the one it connects to. In Claude Code that leaves out link-local, cloud metadata and reserved ones, in Copilot CLI also private and local ones. A redirect isn't followed.

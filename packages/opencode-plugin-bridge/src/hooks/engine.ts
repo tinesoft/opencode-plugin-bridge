@@ -113,7 +113,10 @@ export class Engine {
                             format === 'pascal' || !subject
                                 ? subject
                                 : format === 'camel'
-                                  ? { name: subject.alias ?? subject.name }
+                                  ? {
+                                        ...subject,
+                                        name: subject.alias ?? subject.name,
+                                    }
                                   : subject;
                         const matches =
                             hook.moment === name &&

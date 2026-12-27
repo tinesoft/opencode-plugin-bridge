@@ -7,7 +7,7 @@ import type { ToolHooks } from '@opencode/plugin/promise/tool';
 import { record } from '../files.ts';
 import { isRecord } from '../frontmatter.ts';
 import { calledTool } from '../called.ts';
-import { toolPrefix } from '../mcp.ts';
+import { ownServer, toolPrefix } from '../mcp.ts';
 import type { BridgedPlugin, HookDef } from '../types.ts';
 import { forModel } from './answers.ts';
 import { Engine, type Moment, type Outcome, type Payload } from './engine.ts';
@@ -30,6 +30,7 @@ import {
     Untranslatable,
     withInput,
     type OwnCall,
+    type RemoteServer,
     type TheirCall,
 } from './tools.ts';
 import { lastAnswer, Transcripts, type Messages } from './transcripts.ts';
@@ -504,16 +505,22 @@ export class HookHost {
             (item) => toolPrefix(item.name) === namespace,
         )?.name;
         if (server === undefined) return undefined;
-        const owner = this.plugins().find(({ mcpServers }) =>
-            mcpServers.some(({ id }) => id === server),
-        );
-        return owner
-            ? {
-                  server: server.slice(owner.name.length + 1),
-                  plugin: owner.name,
-                  tool: name,
-              }
-            : { server, tool: name };
+        const isOwner = ({ mcpServers }: BridgedPlugin) =>
+            mcpServers.some(({ id }) => id === server);
+        const plugins = this.plugins();
+        const owner = plugins.find(isOwner);
+        const names: RemoteServer[] = [
+            ...(owner ? [owner] : []),
+            ...plugins.filter((plugin) => plugin !== owner),
+        ].flatMap((plugin) => {
+            const own = ownServer(plugin, server);
+            return own === undefined
+                ? []
+                : [{ server: own, plugin: plugin.name }];
+        });
+        if (!owner) names.push({ server });
+        const [first = { server }, ...also] = names;
+        return { ...first, tool: name, ...(also.length ? { also } : {}) };
     }
 
     /** Before a tool call. It throws to refuse the call, and opencode then judges the input it leaves. */

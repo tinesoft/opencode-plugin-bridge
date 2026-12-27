@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { asString, type Markdown } from './frontmatter.ts';
-import { toolPrefix } from './mcp.ts';
+import { ownServer, toolPrefix } from './mcp.ts';
 import type { AgentDef, BridgedPlugin, Harness, Rule } from './types.ts';
 
 /** Why an agent is left out. */
@@ -182,6 +182,8 @@ interface Server {
     prefix: string;
     /** What the agent's harness calls it. */
     names: string[];
+    /** Those of them that a list of allowed tools can use. */
+    allowed: string[];
     /** Of the agent's plugin, or configured by the user. */
     reachable: boolean;
 }
@@ -202,16 +204,34 @@ export function withLimits(
     return plugins.map((plugin) => {
         const servers = [...new Set([...ids, ...configured, ...others])]
             .map((id): Server => {
-                const own = id.startsWith(`${plugin.name}:`);
-                const bare = own ? id.slice(plugin.name.length + 1) : id;
-                const claude = toolPrefix(own ? `plugin:${id}` : id);
+                const own = ownServer(plugin, id);
+                const isTheirs = plugin.mcpServers.some(
+                    (server) => server.id === id,
+                );
+                // One in the place of the plugin's has its own name as well.
+                const known = [
+                    ...(own === undefined
+                        ? []
+                        : [
+                              {
+                                  bare: own,
+                                  full: `plugin:${plugin.name}:${own}`,
+                              },
+                          ]),
+                    ...(isTheirs ? [] : [{ bare: id, full: id }]),
+                ];
+                const full = known.map((name) => toolPrefix(name.full));
+                const bare = known.map((name) =>
+                    toolPrefix(name.bare).toLowerCase(),
+                );
                 return {
                     prefix: toolPrefix(id),
                     names:
-                        plugin.harness === 'claude'
-                            ? [claude]
-                            : [toolPrefix(bare).toLowerCase(), claude],
-                    reachable: own || configured.includes(id),
+                        plugin.harness === 'claude' ? full : [...bare, ...full],
+                    allowed: plugin.harness === 'claude' ? full : bare,
+                    reachable:
+                        id.startsWith(`${plugin.name}:`) ||
+                        configured.includes(id),
                 };
             })
             // A longer name comes later, so its rules win over those of a server it begins with.
@@ -387,16 +407,17 @@ function serverTool(
     // The longest name first: one server's name can go on where another's ends.
     for (const server of servers.toReversed()) {
         if (!server.reachable) continue;
-        const [own = ''] = server.names;
-        const tool =
-            harness === 'claude'
-                ? name === `mcp__${own}`
-                    ? '*'
-                    : after(name, `mcp__${own}__`)
-                : (after(name, `${own}/`) ?? after(name, `${own}-`));
-        if (tool === '*') return { server, tool };
-        if (tool && !/[*?\\]/.test(tool))
-            return { server, tool: toolPrefix(tool) };
+        for (const own of server.allowed) {
+            const tool =
+                harness === 'claude'
+                    ? name === `mcp__${own}`
+                        ? '*'
+                        : after(name, `mcp__${own}__`)
+                    : (after(name, `${own}/`) ?? after(name, `${own}-`));
+            if (tool === '*') return { server, tool };
+            if (tool && !/[*?\\]/.test(tool))
+                return { server, tool: toolPrefix(tool) };
+        }
     }
     return undefined;
 }

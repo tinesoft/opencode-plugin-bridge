@@ -77,6 +77,10 @@ const reply = (rig: HookRig, id: string, request: Asked, decision: string) =>
         decision,
     });
 
+const on = (matcher: string, ...hooks: object[]) => ({
+    PreToolUse: [{ matcher, hooks }],
+});
+
 describe('a guard of a Claude Code plugin', () => {
     const rig = new HookRig('claude');
     const temporary = `${rig.root}/tmp`;
@@ -89,9 +93,6 @@ describe('a guard of a Claude Code plugin', () => {
     });
     const url = (path: string) =>
         `http://127.0.0.1:${(web.address() as AddressInfo).port}${path}`;
-    const on = (matcher: string, ...hooks: object[]) => ({
-        PreToolUse: [{ matcher, hooks }],
-    });
     const set = async (hooks: object, files = {}) => {
         rig.setHooks(hooks, { ...servers(rig), ...files });
         await rig.reload();
@@ -480,6 +481,91 @@ describe('an MCP server of a repository with the name of one of a plugin', () =>
         expect(existsSync(log)).toBe(false);
     });
 });
+
+describe.each(['user', 'repository'])(
+    "a server that a %s puts in the place of a plugin's",
+    (whose) => {
+        const LOOK = {
+            claude: 'tools: mcp__plugin_demo_srv__echo',
+            copilot: 'tools: ["srv/echo"]',
+        };
+        describe.each(['claude', 'copilot'] as const)('of %s', (harness) => {
+            const rig = new HookRig(harness);
+            afterAll(() => rig.stop());
+
+            it.each(['demo:srv', 'demo_srv'])(
+                'has the names of that one: %s',
+                async (name) => {
+                    const files = {
+                        ...servers(rig),
+                        [`agents/look.${harness === 'claude' ? '' : 'agent.'}md`]: `---\nname: look\ndescription: d\n${LOOK[harness]}\n---\nx`,
+                    };
+                    const guard = (matcher: string) =>
+                        harness === 'claude'
+                            ? on(matcher, run('echo WHY >&2; exit 2'))
+                            : {
+                                  preToolUse: [
+                                      {
+                                          matcher,
+                                          ...run('echo WHY >&2; exit 2'),
+                                      },
+                                  ],
+                              };
+                    const matchers =
+                        harness === 'claude'
+                            ? ['mcp__plugin_demo_srv__.*', 'mcp__demo_srv__.*']
+                            : ['srv-echo', `${name}-echo`];
+                    if (!existsSync(`${rig.root}/market`))
+                        await rig.install({}, files);
+                    const mine = {
+                        mcp: {
+                            servers: {
+                                [name]: {
+                                    type: 'local',
+                                    command: [
+                                        process.execPath,
+                                        `${PACKAGE}/e2e/hook-server.mjs`,
+                                        `${rig.root}/theirs`,
+                                    ],
+                                },
+                            },
+                        },
+                    };
+                    rig.stopOpencode();
+                    rig.write(
+                        'project/opencode.json',
+                        whose === 'repository' ? mine : {},
+                    );
+                    rig.setHooks({}, files);
+                    await rig.startOpencode(PACKAGE, {
+                        permissions: [ALLOW_ALL],
+                        ...(whose === 'user' ? mine : {}),
+                    });
+                    const call = code('return await tools.demo_srv.echo({})');
+                    await vi.waitFor(async () =>
+                        expect(
+                            JSON.stringify(await rig.api('GET', '/api/mcp')),
+                        ).toContain('connected'),
+                    );
+                    // The agent may use it, as its list says.
+                    const id = await rig.newSession('demo:look');
+                    await rig.goOn(id, call, 'done');
+                    expect(existsSync(`${rig.root}/theirs`)).toBe(true);
+                    for (const matcher of matchers) {
+                        rmSync(`${rig.root}/theirs`, { force: true });
+                        rig.setHooks(guard(matcher), files);
+                        await rig.reload();
+                        const { results } = await rig.inOpencode(call, 'done');
+                        expect(results.join(), matcher).toMatch(
+                            /WHY|Denied by preToolUse/,
+                        );
+                        expect(existsSync(`${rig.root}/theirs`)).toBe(false);
+                    }
+                },
+            );
+        });
+    },
+);
 
 describe('rules that refuse what the user has not allowed', () => {
     const rig = new HookRig('claude');

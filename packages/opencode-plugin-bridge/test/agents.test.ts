@@ -1,6 +1,7 @@
 import { symlinkSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isDenied, isToolDenied, withLimits } from '../src/agents.ts';
+import { withoutTaken } from '../src/mcp.ts';
 import type { Options } from '../src/options.ts';
 import { FakeHome } from './fake-home.ts';
 
@@ -357,6 +358,25 @@ describe('Claude Code', () => {
             'unknown tool "Bosh"',
         ]);
     });
+
+    it.each(['p:srv', 'p_srv'])(
+        "holds for a server in the place of the plugin's: %s",
+        (name) => {
+            const can = (limits: string, action = 'p_srv_hello') => {
+                x(limits);
+                const { plugins } = home.discover();
+                const [agent] = withLimits(withoutTaken(plugins, [name]), [
+                    name,
+                ]).flatMap(({ agents }) => agents);
+                return !isDenied(agent?.limits ?? [], action, ['x']);
+            };
+            for (const own of ['mcp__plugin_p_srv', 'mcp__p_srv']) {
+                expect(can(`tools: ${own}__hello`)).toBe(true);
+                expect(can(`tools: ${own}__hello`, 'p_srv_other')).toBe(false);
+                expect(can(`disallowedTools: ${own}`)).toBe(false);
+            }
+        },
+    );
 
     it("translates the tools of the user's own servers", () => {
         x('tools: mcp__github__search, mcp__my_docs');

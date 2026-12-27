@@ -7,18 +7,20 @@ export interface Subject {
     name: string;
     /** Another name that counts, such as the old one of a tool. */
     alias?: string;
+    /** More names, of an MCP tool whose server is in the place of another. */
+    also?: string[];
 }
 
 /** Whether a hook's matcher covers a subject, by the rules of its harness. */
 export function matchesSubject(
     format: HookFormat,
     matcher: string | undefined,
-    { name, alias = name }: Subject,
+    { name, alias = name, also = [] }: Subject,
 ): boolean {
     if (matcher === undefined) return true;
     if (format === 'claude') {
         if (matcher === '' || matcher === '*') return true;
-        const names = [name, alias];
+        const names = [name, alias, ...also];
         if (/^[\w\- ,|]+$/.test(matcher))
             return matcher
                 .split(/[,|]/)
@@ -31,7 +33,8 @@ export function matchesSubject(
         // Its own name for the tool only counts when it is written out.
         if (matcher.split('|').includes(alias)) return true;
     }
-    return toRegExp(`^(?:${matcher})$`)?.test(name) ?? false;
+    const pattern = toRegExp(`^(?:${matcher})$`);
+    return [name, ...also].some((item) => pattern?.test(item));
 }
 
 function toRegExp(source: string, flags?: string): RegExp | undefined {
@@ -54,12 +57,12 @@ export interface ClaudeCall extends Subject {
  */
 export function matchesRule(
     rule: string,
-    { name, alias, input }: ClaudeCall,
+    { name, alias = name, also = [], input }: ClaudeCall,
     { directory, home }: { directory: string; home: string },
 ): boolean {
     const [, tool = '', part = ''] =
         /^([^()]+)(?:\((.*)\))?$/s.exec(rule) ?? [];
-    if (!tool || (tool !== name && tool !== alias)) return false;
+    if (!tool || ![name, alias, ...also].includes(tool)) return false;
     if (part === '' || part === '*') return true;
     if (name === 'Bash') return coversCommand(part, String(input.command));
     if (['Read', 'Edit', 'Write', 'NotebookEdit'].includes(name))

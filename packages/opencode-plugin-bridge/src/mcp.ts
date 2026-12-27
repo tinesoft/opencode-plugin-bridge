@@ -268,6 +268,25 @@ export const toolPrefix = (name: string) =>
     name.replace(/[^a-zA-Z0-9_-]/g, '_');
 
 /**
+ * What a plugin calls a server whose tools have the names of one of its own. That can be another in its
+ * place, which the user configured: what guards the plugin's tools, or may use them, goes for those too.
+ */
+export function ownServer(
+    {
+        name,
+        mcpServers,
+        skippedServers,
+    }: Pick<BridgedPlugin, 'name' | 'mcpServers' | 'skippedServers'>,
+    server: string,
+): string | undefined {
+    const start = `${name}:`;
+    if (server.startsWith(start)) return server.slice(start.length);
+    return [...mcpServers, ...skippedServers]
+        .find(({ id }) => toolPrefix(id) === toolPrefix(server))
+        ?.id.slice(start.length);
+}
+
+/**
  * Skips each server whose tools would get the names of another's: one the user configured in
  * opencode, or one of an earlier plugin.
  */

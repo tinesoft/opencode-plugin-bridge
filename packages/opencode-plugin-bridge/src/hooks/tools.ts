@@ -10,12 +10,24 @@ import { readPatch, writePatch } from './patch.ts';
 
 type Fields = Record<string, unknown>;
 
+/** A server of an MCP tool: a plugin's by the name that it has there, or another. */
+export interface RemoteServer {
+    server: string;
+    plugin?: string;
+}
+
+export interface RemoteTool extends RemoteServer {
+    tool: string;
+    /** Other names of its server, when that is in the place of another. */
+    also?: RemoteServer[];
+}
+
 /** A tool call as opencode has it. */
 export interface OwnCall {
     tool: string;
     input: unknown;
     /** For a tool of an MCP server. */
-    remote?: { server: string; plugin?: string; tool: string };
+    remote?: RemoteTool;
 }
 
 /** The same call, or a part of it, in the words of a harness. */
@@ -203,7 +215,8 @@ const PASCAL: Record<string, string> = {
 
 function remoteName(
     format: HookFormat,
-    { server, plugin, tool }: NonNullable<OwnCall['remote']>,
+    { server, plugin }: RemoteServer,
+    tool: string,
 ): string {
     if (format !== 'claude') return `${server}-${tool}`;
     const owner = plugin === undefined ? server : `plugin_${plugin}_${server}`;
@@ -220,7 +233,18 @@ export function toTheirs(
     directory: string,
 ): TheirCall[] | undefined {
     const { tool, input, remote } = call;
-    if (remote) return [{ name: remoteName(format, remote), input }];
+    if (remote) {
+        const { tool: name, also = [] } = remote;
+        return [
+            {
+                name: remoteName(format, remote, name),
+                ...(also.length
+                    ? { also: also.map((it) => remoteName(format, it, name)) }
+                    : {}),
+                input,
+            },
+        ];
+    }
     if (tool === 'patch' && format === 'claude')
         return readPatch(String(record(input).patchText))?.map((part) => {
             const file_path = path.resolve(directory, expanded(part.file));
