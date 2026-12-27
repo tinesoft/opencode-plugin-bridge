@@ -42,9 +42,10 @@ In `packages/opencode-plugin-bridge/src`:
 | `hooks/engine.ts`        | Which hooks run at a moment, in what order, and what they answer        |
 | `hooks/hidden.ts`        | The bridge's own agents that work for hooks, and who may use them       |
 | `hooks/http.ts`          | Sends an `http` hook, to addresses that it may reach only               |
-| `hooks/judge.ts`         | The model that decides for `prompt` and `agent` hooks                   |
+| `hooks/judge.ts`         | Has a model decide for `prompt` and `agent` hooks                       |
 | `hooks/match.ts`         | Which calls a matcher or an `if` rule of a hook covers                  |
 | `hooks/mcp-tool.ts`      | Calls the tool of an `mcp_tool` hook, under the user's rules            |
+| `hooks/models.ts`        | The model for a `prompt` or `agent` hook: one that the user chose       |
 | `hooks/moments.ts`       | The moments of opencode at which hooks run, and what an answer does     |
 | `hooks/patch.ts`         | opencode's patches as the edits of Claude Code, and back                |
 | `hooks/payload.ts`       | The input of a hook, in the spelling of its event                       |
@@ -55,6 +56,7 @@ In `packages/opencode-plugin-bridge/src`:
 | `hooks/transcripts.ts`   | A session as the transcript file that hooks of Claude Code read         |
 | `called.ts`              | Which tool a call means, whatever name the model gave it                |
 | `render.ts`              | Arguments and embedded shell                                            |
+| `events.ts`, `time.ts`   | Following opencode's events, and waiting no longer than Node can        |
 | `files.ts`               | Safe reads: a store or a repository's file can be missing or hostile    |
 | `index.ts`, `cli.ts`     | The opencode plugin, and the `list` command. Both use only `discover()` |
 

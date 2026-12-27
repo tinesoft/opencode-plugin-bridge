@@ -4,6 +4,7 @@ import {
     type ChildProcess,
     type ChildProcessWithoutNullStreams,
 } from 'node:child_process';
+import { waitable } from '../time.ts';
 
 export interface Launch {
     file: string;
@@ -98,8 +99,7 @@ export class Processes {
                     ? undefined
                     : setTimeout(
                           () => kill({ error: 'timed out', timedOut: true }),
-                          // A longer one would count as none in Node.
-                          Math.min(timeoutMs, 2 ** 31 - 1),
+                          waitable(timeoutMs),
                       );
             signal.addEventListener('abort', onAbort);
             for (const name of ['stdout', 'stderr'] as const)

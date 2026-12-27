@@ -2,17 +2,13 @@ import type { Plugin } from '@opencode/plugin';
 import { DELEGATION } from '../agents.ts';
 import { record } from '../files.ts';
 import { isRecord } from '../frontmatter.ts';
+import { aborted, timeoutSignal } from '../time.ts';
 import type { HookDef, Rule } from '../types.ts';
 import type { Answer } from './answers.ts';
-import type { Moment, Runner } from './engine.ts';
+import type { Runner } from './engine.ts';
 import { VERIFIER } from './hidden.ts';
+import { modelFor, type ModelRef } from './models.ts';
 import { toLines, type Messages } from './transcripts.ts';
-
-/** A model, as opencode names one. */
-export interface ModelRef {
-    providerID: string;
-    id: string;
-}
 
 /** The tool with which the agent of `agent` hooks answers. It begins like opencode's own tools, so that no MCP server that an agent may use can have it. */
 export const ANSWER = 'opencode_plugin_bridge_answer';
@@ -34,8 +30,6 @@ const VERIFIER_RULES: Rule[] = [
     { action: ANSWER, resource: '*', effect: 'allow' },
 ];
 
-/** opencode's own provider. Its free models are there although the user never chose them. */
-export const OWN_PROVIDER = 'opencode';
 /** Claude Code runs this many `prompt` and `agent` hooks at once. */
 const MAX_AT_ONCE = 12;
 export const MAX_STEPS = 50;
@@ -112,8 +106,6 @@ export function toAnswer(
 interface Sessions {
     /** Settles once the agent for a check may do nothing by itself. */
     ready: () => Promise<void>;
-    /** The model that the user chose for a session. It throws when the one of the session is not there. */
-    modelOf: (sessionID: string) => Promise<ModelRef | undefined>;
     messages: (sessionID: string) => Promise<Messages>;
     /** The rules that hold in a session: those of its agent, then its own. */
     permissionsOf: (sessionID: string) => Promise<readonly object[]>;
@@ -255,14 +247,15 @@ export class Judge {
         if (!isInner) await this.turn();
         try {
             if (signal.aborted) return {};
+            const timeout = timeoutSignal(timeoutMs);
             const both = AbortSignal.any([
                 signal,
-                ...(timeoutMs === undefined
-                    ? []
-                    : [AbortSignal.timeout(Math.min(timeoutMs, 2 ** 31 - 1))]),
+                ...(timeout ? [timeout] : []),
             ]);
             const said = await Promise.race([
-                this.modelFor(hook, moment).then((model) => ask(both, model)),
+                modelFor(this.ctx, hook, source?.sessionID).then((model) =>
+                    ask(both, model),
+                ),
                 aborted(both),
             ]);
             // Its plugin was turned off meanwhile.
@@ -298,35 +291,6 @@ export class Judge {
         else this.active--;
     }
 
-    /**
-     * The model that a hook names, if exactly one of the user's own providers has it. Else the session's:
-     * what a hook checks goes to no provider that the user didn't choose.
-     */
-    private async modelFor(
-        { handler }: HookDef,
-        { source }: Moment,
-    ): Promise<ModelRef> {
-        if (typeof handler.model === 'string' && handler.model) {
-            const { data } = await this.ctx.model.list();
-            const found = data.filter(
-                ({ id, providerID }) =>
-                    String(id) === handler.model &&
-                    String(providerID) !== OWN_PROVIDER,
-            );
-            const [only] = found;
-            if (only && found.length === 1)
-                return {
-                    providerID: String(only.providerID),
-                    id: String(only.id),
-                };
-        }
-        const model = source && (await this.sessions.modelOf(source.sessionID));
-        // opencode would take one of its own free models then.
-        if (!model)
-            throw new Error('you have chosen no model that it could ask');
-        return model;
-    }
-
     private async conversation(sessionID: string): Promise<string> {
         const messages = await this.sessions.messages(sessionID);
         const text = toLines(messages, { sessionID, cwd: '' })
@@ -356,10 +320,3 @@ function withoutInstructions<
         return text ? [{ ...part, text }] : [];
     });
 }
-
-const aborted = (signal: AbortSignal) =>
-    new Promise<never>((_, reject) => {
-        const end = () => reject(new Error('timed out'));
-        if (signal.aborted) end();
-        else signal.addEventListener('abort', end, { once: true });
-    });

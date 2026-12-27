@@ -5,6 +5,7 @@ import type { Plugin } from '@opencode/plugin';
 import type { PermissionHooks } from '@opencode/plugin/promise/permission';
 import type { SessionHooks } from '@opencode/plugin/promise/session';
 import type { ToolHooks } from '@opencode/plugin/promise/tool';
+import { followEvents } from '../events.ts';
 import { isFile, readText, record } from '../files.ts';
 import { isRecord } from '../frontmatter.ts';
 import { calledTool } from '../called.ts';
@@ -12,17 +13,11 @@ import { ownServer, toolPrefix } from '../mcp.ts';
 import type { BridgedPlugin, HookDef } from '../types.ts';
 import { forModel } from './answers.ts';
 import { Engine, type Moment, type Outcome, type Payload } from './engine.ts';
-import {
-    ANSWER,
-    Judge,
-    OWN_PROVIDER,
-    MAX_STEPS,
-    VERIFIER_SYSTEM,
-    type ModelRef,
-} from './judge.ts';
+import { ANSWER, Judge, MAX_STEPS, VERIFIER_SYSTEM } from './judge.ts';
 import { CALLER, HiddenAgents, VERIFIER } from './hidden.ts';
 import { ToolCalls } from './mcp-tool.ts';
-import { toPascal } from './payload.ts';
+import { agentOf } from './models.ts';
+import { payloadOf, type Fields, type Session } from './payload.ts';
 import {
     agentName,
     copilotAgentName,
@@ -52,7 +47,6 @@ const MAX_CONTINUED = 8;
 /** What Claude Code gives all hooks together when a session ends. */
 const END_MS = 1500;
 const IDLE_MS = 60_000;
-const RETRY_MS = 1000;
 const MAX_SUMMARY = 500;
 
 interface Running {
@@ -63,16 +57,7 @@ interface Running {
 }
 
 /** What the bridge remembers of a session while opencode runs. */
-interface State {
-    id: string;
-    /** For a subagent's: the session that started it, and the one that all of it belongs to. */
-    parent?: string;
-    root: string;
-    agent?: string;
-    /** It checks another session for an `agent` hook. */
-    isVerifier?: boolean;
-    model?: ModelRef;
-    prompt?: string;
+interface State extends Session {
     /** Set once the hooks for its start have run, or do. */
     started?: Promise<void>;
     /** Texts for the model, for its next step. */
@@ -88,15 +73,6 @@ interface State {
     batch: object[];
     running: Map<string, Running>;
     idle?: NodeJS.Timeout;
-}
-
-/** The fields of a hook's input that only its event has. */
-interface Fields {
-    claude?: object;
-    /** Copilot CLI's, in its own spelling. */
-    copilot?: object;
-    /** The name of the tool that they are about, in Claude Code's spelling. */
-    tool?: string;
 }
 
 /** Runs the hooks of plugins on the events of opencode. */
@@ -143,13 +119,12 @@ export class HookMoments {
         });
         this.judge = new Judge(ctx, {
             ready: () => this.hidden.close(),
-            modelOf: (id) => this.modelOf(id),
             messages: (id) => this.messages(id),
             permissionsOf: async (id) => {
                 const { permissions = [] } = await ctx.session.get({
                     sessionID: id as never,
                 });
-                const agent = await this.agentOf(id);
+                const agent = await agentOf(ctx, id);
                 return [...(agent?.permissions ?? []), ...permissions];
             },
             adopt: (id, origin) => this.adopt(id, origin),
@@ -238,99 +213,27 @@ export class HookMoments {
         const { parentID, agent } = await get(sessionID);
         let root = parentID as string | undefined;
         for (let up = root; up; up = (await get(up)).parentID) root = up;
-        return {
+        return newState({
             id: sessionID,
             ...(parentID ? { parent: parentID } : {}),
             root: root ?? sessionID,
             ...(agent ? { agent } : {}),
-            notes: [],
-            continued: 0,
-            isContinuing: false,
-            batch: [],
-            running: new Map(),
-        };
+        });
     }
 
     private async adopt(sessionID: string, origin: string): Promise<void> {
         this.verifiers.add(sessionID);
         const { root } = await this.state(origin);
-        const state: State = {
+        const state = newState({
             id: sessionID,
             parent: origin,
             root,
             agent: VERIFIER,
             isVerifier: true,
-            // It has no start or end of its own for hooks.
-            started: Promise.resolve(),
-            notes: [],
-            continued: 0,
-            isContinuing: false,
-            batch: [],
-            running: new Map(),
-        };
+        });
+        // It has no start or end of its own for hooks.
+        state.started = Promise.resolve();
         this.states.set(sessionID, Promise.resolve(state));
-    }
-
-    /**
-     * The model that the user chose for a session: its own, else that of its agent, else their default.
-     * One of the last two that isn't there is passed over, as in opencode. Without any, opencode picks one. That only counts once the session runs on it, and not when it is
-     * one of opencode's own, which the user may not even know of.
-     */
-    private async modelOf(sessionID: string): Promise<ModelRef | undefined> {
-        const { model } = await this.ctx.session.get({
-            sessionID: sessionID as never,
-        });
-        const { data } = await this.ctx.model.list();
-        const isThere = (ref: ModelRef) =>
-            data.some(
-                ({ providerID, id, enabled }) =>
-                    String(providerID) === ref.providerID &&
-                    String(id) === ref.id &&
-                    enabled,
-            );
-        // opencode doesn't run the session on another one either.
-        if (model && !isThere(refOf(model)))
-            throw new Error('the model of the session is not there');
-        if (model) return refOf(model);
-        for (const find of [
-            async () => (await this.agentOf(sessionID))?.model,
-            () => this.defaultModel(),
-        ]) {
-            const chosen = await find();
-            if (chosen && isThere(refOf(chosen))) return refOf(chosen);
-        }
-        const last = (await this.messages(sessionID)).findLast(
-            (message) => message.type === 'assistant',
-        );
-        return last && String(last.model.providerID) !== OWN_PROVIDER
-            ? refOf(last.model)
-            : undefined;
-    }
-
-    /**
-     * The user's default model, if they have set one: `ctx.model.default()` gives one of opencode's
-     * otherwise. A transform that is there from the start runs before opencode has read their choice.
-     */
-    private async defaultModel(): Promise<ModelRef | undefined> {
-        let found: ModelRef | undefined;
-        const look = await this.ctx.model.transform((editor) => {
-            const { providerID, modelID } = editor.default.get() ?? {};
-            found = providerID && modelID ? { providerID, id: modelID } : found;
-        });
-        await look.dispose();
-        return found;
-    }
-
-    /** The agent that a session runs with. */
-    private async agentOf(sessionID: string) {
-        const { agent } = await this.ctx.session.get({
-            sessionID: sessionID as never,
-        });
-        const { data } = await this.ctx.agent.list();
-        // opencode lists its default first.
-        return agent === undefined
-            ? data[0]
-            : data.find(({ id }) => id === agent);
     }
 
     /** For a session that checks another one: the agent of that. */
@@ -339,7 +242,7 @@ export class HookMoments {
         const { parent } = await this.state(sessionID);
         return parent === undefined
             ? undefined
-            : (await this.agentOf(parent))?.id;
+            : (await agentOf(this.ctx, parent))?.id;
     }
 
     private messages(sessionID: string): Promise<Messages> {
@@ -348,19 +251,8 @@ export class HookMoments {
 
     /** The input of the hooks of one moment. It is only put together when there is a hook. */
     private payload(state: State, event: string, fields: Fields): Payload {
-        const {
-            id,
-            parent,
-            root,
-            agent = '',
-            model,
-            prompt,
-            isVerifier,
-        } = state;
-        const now = new Date();
-        const cwd = this.directory;
-        let transcript: Promise<string> | undefined;
-        const write = async () => {
+        return payloadOf(state, event, fields, this.directory, async () => {
+            const { root } = state;
             try {
                 return await this.transcripts.write(
                     root,
@@ -371,73 +263,7 @@ export class HookMoments {
                 warn(`no transcript for hooks: ${String(error)}`);
                 return '';
             }
-        };
-        return async ({ format, event: spelt }: HookDef) => {
-            if (format === 'claude') {
-                transcript ??= write();
-                return {
-                    session_id: root,
-                    transcript_path: await transcript,
-                    cwd,
-                    hook_event_name: event,
-                    ...(prompt ? { prompt_id: prompt } : {}),
-                    permission_mode: 'default',
-                    ...(model ? { model: model.id } : {}),
-                    ...(isVerifier
-                        ? { agent_id: `hook-agent-${id}` }
-                        : parent
-                          ? { agent_id: id, agent_type: agentName(agent) }
-                          : {}),
-                    ...fields.claude,
-                };
-            }
-            const type = copilotAgentName(agent);
-            // The start and end of a subagent are events of the session above it.
-            const isAbout =
-                event === 'SubagentStart' || event === 'SubagentStop';
-            const session = isAbout ? (parent ?? id) : id;
-            // Copilot CLI speaks to these as to those in its own spelling.
-            const isOld = [
-                'PermissionRequest',
-                'SubagentStart',
-                'Notification',
-            ];
-            if (format === 'camel' || isOld.includes(event))
-                return {
-                    sessionId: session,
-                    timestamp: now.getTime(),
-                    cwd,
-                    ...(parent && format === 'camel'
-                        ? {
-                              agentId: id,
-                              agentType: type,
-                              parentAgentId: parent,
-                          }
-                        : {}),
-                    ...(parent && format === 'pascal'
-                        ? {
-                              agent_id: id,
-                              agent_type: type,
-                              parent_agent_id: parent,
-                          }
-                        : {}),
-                    ...fields.copilot,
-                };
-            return {
-                hook_event_name: spelt,
-                session_id: session,
-                timestamp: now.toISOString(),
-                cwd,
-                ...(parent
-                    ? {
-                          agent_id: id,
-                          agent_type: type,
-                          parent_agent_id: parent,
-                      }
-                    : {}),
-                ...toPascal(fields.copilot ?? {}, fields.tool),
-            };
-        };
+        });
     }
 
     /** What a hook that went on by itself wants in the end. */
@@ -597,13 +423,9 @@ export class HookMoments {
                     tool_use_id: id,
                 },
             );
-            const refusal = outcomes.findLast(
-                ({ block }) => block !== undefined,
-            );
-            if (refusal)
-                throw new Error(
-                    `${name}:${part.name} hook error: ${refusal.block}`,
-                );
+            const refusal = refusalOf(outcomes);
+            if (refusal !== undefined)
+                throw new Error(`${name}:${part.name} hook error: ${refusal}`);
             asks.push(...outcomes.flatMap(({ ask }) => ask ?? []));
             const change = outcomes.findLast(
                 ({ input }) => input !== undefined,
@@ -721,13 +543,10 @@ export class HookMoments {
         const parts = toTheirs(call, 'claude', this.directory) ?? [own];
         // A patch of several files is there as a whole.
         const { name, input } = (parts.length === 1 && parts[0]) || own;
-        const why =
-            [...new Set(reasons.filter(Boolean))].join('\n') ||
-            'A hook of a plugin wants you to decide.';
         const what = parts.map(
             (part) => `${part.name}: ${summary(part.input)}`,
         );
-        this.reasons.set(id, [why, ...what].join('\n\n'));
+        this.reasons.set(id, [questionOf(reasons), ...what].join('\n\n'));
         try {
             await this.ctx.permission.assert({
                 sessionID,
@@ -811,10 +630,8 @@ export class HookMoments {
                 { name, subject: theirs, call: theirs },
                 { tool_name: theirs.name, tool_input: theirs.input },
             );
-            const refusal = outcomes.findLast(
-                ({ block }) => block !== undefined,
-            );
-            if (refusal?.block !== undefined) return refuse(refusal.block);
+            const refusal = refusalOf(outcomes);
+            if (refusal !== undefined) return refuse(refusal);
         }
         const [own] = toTheirs(call, 'pascal', this.directory) ?? [];
         if (!own) return;
@@ -878,9 +695,8 @@ export class HookMoments {
                     'A hook wants another address, which cannot be put in here. Use the tool webfetch.',
                 );
             if (!asks.length) return;
-            const why = asks.filter(Boolean).join('\n');
             event.effect = 'ask';
-            event.message = why || 'A hook of a plugin wants you to decide.';
+            event.message = questionOf(asks);
         } catch (error) {
             event.effect = 'deny';
             event.message =
@@ -1093,10 +909,8 @@ export class HookMoments {
                 { name },
                 { prompt: text },
             );
-            const refusal = outcomes.findLast(
-                ({ block }) => block !== undefined,
-            );
-            if (refusal?.block !== undefined) refuse(refusal.block);
+            const refusal = refusalOf(outcomes);
+            if (refusal !== undefined) refuse(refusal);
             if (ending !== undefined) refuse(ending);
         }
         for (const outcome of await this.copilot(
@@ -1200,8 +1014,8 @@ export class HookMoments {
             { name: 'PostToolBatch' },
             { tool_calls: calls },
         );
-        const refusal = outcomes.findLast(({ block }) => block !== undefined);
-        if (refusal?.block !== undefined) state.ending ??= refusal.block;
+        const refusal = refusalOf(outcomes);
+        if (refusal !== undefined) state.ending ??= refusal;
     }
 
     private async interrupt(state: State): Promise<void> {
@@ -1346,9 +1160,9 @@ export class HookMoments {
         );
         // What they print is for the summary, not for the model's next step.
         state.notes.splice(kept);
-        const refusal = outcomes.findLast(({ block }) => block !== undefined);
-        if (refusal?.block !== undefined)
-            throw new Error(`A hook stopped the compaction: ${refusal.block}`);
+        const refusal = refusalOf(outcomes);
+        if (refusal !== undefined)
+            throw new Error(`A hook stopped the compaction: ${refusal}`);
         const instructions = outcomes.flatMap(({ context }) => context ?? []);
         if (instructions.length)
             event.system.push({
@@ -1383,35 +1197,25 @@ export class HookMoments {
     }
 
     /** Follows what opencode only tells of. */
-    private async listen(): Promise<void> {
-        const { signal } = this.stopping;
-        const types = [
-            'form.created',
-            'permission.asked',
-            'session.compaction.ended',
-            'session.deleted',
-            'session.execution.failed',
-            'session.execution.interrupted',
-            'session.inbox.enqueued',
-        ] as const;
-        while (!signal.aborted) {
-            try {
-                for await (const { type, ...rest } of this.ctx.event.subscribe({
-                    types,
-                    signal,
-                })) {
-                    const data = record((rest as { data?: unknown }).data);
-                    // Not one after the other: a hook can take its time.
-                    void this.quietly(() => this.told(type, data));
-                }
-            } catch (error) {
-                if (!signal.aborted) warn(`events failed: ${String(error)}`);
-            }
-            // The stream failed or ended.
-            await wait(RETRY_MS, undefined, { signal, ref: false }).catch(
-                () => undefined,
-            );
-        }
+    private listen(): Promise<void> {
+        return followEvents(
+            this.ctx,
+            [
+                'form.created',
+                'permission.asked',
+                'session.compaction.ended',
+                'session.deleted',
+                'session.execution.failed',
+                'session.execution.interrupted',
+                'session.inbox.enqueued',
+            ],
+            this.stopping.signal,
+            ({ type, data }) => {
+                // Not one after the other: a hook can take its time.
+                void this.quietly(() => this.told(type, record(data)));
+            },
+            (error) => warn(`events failed: ${String(error)}`),
+        );
     }
 
     private async told(
@@ -1512,6 +1316,24 @@ export class HookMoments {
 
 const warn = (text: string) => console.warn(`opencode-plugin-bridge: ${text}`);
 
+const newState = (session: Session): State => ({
+    ...session,
+    notes: [],
+    continued: 0,
+    isContinuing: false,
+    batch: [],
+    running: new Map(),
+});
+
+/** Why hooks of Claude Code refuse, if one does. */
+const refusalOf = (outcomes: Outcome[]): string | undefined =>
+    outcomes.findLast(({ block }) => block !== undefined)?.block;
+
+/** What the user is told when hooks want them to decide. */
+const questionOf = (reasons: string[]): string =>
+    [...new Set(reasons.filter(Boolean))].join('\n') ||
+    'A hook of a plugin wants you to decide.';
+
 const reminder = (text: string) =>
     `<system-reminder>\n${text}\n</system-reminder>`;
 
@@ -1543,11 +1365,6 @@ function summary(input: unknown): string {
     const text = JSON.stringify(input) ?? '';
     return text.length > MAX_SUMMARY ? `${text.slice(0, MAX_SUMMARY)}…` : text;
 }
-
-const refOf = (model: { providerID: string; id: string }): ModelRef => ({
-    providerID: String(model.providerID),
-    id: String(model.id),
-});
 
 /** False for a call that was refused before it began. */
 function didRun({ message, ...rest }: Error): boolean {

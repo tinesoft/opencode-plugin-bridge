@@ -4,6 +4,7 @@ import type { Plugin } from '@opencode/plugin';
 import { isRecord } from '../frontmatter.ts';
 import { toolPrefix } from '../mcp.ts';
 import { effectOf } from '../agents.ts';
+import { aborted, timeoutSignal } from '../time.ts';
 import type { BridgedPlugin, Rule } from '../types.ts';
 import { claudeReply, type Reply } from './answers.ts';
 import { labelOf } from './command.ts';
@@ -91,10 +92,7 @@ export class ToolCalls {
     readonly run: Runner = async (_, hook, input, surroundings) => {
         const { signal, timeoutMs, moment } = surroundings;
         const { handler } = hook;
-        const timeout =
-            timeoutMs === undefined
-                ? undefined
-                : AbortSignal.timeout(Math.min(timeoutMs, 2 ** 31 - 1));
+        const timeout = timeoutSignal(timeoutMs);
         const both = AbortSignal.any([signal, ...(timeout ? [timeout] : [])]);
         const id = `hook_${randomUUID()}`;
         let reply: Reply;
@@ -106,12 +104,7 @@ export class ToolCalls {
                 { source: moment.source, id, signal: both },
             );
             // A server can ignore that the call has ended.
-            const ended = new Promise<never>((_, reject) => {
-                both.addEventListener('abort', () =>
-                    reject(new Error('timed out')),
-                );
-            });
-            reply = { stdout: await Promise.race([call, ended]) };
+            reply = { stdout: await Promise.race([call, aborted(both)]) };
         } catch (error) {
             reply = {
                 error: error instanceof Error ? error.message : String(error),

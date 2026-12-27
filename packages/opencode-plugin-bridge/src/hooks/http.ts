@@ -2,6 +2,7 @@ import { lookup } from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import { BlockList, isIP } from 'node:net';
+import { timeoutSignal } from '../time.ts';
 import type { BridgedPlugin, HookDef } from '../types.ts';
 import {
     claudeReply,
@@ -139,10 +140,7 @@ export async function runHttp(
         /\$\{(\w+)\}/g,
         (whole, name: string) => (isOwn(name) ? (paths[name] ?? '') : whole),
     );
-    const timeout =
-        timeoutMs === undefined
-            ? undefined
-            : AbortSignal.timeout(Math.min(timeoutMs, 2 ** 31 - 1));
+    const timeout = timeoutSignal(timeoutMs);
     let reply: Reply;
     try {
         const url = new URL(address);

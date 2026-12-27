@@ -40,7 +40,7 @@ Decided while building (the rest is in the spec):
 
 Decided while fixing the review's findings:
 
-- The model of the session comes from what the user chose (spec). `ctx.model.default()` can't tell that from opencode's own pick, and a transform registered at the start runs before the user's config, so `HookHost.defaultModel` looks each time.
+- The model of the session comes from what the user chose (spec). `ctx.model.default()` can't tell that from opencode's own pick, and a transform registered at the start runs before the user's config, so `defaultModel` (`src/hooks/models.ts`) looks each time.
 - Decided by the maintainer: with no model chosen anywhere, a hook uses the model the session last ran on, unless it is of opencode's own provider.
 - `src/hooks/hidden.ts` holds the bridge's own agents. opencode applies a transform that is registered at the start before the config, and one registered later after it. So `register` adds them early, to get the user's rules, and `close` takes every permission from them by the first request.
 - A `fetch` in `execute` is checked in `permission.evaluate`. opencode's hook for a tool call never sees its address.
@@ -61,7 +61,7 @@ Names for tickets 04 and 05:
 
 - `src/hooks/declare.ts`: `readClaudeHooks` and `readCopilotHooks` take a `HookSource` and return `DeclaredHooks`. `isPortable` recognises a portable file. `finish` (`src/components.ts`) names both kinds in `skippedHooks` until they are carried over.
 - `HookDef` (`src/types.ts`) has `event` as spelt, `moment` in Claude Code's words, and `format`, which decides how a hook is spoken to.
-- `Engine.matching` (`src/hooks/engine.ts`) picks the hooks of a moment. Hooks that count only while a skill or an agent is active can be selected there: a `Moment` has its session in `source`. `HookHost` (`src/hooks/host.ts`) keeps a `State` per session, with its agent.
+- `Engine.matching` (`src/hooks/engine.ts`) picks the hooks of a moment. Hooks that count only while a skill or an agent is active can be selected there: a `Moment` has its session in `source`. `HookMoments` (`src/hooks/moments.ts`) keeps a `State` per session, with its agent.
 - In the rig: `HookRig` (`e2e/hooks-rig.ts`) runs one plugin in its CLI (`inCli`) and in opencode (`inOpencode`) with the same answers of the model. `record(name)` keeps what a hook was given, `check` answers a hook's model, `reload()` waits for changed hooks.
 
 Not tested: real models, Windows and macOS, managed settings against the real CLI, Copilot CLI's `preCompact` and `errorOccurred`, `PermissionRequest`, `Notification` and `PreCompact` in Claude Code itself, hooks over real `https`.
