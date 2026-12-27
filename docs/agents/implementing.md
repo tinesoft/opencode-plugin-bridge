@@ -7,7 +7,7 @@ For whoever builds a ticket, and for whoever delegates tickets to subagents. A d
 1. Start from the integration branch's tip: in a worktree, check that `HEAD` is that tip, and reset your branch onto it if not.
 2. Read `CONTRIBUTING.md` ("Testing", "Reviewing"), `GLOSSARY.md`, the ticket, its spec and the ADRs they name, and the `## Comments` of the tickets it is blocked by.
 3. Build it test-first, in the seams `CONTRIBUTING.md` lists. A departure from the spec changes the spec in the same commit.
-4. Rebase onto the integration branch's tip, then run on that tree: `pnpm nx run-many -t lint typecheck test`, `pnpm e2e` and `pnpm format:check`. Add `pnpm compare` when `src/policy.ts` or the version of Claude Code changes.
+4. Rebase onto the integration branch's tip, then run on that tree: `pnpm nx run-many -t lint typecheck test`, `pnpm e2e` and `pnpm format:check`. Add `pnpm compare` when `src/policy.ts`, `src/hooks/match.ts`, `src/hooks/shell-lines.ts` or the version of Claude Code changes.
 5. In the ticket, tick the boxes you verified, set `Status: resolved`, and write under `## Comments`: names later tickets need, decisions, known limits. Commit it with the code.
 6. Report the branch, the commits, the result of each check, and what you didn't verify.
 

@@ -1,0 +1,1545 @@
+zap x
+echo x
+echo $HOME
+echo $((1+1))
+echo $((1+$(zap x)))
+echo $(zap x)
+echo $(date)
+echo "$(zap x)"
+echo ${X}
+echo ${X:-$(zap x)}
+echo ${X:-y}
+echo "${X:-y}"
+X=1
+X=$(zap x)
+X=1 zap x
+X=$(date) echo y
+$X
+echo $'a'
+doas zap x
+sudo zap x
+{ zap x; }
+{ echo x; }
+( echo x )
+( zap x )
+function f { zap x; }; f
+f() { zap x; }; f
+f() { echo x; }; f
+case x in x) zap x;; esac
+case x in x) echo x;; esac
+if true; then echo x; fi
+if zap x; then echo x; fi
+for i in 1 2; do echo $i; done
+for i in $(zap x); do echo $i; done
+while true; do echo x; done
+until false; do zap x; done
+select a in b; do zap x; done
+[[ -n $(zap x) ]]
+[[ -n x ]]
+[ -n x ]
+[ -n $(zap x) ]
+((1+1))
+(( $(zap x) ))
+let x=1
+eval "zap x"
+eval zap x
+bash -c "zap x"
+sh -c 'zap x'
+find . -delete
+echo x >$(zap x)
+cat <<< x
+cat <<< $(zap x)
+cat <(zap x)
+echo a && zap x
+echo a || zap x
+echo a ; zap x
+echo a & zap x
+echo a | zap x
+echo a |& zap x
+! zap x
+! echo x
+time zap x
+coproc zap x
+coproc { echo x; }
+\zap x
+r\m x
+r"m" x
+/bin/zap x
+./zap x
+nohup zap x
+command zap x
+builtin echo x
+exec zap x
+env zap x
+env A=1 zap x
+env -i zap x
+nice -n 5 zap x
+timeout 5 zap x
+timeout -k 1 5 zap x
+stdbuf -o0 zap x
+ionice zap x
+setsid zap x
+busybox zap x
+watch zap x
+strace zap x
+echo "unterminated
+echo 'unterminated
+echo )
+echo x )
+echo {a,b}
+echo *
+echo ~
+RM x
+echo zap x
+echo "zap x"
+# zap x
+echo a # zap x
+trap "zap x" EXIT
+trap 'echo x' EXIT
+source ./x
+. ./x
+declare x=$(zap x)
+export X=1
+export X=$(zap x)
+readonly X=1
+local x=1
+test -n x
+unset x
+a[0]=1
+a[$(zap x)]=1
+a=(1 2)
+a=($(zap x))
+echo ${a[@]}
+echo ${!a}
+echo ${#a}
+echo ${a//x/y}
+echo ${a//$(zap x)/y}
+echo ${a@P}
+echo $1 $@ $# $? $$ $!
+echo $[1+1]
+echo $[$(zap x)]
+echo x 2>&1
+echo x &> f
+echo x >| f
+echo x {fd}> f
+2>f zap x
+> f zap x
+>f
+[[ x == y && a == b ]]
+echo a;
+;zap x
+echo a;; zap x
+if
+fi
+then zap x
+do zap x
+zap x y z
+echo !!
+echo \$(zap x)
+echo '$(zap x)'
+echo "\$(zap x)"
+echo "\`zap x\`"
+echo `zap x`
+echo `echo \`zap x\``
+cat $(<f)
+echo $(<f)
+echo {1..3}
+noglob zap x
+pushd x
+cd $(zap x)
+cd $X
+git $X
+${X} y
+"$X" y
+"$X y"
+r$X y
+echo $HOME/x
+echo "$HOME"
+echo "$HOME/x"
+echo $PWD
+echo "$PWD"
+echo $USER
+echo $PATH
+echo $TMPDIR
+echo "a $X b"
+echo a$X
+echo "$X"
+X=1; echo $X
+X=1; echo "$X"
+X=$(date); echo $X
+X=$(date); echo "$X"
+X=$Y
+X="$Y"
+X="a b"
+X=$HOME/x
+X=$((1+1))
+export X=$Y
+export $X
+export PATH="$HOME/bin:$PATH"
+echo $((X+1))
+echo $(( 1 + 2 ))
+echo $(echo $(zap x))
+echo "$(echo "$(zap x)")"
+echo $(zap x; echo y)
+echo $(zap x | cat)
+echo $(zap x > f)
+echo $(X=1 zap x)
+echo $($X zap)
+echo $(echo "a")
+echo $(echo $HOME)
+echo $(echo $X)
+echo "a $(zap x) b"
+echo a$(zap x)b
+$(zap x)
+"$(zap x)" y
+echo $(if true; then zap x; fi)
+echo $(( $X ))
+echo $()
+echo $
+echo a$ b
+echo "$"
+echo "a$"
+echo \.
+echo \*
+echo \'
+echo \"
+echo \\
+echo \(
+echo \| zap x
+echo \& zap x
+echo \a
+echo \ b
+echo a\ b
+echo \$HOME
+echo \`
+echo \#
+echo \;
+echo \; zap x
+echo \{a
+echo "a\"b"
+echo "a\\"
+echo "a\nb"
+echo "a\!b"
+echo "`zap x`"
+echo a{b
+echo }
+echo a}
+echo {}
+echo {a}
+echo "{a,b}"
+echo '{a,b}'
+echo a=b
+echo a[0]
+echo [a-z]
+echo ?
+echo !
+echo a!b
+echo ^
+echo %
+echo @(a|b)
+echo a#b
+echo #b
+echo a >&2
+echo a 2>/dev/null
+echo a > /dev/null 2>&1
+echo a >> f
+echo a > $X
+echo a > "$X"
+echo a > $HOME/f
+echo a > "f g"
+echo a > 'f'
+echo a >f*
+echo a <f
+echo a <&3
+echo a 3<>f
+echo a >&-
+echo a <<<"b c"
+echo a <<< $X
+echo a >(zap x)
+sudo -u bob zap x
+sudo -E zap x
+sudo -- zap x
+sudo echo zap x
+sudo sudo zap x
+sudo env A=1 zap x
+sudo $X
+sudo bash -c "zap x"
+doas -u bob zap x
+su -c "zap x"
+pkexec zap x
+runuser -u bob zap x
+chroot / zap x
+unshare zap x
+flock f zap x
+taskset 1 zap x
+chrt 1 zap x
+ionice -c 2 -n 1 zap x
+setsid -w zap x
+watch -n 1 zap x
+strace -o f zap x
+ltrace zap x
+gdb --args zap x
+valgrind zap x
+perf stat zap x
+nocorrect zap x
+- zap x
+npx zap x
+npx -y zap x
+pnpm exec zap x
+uv run zap x
+rtk zap x
+docker exec c zap x
+fakeroot zap x
+unbuffer zap x
+xvfb-run zap x
+systemd-run zap x
+caffeinate zap x
+direnv exec . zap x
+nsenter zap x
+entr zap x
+chronic zap x
+gosu bob zap x
+tini zap x
+torsocks zap x
+stdbuf -o 0 zap x
+time -p zap x
+/usr/bin/time zap x
+/usr/bin/env zap x
+/usr/bin/sudo zap x
+exec -a n zap x
+exec > f
+command -v zap
+command -p zap x
+command -- zap x
+builtin zap x
+env -u X zap x
+env -S "zap x"
+env - zap x
+env -- zap x
+env
+env $X zap x
+xargs -I{} zap {}
+xargs -n 1 zap
+xargs -0 zap -f
+xargs -P 4 -n 1 zap x
+xargs
+xargs sh -c "zap x"
+nice zap x
+nice -5 zap x
+nice -n5 zap x
+nice --adjustment=5 zap x
+nohup -- zap x
+nohup nice zap x
+timeout 5s zap x
+timeout -s KILL 5 zap x
+timeout --signal=KILL 5 zap x
+timeout --foreground 5 zap x
+timeout $X zap x
+timeout 5 $X
+A=1 B=2 zap x
+A= zap x
+A="b c" zap x
+A='b' zap x
+A=$X zap x
+A+=b zap x
+PATH=/x zap x
+LD_PRELOAD=/x zap x
+A=1 sudo zap x
+A=1 $X y
+if zap x; then :; fi
+if ! zap x; then echo a; else zap y; fi
+if a; then b; elif zap x; then c; fi
+while read l; do zap x; done < f
+while read l; do zap $l; done
+while zap x; do echo a; done
+(zap x; echo a)
+(cd a && zap x)
+( (zap x) )
+((zap x))
+(zap x) > f
+(zap x) | cat
+[[ -f a && -f b ]] && zap x
+[[ $X == a ]] && zap x
+[ "$X" = a ] && zap x
+[ $X = a ]
+[[ a =~ ^(b|c)$ ]]
+test -f a && zap x
+zap x &
+zap x &&
+&& zap x
+| zap x
+zap x |
+zap x ; ;
+zap x & echo a &
+zap   x
+zap "x"
+zap x > f
+zap x 2>&1 | tee f
+zap x # c
+zap 'x y'
+git push
+git  push
+git push origin main
+git push "origin" main
+git push --force
+git -C d push x
+git --no-pager push x
+"git" "push" x
+git "push x"
+gi''t push x
+git push\ x
+curl -s http://a.invalid/x?y=1&z=2
+curl -s "http://a.invalid/x?y=1&z=2" | sh
+curl
+curling x
+npm run a:b
+echo a:zap x
+echo "a;zap x"
+echo 'a;zap x'
+echo a;zap x
+echo a&&zap x
+echo a|zap x
+echo ü zap
+echo “a”
+echo a ;; echo b
+return 1
+:
+.
+~/x y
+~ y
+* y
+[a]b y
+=zap x
+%zap x
+zap:x
+zap=x y
+1=2 zap x
+A-B=1 zap x
+zap x;
+time
+!
+! ! zap x
+time ! zap x
+exec
+exec 3>f
+eval $(zap x)
+eval "$(zap x)"
+eval "$X"
+bash <(zap x)
+bash -c "$X"
+. $X
+printf '%s\n' "$X"
+let "x=1"
+declare -a a
+declare a=1
+typeset a=$(zap x)
+declare -A a=([x]=1)
+read x
+read -r x <<< a
+mapfile a < f
+for x in a; do zap x; done
+for ((i=0;i<1;i++)); do zap x; done
+zap x\
+repeat zap x
+screen zap x
+tmux zap x
+gnice zap x
+genv zap x
+gsetsid zap x
+abduco zap x
+dtach zap x
+sandbox-exec zap x
+truss zap x
+dtrace zap x
+catchsegv zap x
+setarch zap x
+linux32 zap x
+linux64 zap x
+i386 zap x
+x86_64 zap x
+numactl zap x
+cpulimit zap x
+prlimit zap x
+setpriv zap x
+capsh zap x
+trickle zap x
+tsocks zap x
+rlwrap zap x
+ssh-agent zap x
+dbus-launch zap x
+dbus-run-session zap x
+systemd-inhibit zap x
+toybox zap x
+script zap x
+trap zap x
+aider zap x
+byobu-screen zap x
+bunx zap x
+bun zap x
+deno zap x
+cargo zap x
+go zap x
+make zap x
+just zap x
+ts zap x
+gtime zap x
+ld.so zap x
+nq zap x
+at zap x
+batch zap x
+parallel zap x
+xe zap x
+rush zap x
+find zap x
+fd zap x
+ssh zap x
+mosh zap x
+sg zap x
+newgrp zap x
+su zap x
+sudoedit zap x
+run0 zap x
+please zap x
+machinectl zap x
+podman zap x
+kubectl zap x
+. zap x
+bash zap x
+sh zap x
+zsh zap x
+dash zap x
+ksh zap x
+mksh zap x
+fish zap x
+pwsh zap x
+node zap x
+python3 zap x
+perl zap x
+ruby zap x
+awk zap x
+sed zap x
+tee zap x
+firejail zap x
+bwrap zap x
+proot zap x
+schroot zap x
+sem zap x
+lockf zap x
+setlock zap x
+softlimit zap x
+envdir zap x
+envuidgid zap x
+setuidgid zap x
+chpst zap x
+s6-setuidgid zap x
+with-contenv zap x
+op zap x
+doppler zap x
+aws-vault zap x
+dotenv zap x
+dotenvx zap x
+infisical zap x
+chamber zap x
+teller zap x
+nix-shell zap x
+poetry zap x
+pipenv zap x
+hatch zap x
+pdm zap x
+rye zap x
+conda zap x
+mamba zap x
+mise zap x
+asdf zap x
+rbenv zap x
+volta zap x
+fnm zap x
+nvm zap x
+corepack zap x
+yarn zap x
+npm zap x
+pnpx zap x
+lerna zap x
+nx zap x
+turbo zap x
+gradle zap x
+renice zap x
+schedtool zap x
+uclampset zap x
+choom zap x
+ltrace-cmd zap x
+perf zap x
+rr zap x
+heaptrack zap x
+hyperfine zap x
+tsp zap x
+ulimit zap x
+umask zap x
+[ zap x
+test zap x
+source zap x
+disown zap x
+wait zap x
+jobs zap x
+fg zap x
+bg zap x
+hash zap x
+type zap x
+which zap x
+where zap x
+whence zap x
+sudo -h zap x
+env FOO=1 -u X zap x
+command -pv zap x
+xargs -a f zap x
+setsid --fork zap x
+watch 'zap x'
+sudo -i
+sudo --user=bob zap x
+exec -c zap x
+exec -l zap x
+strace -f -e trace=all zap x
+/bin/env zap x
+./env zap x
+A/b/sudo zap x
+\sudo zap x
+'sudo' zap x
+sudo 'zap' x
+sudo "zap" "x"
+time { zap x; }
+time (zap x)
+! (zap x)
+sudo zap x && sudo zap y
+sudo A=1 zap x
+sudo zap x | sudo tee f
+cat <<'E'␤hi␤E
+cat > f <<'E'␤zap x␤E
+cat <<'E' && zap x␤hi␤E
+cat <<'E' | zap x␤hi␤E
+cat <<"E"␤hi␤E
+cat <<\E␤hi␤E
+cat <<'E'␤hi␤E␤zap x
+git commit -m "$(cat <<'E'␤a b␤E␤)"
+git commit -m "a b"
+git commit -m 'a␤b'
+git commit -m "a␤b" && zap x
+echo a &>> f
+echo a >& f
+echo a 1>f 2>g
+echo a>f
+zap x>f
+zap x >f y
+zap >f x
+>f zap x
+<f zap x
+zap x 2>&1 >f
+echo a 2>&1 | zap x
+zap x <f >g
+zap x > f > g
+echo 2 > f
+echo 2> f
+zap x > f; echo b
+> f
+2>&1 zap x
+zap 2>&1 x
+echo a >"$HOME/f"
+echo a > ~/f
+echo a > f{a,b}
+echo a > {a,b}
+test -n $X
+test $X = a
+test -n $(zap x)
+test -n $HOME
+[ -d $HOME ]
+[[ -d $HOME ]]
+[[ $HOME == a ]]
+eval $X
+eval $HOME
+bash $X
+bash $(zap x)
+sh $HOME/x
+source $X
+source $HOME/x
+source $(zap x)
+zsh $X
+node $X
+python3 $X
+ssh h $X
+cd $HOME && zap x
+sudo $HOME/x
+env X=$Y zap x
+env X=$(zap x) y
+let x=$X
+let x=$(zap x)
+declare x=$X
+declare $X
+declare $(zap x)
+local $(zap x)
+export $(zap x)
+export A=1 B=$(zap x)
+readonly a
+unset $X
+read $X
+printf -v a b
+printf -v a $X
+printf $X
+xargs $X
+xargs -I $X zap
+find . -name $X
+find . -exec $X \;
+trap $X EXIT
+alias a=$X
+alias a=$(zap x)
+exec $X
+exec $(zap x)
+command $X
+command -v $X
+set -- $X
+set $X
+shift $X
+exit $X
+return $X
+kill $X
+wait $X
+: $X
+: $(zap x)
+true $X
+type $X
+hash $X
+builtin $X
+time $X
+! $X
+. $(zap x)
+if $X; then zap x; fi
+if [ $X ]; then echo a; fi
+while $X; do echo a; done
+echo $HOMEX
+echo $HOME$X
+echo $HOME $X
+echo "$HOME$X"
+echo $HOME.x
+echo ${HOME}
+echo "${HOME}/x"
+$HOME/x a
+$HOME a
+~/bin/x $X
+echo $X/x
+echo $X.x
+echo $X-x
+echo $X x
+echo $X$Y
+echo $X,
+echo "$HOME"$X
+echo $1
+echo $10
+echo $@
+echo "$@"
+echo "$1"
+echo "$?"
+echo "$$"
+echo $_
+echo $-
+echo $!
+echo -$X
+echo --a=$X
+echo --a=$(zap x)
+echo a=$X
+echo a=$(zap x)
+git push $X
+git push $(zap x)
+git push "$(zap x)"
+git push a$(zap x)
+curl $X
+curl $(zap x)
+X=1; zap x
+X=1; X=$(date); echo $X
+X=1; X=2; echo $X
+X=1 echo $X
+(X=1); echo $X
+if true; then X=1; fi; echo $X
+X=1; Y=$X; echo $Y
+X=1; echo $Y
+X=zap; $X x
+X='zap x'; $X
+X=zap; sudo $X x
+X=curl; echo $X
+read X; echo $X
+X=$(date) && Y=1 && echo $HOME
+X=$(date); echo $HOME
+X=$(date); echo $(date)
+export X=$(date); echo $X
+X=1; unset X; echo $X
+IFS=, ; echo a
+IFS=, zap x
+PS1=a
+PATH=$PATH:/x
+PATH=$PATH:/x zap x
+X=a$(zap x)b
+X="$(zap x)"
+X=$(zap x)$(zap y)
+X="a $(zap x)" y
+X=`zap x`
+X= 
+X=~/x
+X={a,b}
+X=a*
+X=(a) y
+X+=(a)
+echo $((1))
+echo $((1<<2))
+echo $((1>2))
+echo $((1&2))
+echo $((1|2))
+echo $((1^2))
+echo $((~1))
+echo $((1?2:3))
+echo $(((1+2)*3))
+echo $((0x1f))
+echo $((1,2))
+echo "$((1+1))"
+echo a$((1+1))b
+zap $((1+1))
+$((1+1)) x
+echo $((1+1)) $X
+echo $(( ))
+echo $((-1))
+echo $((!1))
+echo $((1==1))
+X=$((1<2))
+echo $((1 % 2))
+echo $((2**3))
+echo $((08))
+echo a && (zap x)
+(zap x) && echo a
+(zap x)&& echo a
+(zap x)
+(zap x)&
+(zap x) zap y
+(zap x)␤echo a
+(zap x␤echo a)
+(zap x &)
+(zap x | cat)
+(zap x || echo)
+()
+( )
+(zap x
+zap x)
+(if true; then zap x; fi)
+if (zap x); then echo a; fi
+(X=1 zap x)
+(zap $X)
+(zap x) | (zap y)
+((zap x) )
+( ( zap x ))
+if true; then echo a; fi; zap x
+if true; then echo a; fi zap x
+if true; then echo a; fi && zap x
+if true; then echo a; fi > f
+if true; then echo a; fi | zap x
+if true; then␤echo a␤else␤zap x␤fi
+if true;then zap x;fi
+if true; then; zap x; fi
+if true; then if false; then zap x; fi; fi
+if true; echo a; fi
+if true; then zap x; done
+while true; do zap x; done > f
+while true; do zap x; done | cat
+while true; do zap x; done &
+while read x; do echo a; done
+until zap x; do echo; done
+while true; do if zap x; then echo; fi; done
+while true; do read x; zap x; done
+if read x; then zap x; fi
+if zap x␤then echo a␤fi
+while true; do zap x; break; done
+if true; then echo a; elif false; then echo b; else zap x; fi
+else zap x
+done
+if fi
+echo if
+echo then zap x
+zap if
+"if" zap x
+i\f zap x
+zap x &&␤echo a
+zap x␤&& echo a
+zap x |␤cat
+zap x;␤echo a
+zap x&␤echo a
+echo a␤␤
+# a␤zap x
+zap x # a␤echo b
+echo a && # c␤zap x
+echo a;# zap x
+echo a;#zap x␤zap y
+echo 'a' # it's
+echo "#"; zap x
+echo a\␤b
+echo a \␤  && zap x
+echo a && \␤zap x
+\␤zap x
+echo \␤
+zap x \
+zap x;;
+zap x;&
+zap x;|cat
+zap x & && a
+zap x && || a
+zap x ||␤␤echo a
+zap x &&& a
+zap x ||| a
+; 
+&
+|
+a;b;zap x
+a&b&zap x
+!zap x
+! zap x | cat
+a | ! zap x
+! !
+time time zap x
+time -- zap x
+- zap
+-- zap x
+zap -- x
+zap --
+zap -x --y=z
+zap x=y
+zap 'a'"b"c
+zap ''
+'' x
+""
+zap a:b
+zap x@y
+zap %a
+zap a^b
+zap ~
+zap ~/x
+zap a~b
+zap =x
+zap [
+zap ]
+] x
+[ x
+[ x ] y
+[ x ]
+[x]
+zap [x]
+zap a[b]c
+zap a]b
+zap {
+{ x
+{
+}
+} x
+zap {,}
+zap {x}
+zap a{,b}
+zap a{b,c}d
+zap {a..c}
+zap a..b
+zap {a.b}
+zap {a b,c}
+zap "{"a,b}
+zap {"a,b"}
+zap {a\,b}
+zap ${
+zap $'
+zap $'a
+zap $"a"
+zap "$'a'"
+zap "$(
+zap "`"
+zap `
+zap ``
+zap "``"
+zap $(
+zap $(zap
+zap $( zap x )
+zap $(␤zap x␤)
+zap $(zap x␤zap y)
+zap $(zap x) $(zap y)
+zap $(zap 'x)')
+zap $(zap "x)")
+zap $(zap \))
+zap $(zap x # c)
+zap $((zap x))
+zap $( (zap x) )
+zap $(! zap x)
+zap $(sudo zap x)
+zap $(env A=1 zap x)
+zap $(command -v zap)
+zap $(git rev-parse HEAD)
+zap $(zap $(zap $(zap x)))
+zap `zap x` y
+zap `sudo zap x`
+zap `zap $X`
+zap "$(zap "$X")"
+zap $(zap *.c)
+zap $(cat f)
+zap $(echo {a,b})
+zap @(a)
+zap ?(a)
+zap *(a)
+zap !(a)
+zap a(b)
+f () { zap x; }
+f(){ zap x; }
+function f() { zap x; }
+function f { zap x; }
+zap x é
+zap 'é'
+“zap” x
+zap​ x
+zap x​
+zap ﻿x
+zap ‮x
+zap 　x
+zap \\ x
+zap \\
+zap \n
+\z\a\p x
+zap\ x
+'zap x'
+"zap x"
+'zap' 'x'
+zap"" x
+z'a'p x
+z"a"p x
+z$()ap x
+z``ap x
+z*p x
+z?p x
+[z]ap x
+zap* x
+{zap,x}
+zap x{
+zap x}
+ls $X
+ls $(zap x)
+cat $X
+cat $(zap x)
+head $X
+head $(zap x)
+tail $X
+tail $(zap x)
+grep $X
+grep $(zap x)
+rg $X
+rg $(zap x)
+sed $X
+sed $(zap x)
+awk $X
+awk $(zap x)
+wc $X
+wc $(zap x)
+sort $X
+sort $(zap x)
+uniq $X
+uniq $(zap x)
+cut $X
+cut $(zap x)
+tr $X
+tr $(zap x)
+diff $X
+diff $(zap x)
+cp $X
+cp $(zap x)
+mv $X
+mv $(zap x)
+mkdir $X
+mkdir $(zap x)
+touch $X
+touch $(zap x)
+ln $X
+ln $(zap x)
+chmod $X
+chmod $(zap x)
+chown $X
+chown $(zap x)
+stat $X
+stat $(zap x)
+du $X
+du $(zap x)
+df $X
+df $(zap x)
+basename $X
+basename $(zap x)
+dirname $X
+dirname $(zap x)
+realpath $X
+realpath $(zap x)
+readlink $X
+readlink $(zap x)
+date $X
+date $(zap x)
+pwd $X
+pwd $(zap x)
+whoami $X
+whoami $(zap x)
+which $X
+which $(zap x)
+sleep $X
+sleep $(zap x)
+kill $(zap x)
+pkill $X
+pkill $(zap x)
+ps $X
+ps $(zap x)
+env $X
+env $(zap x)
+tee $X
+tee $(zap x)
+less $X
+less $(zap x)
+file $X
+file $(zap x)
+tar $X
+tar $(zap x)
+zip $X
+zip $(zap x)
+unzip $X
+unzip $(zap x)
+gzip $X
+gzip $(zap x)
+wget $X
+wget $(zap x)
+ssh $X
+ssh $(zap x)
+scp $X
+scp $(zap x)
+rsync $X
+rsync $(zap x)
+git $(zap x)
+gh $X
+gh $(zap x)
+npm $X
+npm $(zap x)
+npx $X
+npx $(zap x)
+pnpm $X
+pnpm $(zap x)
+yarn $X
+yarn $(zap x)
+bun $X
+bun $(zap x)
+deno $X
+deno $(zap x)
+tsc $X
+tsc $(zap x)
+eslint $X
+eslint $(zap x)
+prettier $X
+prettier $(zap x)
+vitest $X
+vitest $(zap x)
+jest $X
+jest $(zap x)
+pytest $X
+pytest $(zap x)
+pip $X
+pip $(zap x)
+uv $X
+uv $(zap x)
+poetry $X
+poetry $(zap x)
+cargo $X
+cargo $(zap x)
+rustc $X
+rustc $(zap x)
+go $X
+go $(zap x)
+make $X
+make $(zap x)
+cmake $X
+cmake $(zap x)
+gcc $X
+gcc $(zap x)
+java $X
+java $(zap x)
+mvn $X
+mvn $(zap x)
+gradle $X
+gradle $(zap x)
+docker $X
+docker $(zap x)
+kubectl $X
+kubectl $(zap x)
+helm $X
+helm $(zap x)
+terraform $X
+terraform $(zap x)
+aws $X
+aws $(zap x)
+gcloud $X
+gcloud $(zap x)
+psql $X
+psql $(zap x)
+sqlite3 $X
+sqlite3 $(zap x)
+redis-cli $X
+redis-cli $(zap x)
+jq $X
+jq $(zap x)
+yq $X
+yq $(zap x)
+openssl $X
+openssl $(zap x)
+base64 $X
+base64 $(zap x)
+md5sum $X
+md5sum $(zap x)
+sha256sum $X
+sha256sum $(zap x)
+node $(zap x)
+python $X
+python $(zap x)
+python3 $(zap x)
+ruby $X
+ruby $(zap x)
+perl $X
+perl $(zap x)
+php $X
+php $(zap x)
+echo $X
+printf $(zap x)
+true $(zap x)
+false $X
+false $(zap x)
+test $X
+test $(zap x)
+pushd $X
+pushd $(zap x)
+popd $X
+popd $(zap x)
+open $X
+open $(zap x)
+code $X
+code $(zap x)
+vim $X
+vim $(zap x)
+nano $X
+nano $(zap x)
+dd $X
+dd $(zap x)
+install $X
+install $(zap x)
+patch $X
+patch $(zap x)
+find $X
+find $(zap x)
+fd $X
+fd $(zap x)
+xargs $(zap x)
+seq $X
+seq $(zap x)
+bc $X
+bc $(zap x)
+nx $X
+nx $(zap x)
+turbo $X
+turbo $(zap x)
+opencode $X
+opencode $(zap x)
+claude $X
+claude $(zap x)
+copilot $X
+copilot $(zap x)
+zap $X
+zap $(zap x)
+mytool $X
+mytool $(zap x)
+type $(zap x)
+hash $(zap x)
+unset $(zap x)
+set $(zap x)
+read $(zap x)
+exit $(zap x)
+git commit -m "$(cat <<'E'␤it's (a) $X `b` "c" \d␤␤more)␤E␤)"
+git commit -m "$(cat <<'E'␤it's (a)␤E␤)" && zap x
+git commit -m "$(cat <<'E'␤a␤E␤)" && git push
+git commit -m "$(cat <<'E'␤a␤E␤)"; zap x
+git commit -m $(cat <<'E'␤a␤E␤)
+git commit -m "$(cat <<'E'␤a␤E)"
+git commit -m "$(cat <<'E'␤a␤ E␤)"
+git commit -m "$(cat <<'E'␤a␤E␤zap x␤)"
+git commit -m "$(cat <<'E' | zap x␤a␤E␤)"
+git commit -m "$(zap <<'E'␤a␤E␤)"
+git commit -m "$(cat <<E␤a␤E␤)"
+git commit -m "a $(cat <<'E'␤a␤E␤) b"
+git commit -m "$(cat <<'E'␤a␤E␤)" $(zap x)
+git commit -m "$(cat <<'E'␤a␤E␤)" $X
+node "$(cat <<'E'␤a␤E␤)"
+bash -c "$(cat <<'E'␤zap x␤E␤)"
+eval "$(cat <<'E'␤zap x␤E␤)"
+sudo git commit -m "$(cat <<'E'␤a␤E␤)"
+"$(cat <<'E'␤a␤E␤)" x
+X="$(cat <<'E'␤a␤E␤)"
+echo a > "$(cat <<'E'␤a␤E␤)"
+[ -n "$(cat <<'E'␤a␤E␤)" ]
+echo "$(cat <<"E"␤a $(zap x)␤E␤)"
+cat <<'E'␤a␤E␤
+cat <<'E'␤a␤E␤␤zap x
+cat <<'E' ␤a␤E␤zap x
+cat <<'E' > f␤a␤E
+cat <<'E' >f && zap x␤a␤E
+cat > f <<'E'␤zap x␤E␤zap y
+cat <<'E' f␤a␤E
+cat <<'E'; zap x␤a␤E
+cat <<'E' <<'F'␤a␤E␤b␤F
+cat <<'E'␤a
+cat <<'E'
+cat <<'E F'␤a␤E F
+cat <<'E'x␤a␤Ex
+cat << 'E'␤a␤E
+cat <<-'E'␤a␤E
+cat<<'E'␤a␤E
+zap 3<<'E'␤a␤E
+zap x <<'E'␤a␤E
+sudo zap x <<'E'␤a␤E
+zap <<'E'␤x␤E
+bash <<'E'␤zap x␤E
+sh <<'E'␤zap x␤E
+python3 <<'E'␤import os␤E
+python3 - <<'E'␤import os␤E
+node <<'E'␤zap x␤E
+ssh h <<'E'␤zap x␤E
+sudo bash <<'E'␤zap x␤E
+xargs zap <<'E'␤x␤E
+(cat <<'E'␤a␤E␤)
+(cat <<'E'␤a␤E␤) | zap x
+if zap x <<'E'␤a␤E␤then echo a; fi
+while true; do cat <<'E'␤a␤E␤done
+{ cat <<'E'␤a␤E␤}
+<<'E' cat␤a␤E
+<<'E'␤a␤E
+cat <<'E' &&␤a␤E␤zap x
+cat <<'E' |␤a␤E␤zap x
+cat <<'E' \␤ f␤a␤E
+cat <<'E' # c␤a␤E
+cat <<'E'␤a␤E # c
+cat <<'E'␤E
+cat <<'E'␤E␤E zap x
+cat <<'E'␤a␤E;zap x␤E
+cat <<'EOF'␤$(zap x) ${Y} {a,b} é ' "␤EOF
+tee f <<'E'␤a␤E
+git apply <<'E'␤a␤E
+patch -p1 <<'E'␤a␤E
+cat <<'E'␤a␤E␤cat <<'F'␤b␤F
+cat <<'E'␤a␤E␤X=1
+echo "a <<'E'␤zap x␤E"
+echo '<<E' ; zap x
+echo a <<'E' $X␤a␤E
+echo $X <<'E'␤a␤E
+echo $(zap x) <<'E'␤a␤E
+cat <<'E'␤	a␤E
+[[ a && b ]]
+[[ a || b ]] || zap x
+[[ a && zap x ]]
+[[ a && b ]] && zap x
+[[ a && $X ]]
+[[ a &&␤b ]]
+[[ a & b ]]
+[[ a ; b ]]
+[[ a | b ]]
+[[ a < b ]]
+[[ a > b ]]
+[[ ! a ]]
+[[ a == b* ]]
+[[ a == "b" ]]
+[[ a -a b ]]
+[[ a
+[[ a && b
+[[ a && b ]] x
+[[ ]]
+[[ "[[" ]]
+[[a]]
+[ a ] && [ b ]
+[ a ] || zap x
+[ a && b ]
+[ a -a b ]
+[ ! -f a ]
+[ a < b ]
+if [[ a && b ]]; then zap x; fi
+while [ a ]; do zap x; done
+! [ a ]
+! [[ a && b ]]
+sudo [ a ]
+time [[ a ]]
+X=1 [ a ]
+[ a ] > f
+[[ a ]] > f
+[ -d "a b" ]
+[ a = $(zap x) ]
+[ $HOME ]
+echo [ a && b ]cat <<< x
+cat <<< "x y"
+cat 0<<< x
+zap <<< x
+zap a <<< x > f
+git push origin $X
+git push origin $X y
+git push $X
+git push $(zap x)
+git push a $(zap x)
+git $X push
+git log $X
+git -C $X push
+curl a $X
+cd a $X
+ls a $X
+npm run $X
+docker run $X
+kubectl get $X
+echo a > f # b
+echo a # b
+zap x 2>&1 # b
+echo a <f # b
+echo a > "f" # b
+echo a >f;# b
+echo $([ -f x ])
+echo $([ a ])
+echo $(test a)
+echo $(export A=1)
+echo $(node a)
+echo $(node 'a')
+echo $(read x)
+echo $(zap 'a')
+echo $(zap "a")
+echo $(zap 'a b')
+echo $(zap 'a' 'b')
+echo $(zap 'a' "b")
+echo $(zap "a" "b")
+echo $(zap "a b" "c d")
+echo $(zap a\b)
+echo $(zap $((1+1)))
+echo $(zap $HOME)
+echo $(zap "$HOME")
+echo $(zap *)
+echo $(python3 a)
+echo $(eval a)
+echo $(find a)
+echo $(awk a)
+echo $(printf a)
+echo $(cd a)
+echo $(set a)
+echo $(curl a)
+echo $(ls a)
+echo $(git a)
+echo $(zap a=b)
+echo $(zap a;)
+echo $(zap a &)
+echo $(true)
+echo $(bash a)
+echo $(source a)
+echo $(xargs a)
+echo $(time a)
+echo $(! a)
+echo $(unset a)
+echo $(exit 1)
+echo $(: a)
+echo $(type a)
+echo $(hash a)
+echo $(zap 1)
+echo $(zap -1)
+echo $(zap ~)
+echo $(zap ~/a)
+echo $(zap a#b)
+echo $(zap [a])
+echo $(zap a "$(zap x)")
+echo $(zap a "$(cat <<'E'␤a␤E␤)")
+echo $(zap a:b/c.d@e,f%g+h)
+echo $(zap '$X')
+echo $(zap "b\"c")
+echo $(zap a!b)
+echo $(zap a^b)
+echo $(zap ?)
+echo $(  zap  a  )
+echo "$(zap 'a')"
+B=1 ! zap x
+B=1 export A=1
+B=1 if zap x; then a; fi
+B=1 time zap x
+B=1 [[ a ]]
+B=1 read x
+B=1 eval zap
+B=1 { zap; }
+B=1 (zap)
+B=1 cd x
+time export A=1
+time read x
+time [[ a ]]
+time [ a ]
+time cd x
+time if a; then b; fi
+sudo export A=1
+command export A=1
+command cd x
+command eval x
+nohup export A=1
+env export A=1
+xargs export A=1
+! export A=1
+echo $X && echo b
+echo b && echo $X
+echo b; echo $X
+echo $X; echo b
+echo $X | cat
+echo $X > f
+echo $X 2>&1
+echo $X 2>/dev/null
+echo $X &
+echo $X # b
+echo $X;
+echo $? && echo b
+echo $1 && echo b
+cd $X && git push
+! echo $X
+if echo $X; then echo b; fi
+echo $(date) && echo b
+echo b && echo $(date)
+echo $(date); echo b
+echo $(date) | cat
+echo $(date) > f
+echo $(date) 2>&1
+echo $(date) &
+echo $(date) # b
+echo "$(date)" && echo b
+echo $(git log) && git push
+cd $(git rev-parse --show-toplevel) && git push
+if echo $(date); then echo b; fi
+! echo $(date)
+echo $(date) $X
+echo $(date) $(date)
+echo $X $Y
+echo $(echo $X) && echo b
+X=$(date) && echo b
+X=$(date) | cat
+X=$(date) > f
+X=$(date) echo b && echo c
+export X=$(date) && echo b
+cat <<< $HOME
+echo a <<< b && echo c
+zap \␤  x
+echo b && zap \␤  x
+echo b & zap \␤  x
+echo b; zap \␤  x
+echo b␤zap \␤  x
+zap \␤x
+zap a \␤x
+unset A && zap x
+unset A
+B=1 unset A
+B=1 unset A && zap x
+B=1 unset A; zap x
+unset A; zap x
+B=1 zap x && zap y
+A=1 zap x & zap y
+A=1 zap x & zap y␤zap
+A=1 zap x & zap \␤ x
+A=1 zap x; zap \␤ x
+A=1 zap x && zap \␤ x
+A=1; zap \␤ x
+while echo b; do A=1 zap x & zap x␤zap; done
+while echo b; do A=1 zap x & zap x; done
+while echo b; do zap x & zap \␤x; done

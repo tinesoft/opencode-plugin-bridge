@@ -40,6 +40,7 @@ In `packages/opencode-plugin-bridge/src`:
 | `hooks/engine.ts`        | Which hooks run at a moment, in what order, and what they answer        |
 | `hooks/host.ts`          | The moments of opencode at which hooks run, and what an answer does     |
 | `hooks/judge.ts`         | The model that decides for `prompt` and `agent` hooks                   |
+| `hooks/match.ts`         | Which calls a matcher or an `if` rule of a hook covers                  |
 | `hooks/tools.ts`         | Tool names and inputs, from opencode to each harness and back           |
 | `render.ts`              | Arguments and embedded shell                                            |
 | `files.ts`               | Safe reads: a store or a repository's file can be missing or hostile    |
@@ -146,7 +147,7 @@ bumps the patch.
 ```sh
 pnpm test          # unit tests, on a fake home
 pnpm e2e           # the real opencode, Claude Code and Copilot CLIs
-pnpm compare       # the allow and deny lists against the real Claude Code, about 200 sessions
+pnpm compare       # server lists and `if` rules of hooks against the real Claude Code, about 220 sessions
 pnpm lint
 pnpm typecheck
 pnpm smoke:npm     # packs the npm package, installs it and runs it (after pnpm build)
@@ -166,7 +167,9 @@ Test at the highest of these seams that can show the behaviour:
 A fake home shares its author's beliefs about the store. Before you add a new state of a store or its
 settings to one, see what the real CLI does with that state, and pin it in `e2e/`.
 
-`pnpm compare` lists every case where the bridge is stricter than Claude Code. It must never be weaker.
+`pnpm compare` checks that the bridge is never weaker than Claude Code. For the allow and deny lists it
+also names every case where it is stricter. When a shell line turns up that it reads differently, add it to
+`e2e/shell-lines.txt`.
 
 ---
 
