@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { cpSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, expect, it, vi } from 'vitest';
@@ -53,8 +53,13 @@ it('loads by its npm name', async () => {
             name === NAME ? PACKAGE : `${PACKAGE}/node_modules/${name}`;
         rig.write(`packed/${name}/.keep`, '');
         const packed = `${rig.root}/packed/${name}`;
-        const options = ['pack', '--ignore-scripts', realpathSync(folder)];
-        execFileSync('npm', options, { cwd: packed, stdio: 'ignore' });
+        // pnpm can make files with the same content one file with two names, on which npm fails silently.
+        const copy = `${rig.root}/copies/${name}`;
+        if (name !== NAME)
+            cpSync(realpathSync(folder), copy, { recursive: true });
+        const from = name === NAME ? folder : copy;
+        const options = ['pack', '--ignore-scripts', from];
+        execFileSync('npm', options, { cwd: packed, stdio: 'pipe' });
         const file = readdirSync(packed).find((item) => item.endsWith('.tgz'));
         const manifest = JSON.parse(
             readFileSync(`${folder}/package.json`, 'utf8'),
