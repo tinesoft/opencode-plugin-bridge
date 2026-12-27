@@ -63,3 +63,9 @@ jobs:
       - name: Compare with Claude Code
         if: runner.os == 'Linux'
         run: pnpm compare
+
+      # How rules of hooks name files there. The rest of the comparison needs a Unix system.
+      - name: Compare file rules with Claude Code
+        if: runner.os == 'Windows'
+        run: pnpm exec vitest run --config e2e/vitest.compare.config.mts -t "never weaker for files"
+        working-directory: packages/opencode-plugin-bridge

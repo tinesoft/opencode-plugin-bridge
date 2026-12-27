@@ -225,14 +225,36 @@ it.concurrent('is never weaker for files', async () => {
         `${project}/**`,
         `/${home}/.ssh/id`,
     ];
+    if (process.platform === 'win32')
+        for (const folder of [project, home]) {
+            const at = folder.replaceAll('\\', '/');
+            const drive = at.replace(
+                /^(\w):/,
+                (_, letter: string) => `/${letter.toLowerCase()}`,
+            );
+            patterns.push(
+                `/${drive}/**`,
+                `/${drive.toUpperCase()}/**`,
+                `${drive}/**`,
+                `//${at}/**`,
+                `/${at}/**`,
+                `${at}/**`,
+                `${at.toLowerCase()}/**`,
+                `${folder}\\**`,
+                `${folder}\\*.env`,
+            );
+        }
     const files = [
         ...'a.env .env src/a.env src/deep/a.env src/deep/x src src/ lib/src/a.env Src/A.ENV src/(x)/a src/[x]/a src/x/a .hidden/a a.ts ../out/a.env'
             .split(' ')
             .map((file) => path.join(project, file)),
-        `${project}/src/a b.env`,
-        `${home}/.ssh/id`,
-        `${home}/a.env`,
-        '/nowhere/a.env',
+        // Claude Code tells hooks of files in the spelling of the system.
+        ...[
+            `${project}/src/a b.env`,
+            `${home}/.ssh/id`,
+            `${home}/a.env`,
+            '/nowhere/a.env',
+        ].map((file) => path.resolve(file)),
     ];
     const rules = ['Read', 'Write', 'Edit'].flatMap((tool) =>
         patterns.map((pattern) => `${tool}(${pattern})`),

@@ -16,6 +16,26 @@ import { promisify } from 'node:util';
 
 export const PACKAGE = path.resolve(fileURLToPath(import.meta.url), '../..');
 const BIN = path.join(PACKAGE, 'node_modules', '.bin');
+const isWindows = process.platform === 'win32';
+/** Windows can't start the launchers in `.bin` without a shell. */
+const binary = (name: 'claude' | 'copilot') =>
+    isWindows && name === 'claude'
+        ? path.join(
+              PACKAGE,
+              'node_modules/@anthropic-ai/claude-code/bin/claude.exe',
+          )
+        : path.join(BIN, name);
+/** What programs need on Windows, with the folders of the user in the throwaway home. */
+const windowsEnv = (home: string): NodeJS.ProcessEnv => ({
+    ...Object.fromEntries(
+        ['SystemRoot', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'ProgramFiles'].map(
+            (name) => [name, process.env[name]],
+        ),
+    ),
+    USERPROFILE: home,
+    APPDATA: path.join(home, 'AppData', 'Roaming'),
+    LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
+});
 const run = promisify(execFile);
 
 interface AcpMessage {
@@ -261,7 +281,7 @@ const OFFLINE = Object.fromEntries(
 
 /** A throwaway home where the real CLIs install plugins and a real opencode server runs. */
 export class Rig {
-    readonly root = realpathSync(
+    readonly root = realpathSync.native(
         mkdtempSync(path.join(tmpdir(), 'bridge-e2e-')),
     );
     /** The folder that every CLI runs in. */
@@ -282,6 +302,7 @@ export class Rig {
         this.env = {
             PATH: process.env.PATH,
             HOME: home,
+            ...(isWindows ? windowsEnv(home) : {}),
             DISABLE_AUTOUPDATER: '1',
             CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
             COPILOT_AUTO_UPDATE: 'false',
@@ -338,7 +359,7 @@ export default {
     }
 
     async cli(name: 'claude' | 'copilot', ...args: string[]): Promise<string> {
-        const { stdout } = await run(path.join(BIN, name), args, {
+        const { stdout } = await run(binary(name), args, {
             cwd: this.project,
             env: this.env,
         });
@@ -436,7 +457,7 @@ export default {
     ): Promise<string> {
         const isClaude = name === 'claude';
         const child = run(
-            path.join(BIN, name),
+            binary(name),
             [
                 '-p',
                 prompt,
