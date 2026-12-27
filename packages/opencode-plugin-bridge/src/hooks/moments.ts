@@ -462,7 +462,7 @@ export class HookMoments {
         state: State,
         moment: Omit<Moment, 'sessionID'>,
         fields: object = {},
-    ): Promise<Outcome[]> {
+    ): Promise<{ outcomes: Outcome[]; ending?: string }> {
         const { name, subject } = moment;
         const about = subject ? `${name}:${subject.name}` : name;
         const outcomes = await this.engine.claude(
@@ -479,8 +479,17 @@ export class HookMoments {
         for (const { context } of outcomes)
             if (context && name !== 'Stop' && name !== 'SubagentStop')
                 state.notes.push(noteOf(about, context));
-        const end = outcomes.find((outcome) => outcome.end !== undefined);
-        if (end) state.ending = end.end;
+        const ending = outcomes.find(({ end }) => end !== undefined)?.end;
+        return { outcomes, ...(ending === undefined ? {} : { ending }) };
+    }
+
+    /** The same for a moment in the middle of a turn, which a hook can end then. */
+    private async claudeInTurn(
+        state: State,
+        ...about: [Omit<Moment, 'sessionID'>, object]
+    ): Promise<Outcome[]> {
+        const { outcomes, ending } = await this.claude(state, ...about);
+        if (ending !== undefined) state.ending = ending;
         return outcomes;
     }
 
@@ -579,7 +588,7 @@ export class HookMoments {
         for (let index = 0; index < parts.length; index++) {
             const part = parts[index];
             if (!part) break;
-            const outcomes = await this.claude(
+            const outcomes = await this.claudeInTurn(
                 state,
                 { name, subject: part, call: part },
                 {
@@ -797,7 +806,7 @@ export class HookMoments {
         if (!parts && this.mayCheckFiles(state, name))
             return refuse(UNREADABLE);
         for (const theirs of parts ?? []) {
-            const outcomes = await this.claude(
+            const outcomes = await this.claudeInTurn(
                 state,
                 { name, subject: theirs, call: theirs },
                 { tool_name: theirs.name, tool_input: theirs.input },
@@ -973,7 +982,7 @@ export class HookMoments {
                 tool_use_id: event.id,
             };
             state.batch.push({ ...common, tool_response: response });
-            const outcomes = await this.claude(
+            const outcomes = await this.claudeInTurn(
                 state,
                 { name, subject: part, call: part },
                 {
@@ -1073,14 +1082,13 @@ export class HookMoments {
         const { text } = event.prompt;
         const name = 'UserPromptSubmit';
         const refuse = (why: string) => {
-            delete state.ending;
             // opencode doesn't show the user the reason.
             warn(`a hook refused the prompt: ${why}`);
             throw new Error(`A hook refused the prompt: ${why}`);
         };
         if (!state.parent) await this.start(state, text);
         if (!state.parent) {
-            const outcomes = await this.claude(
+            const { outcomes, ending } = await this.claude(
                 state,
                 { name },
                 { prompt: text },
@@ -1089,7 +1097,7 @@ export class HookMoments {
                 ({ block }) => block !== undefined,
             );
             if (refusal?.block !== undefined) refuse(refusal.block);
-            if (state.ending !== undefined) refuse(state.ending);
+            if (ending !== undefined) refuse(ending);
         }
         for (const outcome of await this.copilot(
             state,
@@ -1136,6 +1144,7 @@ export class HookMoments {
             if (context) state.notes.push(forModel(context));
     }
 
+    /** What a hook says of the end doesn't count: it can't refuse to start. */
     private async announce(state: State, source: string): Promise<void> {
         await this.claude(
             state,
@@ -1147,15 +1156,13 @@ export class HookMoments {
             },
             { source },
         );
-        // It can't refuse to start.
-        delete state.ending;
     }
 
     private async startAgent(state: State): Promise<void> {
         const { id, agent = '' } = state;
         const name = 'SubagentStart';
         const type = agentName(agent);
-        await this.claude(
+        await this.claudeInTurn(
             state,
             { name, subject: { name: type } },
             { agent_id: id, agent_type: type },
@@ -1188,7 +1195,7 @@ export class HookMoments {
     private async batch(state: State): Promise<void> {
         const calls = state.batch.splice(0);
         if (!calls.length) return;
-        const outcomes = await this.claude(
+        const outcomes = await this.claudeInTurn(
             state,
             { name: 'PostToolBatch' },
             { tool_calls: calls },
@@ -1220,7 +1227,7 @@ export class HookMoments {
         const name = parent ? 'SubagentStop' : 'Stop';
         const answer = lastAnswer(await this.messages(id));
         const type = agentName(agent);
-        const outcomes = await this.claude(
+        const { outcomes, ending } = await this.claude(
             state,
             { name, ...(parent ? { subject: { name: type } } : {}) },
             {
@@ -1237,8 +1244,7 @@ export class HookMoments {
                 : [`${name} hook feedback:\n${block}`]),
             ...(context ? [`${name} hook additional context: ${context}`] : []),
         ]);
-        const isEnding = state.ending !== undefined;
-        delete state.ending;
+        const isEnding = ending !== undefined;
         const stop = { stopReason: 'end_turn', stop_hook_active: isContinuing };
         const others = await this.copilot(
             state,
@@ -1296,6 +1302,7 @@ export class HookMoments {
         }, IDLE_MS).unref();
     }
 
+    /** These hooks only watch. */
     private async notify(
         state: State,
         type: string,
@@ -1308,8 +1315,6 @@ export class HookMoments {
             { name, subject },
             { message, notification_type: type },
         );
-        // They only watch.
-        delete state.ending;
         // Copilot CLI's name for an agent that waits.
         const own = type === 'idle_prompt' ? 'agent_idle' : type;
         await this.copilot(
@@ -1334,12 +1339,11 @@ export class HookMoments {
         const trigger = this.compacting.delete(state.id) ? 'manual' : 'auto';
         const name = 'PreCompact';
         const kept = state.notes.length;
-        const outcomes = await this.claude(
+        const { outcomes } = await this.claude(
             state,
             { name, subject: { name: trigger } },
             { trigger, custom_instructions: '' },
         );
-        delete state.ending;
         // What they print is for the summary, not for the model's next step.
         state.notes.splice(kept);
         const refusal = outcomes.findLast(({ block }) => block !== undefined);
@@ -1459,11 +1463,11 @@ export class HookMoments {
                         ),
                     },
                 );
-                delete state.ending;
                 if (!state.parent) await this.announce(state, 'compact');
                 return;
             }
             case 'session.execution.failed':
+                delete state.ending;
                 await this.claude(
                     state,
                     {
@@ -1478,7 +1482,6 @@ export class HookMoments {
                         ),
                     },
                 );
-                delete state.ending;
                 await this.copilot(
                     state,
                     { name: 'ErrorOccurred' },
@@ -1497,12 +1500,12 @@ export class HookMoments {
                     state.ended = false;
                     return;
                 }
+                delete state.ending;
                 await this.claude(
                     state,
                     { name: 'Interrupt' },
                     { source: 'user', reason: 'interrupted' },
                 );
-                delete state.ending;
         }
     }
 }

@@ -314,6 +314,23 @@ describe('a guard of a Claude Code plugin', () => {
         { tool: 'patch', input: { patchText } },
     ];
 
+    it('ends the turn also when the user was asked in between', async () => {
+        await set(
+            on(
+                'Bash',
+                run(`printf '{"continue":false,"stopReason":"ENOUGH"}'`),
+            ),
+        );
+        const id = await rig.newSession();
+        const turn = rig.goOn(id, shell('echo ASKED'), 'WENT ON');
+        const request = await asked(rig, id);
+        // The hooks for a notification have ended by then.
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        await reply(rig, id, request, 'once');
+        expect((await turn).requests).toHaveLength(1);
+        expect(rig.log).toContain('a hook ended the turn: ENOUGH');
+    });
+
     it('shows the user every file of a patch', async () => {
         const ask = say({
             permissionDecision: 'ask',
