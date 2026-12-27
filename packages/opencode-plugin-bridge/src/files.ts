@@ -14,13 +14,13 @@ import { isRecord } from './frontmatter.ts';
 
 /**
  * Every read is best effort: a store another tool owns can be missing, partial or mid-write. What a plugin
- * brings is read with its budget, and is undefined when that is used up.
+ * brings is read with its budget, which can refuse it.
  */
 export function readText(file: string, budget?: Budget): string | undefined {
     const found = stat(file);
     // A link to a device could be read forever.
     if (!found?.isFile()) return undefined;
-    if (budget && !budget.allowsFile(found.size)) return undefined;
+    if (budget && !budget.allowsFile(file, found.size)) return undefined;
     try {
         return readFileSync(file, 'utf8');
     } catch {
@@ -42,7 +42,7 @@ export function readObject(
         });
         return errors.length === 0 && isRecord(value) ? value : undefined;
     } catch {
-        // Nesting that is too deep for the parser.
+        budget?.refuse(file, 'is nested too deep');
         return undefined;
     }
 }

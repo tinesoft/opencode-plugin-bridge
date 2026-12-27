@@ -113,6 +113,9 @@ export function discover(
     };
     // The first harness that has a plugin of a name keeps it: Claude Code, Copilot CLI, Codex CLI.
     const owner = new Map<string, Harness>();
+    // One that is refused could be the strictest copy, so no later one may take its place. As its name can be
+    // unknown, the one in its key counts too.
+    const refused = new Map<string, Harness>();
     for (const plugin of found.flatMap((item) => item.plugins)) {
         const { harness, key, name } = plugin;
         const skip = (reason: string) =>
@@ -126,6 +129,20 @@ export function discover(
         if (first !== harness) {
             skip(`already loaded from ${NAMES[first]}`);
             result.off.push(plugin);
+            continue;
+        }
+        const names = [name, key.split('@')[0] ?? key];
+        const strict = names
+            .map((item) => refused.get(item))
+            .find((item) => item !== undefined);
+        if (strict || plugin.refused) {
+            skip(
+                strict
+                    ? `its copy from ${NAMES[strict]} is refused, and this one could be less strict`
+                    : (plugin.refused ?? ''),
+            );
+            result.off.push(plugin);
+            if (!strict) for (const item of names) refused.set(item, harness);
             continue;
         }
         owner.set(name, harness);

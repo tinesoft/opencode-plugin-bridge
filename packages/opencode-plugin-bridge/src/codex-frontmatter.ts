@@ -1,11 +1,6 @@
 import { isAlias, isMap, isScalar, type Document } from 'yaml';
 import type { Budget } from './budget.ts';
-import {
-    parseYaml,
-    parseYamlDocument,
-    Refused,
-    REFUSED,
-} from './frontmatter.ts';
+import { parseYaml, parseYamlDocument, Refused } from './frontmatter.ts';
 
 /** What Codex CLI reads of a SKILL.md. It ignores every other field. */
 export interface CodexSkillText {
@@ -23,6 +18,7 @@ const FENCE = /^[^\S\uFEFF]*---[^\S\uFEFF]*$/;
  */
 export function readCodexSkill(
     text: string,
+    file: string,
     budget: Budget,
 ): CodexSkillText | string {
     const lines = text.split('\n');
@@ -33,15 +29,11 @@ export function readCodexSkill(
         .slice(1, end)
         .map((line) => line.replace(/\r$/, ''))
         .join('\n');
-    const refused = `skill is left out, since ${REFUSED}`;
-    if (!budget.allowsYaml(source.length)) return refused;
-    let fields: ReturnType<typeof readFields>;
-    try {
-        fields = readFields(source) ?? readFields(repair(source));
-    } catch (error) {
-        if (error instanceof Refused) return refused;
-        throw error;
-    }
+    const fields = budget.readYaml(
+        file,
+        source,
+        () => readFields(source) ?? readFields(repair(source)),
+    );
     if (!fields) return 'skill has frontmatter that is not valid';
     const { name = '', description = '' } = fields;
     return { name, description, body: lines.slice(end + 1).join('\n') };

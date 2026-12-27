@@ -12,13 +12,7 @@ import {
     readText,
     record,
 } from './files.ts';
-import {
-    asString,
-    isRecord,
-    parseYaml,
-    Refused,
-    REFUSED,
-} from './frontmatter.ts';
+import { asString, isRecord, parseYaml } from './frontmatter.ts';
 import type { Components, SkillDef, SkippedComponent } from './types.ts';
 
 /** A plugin of Codex CLI, as far as the bridge carries it over. */
@@ -51,8 +45,11 @@ export function loadCodexPlugin(
 ): CodexPlugin | undefined {
     const budget = new Budget();
     const found = findManifest(root, budget);
-    if (!found) return undefined;
-    const { manifest, isStandard } = found;
+    if (!found && !budget.refused) return undefined;
+    const { manifest, isStandard } = found ?? {
+        manifest: {} as Record<string, unknown>,
+        isStandard: false,
+    };
     const name = asString(manifest.name) ?? fallbackName;
     const issues: string[] = [];
     const skills = new Map<string, SkillDef>();
@@ -134,6 +131,7 @@ export function loadCodexPlugin(
             ...otherParts(root, manifest),
         ],
         issues,
+        ...(budget.refused ? { refused: budget.refused } : {}),
     };
 }
 
@@ -241,22 +239,18 @@ function readSkill(
         text === undefined ||
         (text.includes('\uFFFD') && !isUtf8(readFileSync(file)))
     )
-        return 'skill cannot be read, or is too large';
-    const skill = readCodexSkill(text, budget);
+        return 'skill cannot be read';
+    const skill = readCodexSkill(text, file, budget);
     if (typeof skill === 'string') return skill;
     const { description, body } = skill;
     const leaf = skill.name || path.basename(path.dirname(file));
     if (/[\\/\0]/.test(leaf) || [...leaf].length > MAX_NAME)
         return 'skill name is not valid';
     if (!description) return 'skill has no description';
-    const policy = readPolicy(
+    const { implicit, products } = readPolicy(
         path.join(path.dirname(file), 'agents', 'openai.yaml'),
         budget,
     );
-    // It could keep the skill from the model.
-    if (!policy)
-        return 'skill is left out, since its openai.yaml is too large or nested too deep';
-    const { implicit, products } = policy;
     if (products.length && !products.includes('codex'))
         return 'skill is for other products than Codex CLI';
     return {
@@ -275,21 +269,19 @@ const PRODUCT = /^(?:chatgpt|codex|atlas|CHATGPT|CODEX|ATLAS)$/;
 
 /**
  * What a skill's `agents/openai.yaml` says about its use. As in Codex CLI, one with a wrong type anywhere in
- * what it reads says nothing, and the skill stays. Undefined for one that is refused.
+ * what it reads says nothing, and the skill stays.
  */
 function readPolicy(
     file: string,
     budget: Budget,
-): { implicit: boolean; products: string[] } | undefined {
+): { implicit: boolean; products: string[] } {
     const nothing = { implicit: true, products: [] };
-    if (!isFile(file)) return nothing;
-    const text = readText(file, budget);
-    if (text === undefined || !budget.allowsYaml(text.length)) return undefined;
+    const text = readText(file, budget) ?? '';
     let yaml: unknown;
     try {
-        yaml = parseYaml(text);
-    } catch (error) {
-        return error instanceof Refused ? undefined : nothing;
+        yaml = budget.readYaml(file, text, () => parseYaml(text));
+    } catch {
+        return nothing;
     }
     const { interface: look, dependencies, policy } = record(yaml);
     const parts = [look, dependencies, policy].map((part) => part ?? {});
@@ -384,25 +376,23 @@ const slug = (parts: string[]) =>
         .replace(/^-+|-+$/g, '')
         .toLowerCase();
 
-/**
- * The parts of a command that Codex CLI looks at when it converts one. It repairs nothing here. Undefined
- * for one that is refused.
- */
+/** The parts of a command that Codex CLI looks at when it converts one. It repairs nothing here. */
 function readCommand(
     text: string,
+    file: string,
     budget: Budget,
-): { description?: string; body: string } | undefined {
+): { description?: string; body: string } {
     const start = /^---\r?\n/.exec(text)?.[0].length ?? 0;
     const rest = text.slice(start);
     const end = /\r?\n---(?:\r?\n)?/.exec(rest);
     if (!start || !end) return { body: text };
     const body = rest.slice(end.index + end[0].length);
-    if (!budget.allowsYaml(end.index)) return undefined;
+    const yaml = rest.slice(0, end.index);
     try {
-        const data = record(parseYaml(rest.slice(0, end.index)));
+        const data = record(budget.readYaml(file, yaml, () => parseYaml(yaml)));
         return { description: asString(data.description), body };
-    } catch (error) {
-        return error instanceof Refused ? undefined : { body };
+    } catch {
+        return { body };
     }
 }
 
@@ -414,10 +404,8 @@ function whyLeft(
     budget: Budget,
 ): string {
     const text = readText(file, budget);
-    if (text === undefined) return 'it cannot be read, or is too large';
-    const command = readCommand(text, budget);
-    if (!command) return REFUSED;
-    const { description, body } = command;
+    if (text === undefined) return 'it cannot be read';
+    const { description, body } = readCommand(text, file, budget);
     if (parts.at(-1) === 'README')
         return 'Codex CLI takes no command from a README';
     if (!description) return 'Codex CLI converts none without a description';

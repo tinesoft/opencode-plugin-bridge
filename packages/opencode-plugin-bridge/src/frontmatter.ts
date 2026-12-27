@@ -7,25 +7,19 @@ import {
     visit,
     type Document,
 } from 'yaml';
-import { Budget } from './budget.ts';
+import type { Budget } from './budget.ts';
 
 export interface Markdown {
     data: Record<string, unknown>;
     body: string;
-    /**
-     * How the frontmatter was read: as YAML, as YAML once repaired, or line by line. `refused` is one that is
-     * too large or nested too deep. What it says is unknown then, so it must not count as saying nothing.
-     */
-    state: 'valid' | 'repaired' | 'broken' | 'refused';
+    /** How the frontmatter was read: as YAML, as YAML once repaired, or line by line. */
+    state: 'valid' | 'repaired' | 'broken';
 }
 
 // As in Claude Code, any white space may follow a fence, such as a no-break space.
 const FENCE = /^---[^\S\n]*\n(?:([\s\S]*?)\r?\n)?---[^\S\n]*(?:\n|$)/;
 
-/** Why something is left out whose frontmatter is refused. */
-export const REFUSED = 'its frontmatter is too large or nested too deep';
-
-/** For YAML that isn't gone through, whether it is valid or not. */
+/** For YAML that isn't gone through, whether it is valid or not. The message says why, after a file's name. */
 export class Refused extends Error {
     /** It is known not to be valid either, so that a repair may still make it readable. */
     isInvalid = false;
@@ -33,6 +27,7 @@ export class Refused extends Error {
 
 /** What Codex CLI allows. A real file has a few levels. */
 const MAX_DEPTH = 128;
+const TOO_DEEP = 'is nested too deep';
 
 /**
  * Parses YAML that anyone could have written. Throws when it isn't valid, and `Refused` when going through
@@ -55,7 +50,7 @@ export function parseYamlDocument(
     );
     const [error] = document.errors;
     if (isTooDeep(document.contents)) {
-        const refused = new Refused(REFUSED);
+        const refused = new Refused(TOO_DEEP);
         refused.isInvalid = error !== undefined;
         throw refused;
     }
@@ -81,12 +76,12 @@ function refusing<Value>(work: () => Value): Value {
         Error.stackTraceLimit = 0;
         return work();
     } catch (error) {
+        if (error instanceof RangeError) throw new Refused(TOO_DEEP);
         if (
-            error instanceof RangeError ||
-            (error instanceof ReferenceError &&
-                error.message.startsWith('Excessive alias count'))
+            error instanceof ReferenceError &&
+            error.message.startsWith('Excessive alias count')
         )
-            throw new Refused(REFUSED, { cause: error });
+            throw new Refused('has aliases that stand for too much');
         throw error;
     } finally {
         Error.stackTraceLimit = stackTraceLimit;
@@ -116,8 +111,12 @@ export const parseYaml = (
     return refusing((): unknown => document.toJS());
 };
 
-/** Reads a Markdown file with frontmatter. One of a plugin counts for its budget. */
-export function parseMarkdown(text: string, budget = new Budget()): Markdown {
+/** Reads the text of a plugin's Markdown file with frontmatter. */
+export function parseMarkdown(
+    text: string,
+    file: string,
+    budget: Budget,
+): Markdown {
     const source = text.replace(/^\uFEFF/, '');
     const match = FENCE.exec(source);
     if (!match)
@@ -129,9 +128,9 @@ export function parseMarkdown(text: string, budget = new Budget()): Markdown {
         };
     const frontmatter = match[1] ?? '';
     return {
-        ...(budget.allowsYaml(frontmatter.length)
-            ? parseFrontmatter(frontmatter)
-            : { data: parseLoose(frontmatter), state: 'refused' as const }),
+        ...(budget.readYaml(file, frontmatter, () =>
+            parseFrontmatter(frontmatter),
+        ) ?? { data: parseLoose(frontmatter), state: 'broken' as const }),
         body: source.slice(match[0].length),
     };
 }
@@ -146,7 +145,7 @@ function parseFrontmatter(source: string): Omit<Markdown, 'body'> {
             () => parseYaml(repair(source), { merge: true, uniqueKeys: false }),
         ],
     ] as const;
-    let last: 'broken' | 'refused' = 'broken';
+    let refused: Refused | undefined;
     for (const [state, attempt] of attempts)
         try {
             if (state === 'repaired' && BEYOND_REPAIR.test(source)) break;
@@ -158,12 +157,13 @@ function parseFrontmatter(source: string): Omit<Markdown, 'body'> {
                 return { data: {}, state };
         } catch (error) {
             if (error instanceof Refused) {
-                last = 'refused';
+                refused = error;
                 if (!error.isInvalid) break;
             }
             // The next attempt is more tolerant.
         }
-    return { data: parseLoose(source), state: last };
+    if (refused) throw refused;
+    return { data: parseLoose(source), state: 'broken' };
 }
 
 /** An anchor, a tag, a merge, a `? key` or a key with an escape, which `repair` would take for text. */

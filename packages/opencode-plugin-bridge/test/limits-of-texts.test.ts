@@ -5,8 +5,8 @@ let home: FakeHome;
 beforeEach(() => void (home = new FakeHome()));
 afterEach(() => home.remove());
 
-const TOO_MUCH = /too large/;
 const KB = 1024;
+const LONG = 'x'.repeat(2_100 * KB);
 
 /** One plugin `x` of a harness. Its folder, for more files. */
 const HARNESSES = {
@@ -41,6 +41,17 @@ const skillsOf = () =>
         ]),
     );
 const issues = () => home.discover().plugins[0]?.issues ?? [];
+/** Expects that nothing of the only plugin loads, and that `list` names the file and the limit. */
+const expectRefused = (file: string, limit: string | RegExp) => {
+    const { plugins, off, skipped } = home.discover();
+    expect(plugins).toEqual([]);
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0]).toMatchObject({ key: 'x@m' });
+    expect(skipped[0]?.reason).toContain(home.at(file));
+    expect(skipped[0]?.reason).toMatch(limit);
+    for (const { skills, commands, mcpServers, hooks } of off)
+        expect([skills, commands, mcpServers, hooks]).toEqual([[], [], [], []]);
+};
 
 describe.each(['claude', 'copilot'] as const)('%s', (harness) => {
     const OFF = '"disable-model-invocation": true';
@@ -69,32 +80,133 @@ describe.each(['claude', 'copilot'] as const)('%s', (harness) => {
         expect(skillsOf()).toEqual({ 'x:s': false });
     });
 
-    it.each([
-        ['nested too deep', `${OFF}\nx: ${'['.repeat(200)}${']'.repeat(200)}`],
-        ['nested far too deep', `${OFF}\nx: ${'['.repeat(30_000)}`],
-        ['nested too deep in lists', `${OFF}\nx:\n  ${'- '.repeat(200)}a`],
-        ['too large', `${OFF}\nx: ${'a'.repeat(65 * KB)}`],
-        [
-            'made of too many aliases',
-            `${OFF}\na: &a [1,1,1,1,1,1,1,1,1,1]\nb: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]\nc: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b,*b]\nd: [*c,*c,*c,*c]`,
-        ],
-    ])('leaves out what is %s', (_what, frontmatter) => {
+    it.each(['skills/s/SKILL.md', 'commands/c.md', 'agents/s.md'])(
+        'loads nothing of a plugin whose %s is refused',
+        (file) => {
+            const root = HARNESSES[harness]();
+            home.skill(
+                `${root}/skills/fine`,
+                'name: fine\ndescription: d',
+            ).write(`${root}/.mcp.json`, {
+                mcpServers: { a: { command: 'x' } },
+            });
+            expect(skillsOf()).toEqual({ 'x:fine': true });
+            const deep = `${'['.repeat(200)}${']'.repeat(200)}`;
+            const ten = (item: string) => `[${Array(10).fill(item).join()}]`;
+            for (const [more, limit] of [
+                [`x: ${deep}`, 'nested'],
+                [`x: ${'['.repeat(30_000)}`, 'nested'],
+                [`x:\n  ${'- '.repeat(200)}a`, 'nested'],
+                [`x: ${'a'.repeat(65 * KB)}`, '64 KB'],
+                [
+                    `a: &a ${ten('1')}\nb: &b ${ten('*a')}\nc: &c ${ten('*b')}\nd: ${ten('*c')}`,
+                    'aliases',
+                ],
+            ] as const) {
+                home.write(
+                    `${root}/${file}`,
+                    text(`name: s\ndescription: d\n${OFF}\n${more}`),
+                );
+                expectRefused(`${root}/${file}`, limit);
+            }
+        },
+    );
+
+    it('loads nothing of a plugin with another file that is refused', () => {
         const root = HARNESSES[harness]();
-        const given = text(`name: s\ndescription: d\n${frontmatter}`);
-        home.write(`${root}/skills/s/SKILL.md`, given)
-            .write(`${root}/commands/c.md`, given)
-            .write(`${root}/agents/s.md`, given);
-        const [plugin] = home.discover().plugins;
-        expect(plugin?.skills).toEqual([]);
-        expect(plugin?.commands).toEqual([]);
-        expect(plugin?.agents).toEqual([]);
-        expect(plugin?.issues).toEqual([
-            expect.stringMatching(/^skill .*(?:too large)/),
-            expect.stringMatching(/^command .*(?:too large)/),
-        ]);
-        expect(plugin?.skippedAgents).toEqual([
-            { id: 'x:s', reason: expect.stringMatching(TOO_MUCH) },
-        ]);
+        home.skill(`${root}/skills/s`, 'name: s\ndescription: d');
+        const hooks = harness === 'claude' ? 'hooks/hooks.json' : 'hooks.json';
+        // Copilot CLI goes on to this one when it finds none in the first place.
+        home.write(`${root}/hooks/hooks.json`, {
+            version: 1,
+            hooks: { preToolUse: [{ type: 'command', bash: 'true' }] },
+        });
+        for (const file of [hooks, '.mcp.json', '.claude-plugin/plugin.json']) {
+            home.write(`${root}/${file}`, { name: 'shown', pad: LONG });
+            expectRefused(`${root}/${file}`, '2 MB');
+            // The name in the manifest isn't known, and doesn't matter.
+            expect(home.discover({ disable: ['shown'] }).plugins).toEqual([]);
+            home.write(`${root}/${file}`, {});
+        }
+        home.write(
+            `${root}/.claude-plugin/plugin.json`,
+            `{"x":${'['.repeat(100_000)}${']'.repeat(100_000)}}`,
+        );
+        expectRefused(`${root}/.claude-plugin/plugin.json`, 'nested');
+    });
+
+    it('keeps the limits of agents of a plugin that is refused', () => {
+        const root = HARNESSES[harness]();
+        const agent = 'name: a\ndescription: d\ntools: Read';
+        home.write(`${root}/agents/a.md`, text(agent)).write(
+            `${root}/skills/s/SKILL.md`,
+            LONG,
+        );
+        const { plugins, off } = home.discover();
+        expect(plugins).toEqual([]);
+        expect(off[0]?.agents.map(({ id }) => id)).toEqual(['x:a']);
+    });
+});
+
+it('takes no limits from an agent whose name a refused one could have', () => {
+    const root = HARNESSES.claude();
+    home.write(
+        `${root}/agents/a.md`,
+        text('name: rev\ndescription: d\ntools: Read', LONG),
+    ).write(`${root}/agents/b.md`, text('name: rev\ndescription: d'));
+    const { plugins, off } = home.discover();
+    expect(plugins).toEqual([]);
+    expect(off[0]?.agents).toEqual([]);
+    expect(off[0]?.skippedAgents.map(({ id }) => id)).toContain('x:rev');
+});
+
+describe('a refused copy of a plugin', () => {
+    /** The same plugin in all harnesses. */
+    const install = (manifest: object) => {
+        HARNESSES.claude();
+        home.write('p/.claude-plugin/plugin.json', manifest)
+            .skill('p/skills/s', 'name: s\ndescription: d')
+            .copilot(
+                [{ name: 'x', marketplace: 'm', cache_path: home.at('q') }],
+                {},
+            )
+            .write('q/plugin.json', { name: 'shown' })
+            .skill('q/skills/s', 'name: s\ndescription: d');
+        const root = home.codexPlugin('x');
+        home.codex('[plugins."x@m"]\n').write(
+            `${root}/.codex-plugin/plugin.json`,
+            { name: 'shown' },
+        );
+    };
+
+    it.each([
+        ['with its name', { name: 'shown' }],
+        ['whose name is unknown', { name: 'shown', pad: LONG }],
+    ])('%s lets no other take its place', (_what, manifest) => {
+        install(manifest);
+        home.write('p/commands/c.md', LONG);
+        expect(home.ids()).toEqual([]);
+        const reasons = home.reasons();
+        expect(reasons['claude:x@m']).toContain('2 MB');
+        for (const key of ['copilot:x@m', 'codex:x@m'])
+            expect(reasons[key]).toBe(
+                'its copy from Claude Code is refused, and this one could be less strict',
+            );
+        // Turned off, it stands in for nothing.
+        expect(home.ids({ disable: ['claude:x'] })).toEqual(['shown:s']);
+        expect(home.reasons({ disable: ['claude:x'] })).toMatchObject({
+            'claude:x@m': 'disabled in the bridge options',
+            'codex:x@m': 'already loaded from Copilot CLI',
+        });
+    });
+
+    it('goes unnoticed after one that loads', () => {
+        install({ name: 'shown' });
+        home.write('q/commands/c.md', LONG);
+        expect(home.ids()).toEqual(['shown:s']);
+        expect(home.reasons()['copilot:x@m']).toBe(
+            'already loaded from Claude Code',
+        );
     });
 });
 
@@ -113,43 +225,40 @@ describe.each(['claude', 'copilot', 'codex'] as const)('%s', (harness) => {
         expect(issues()).toEqual([]);
     });
 
-    it('leaves out a file that is too large', () => {
+    it('loads nothing of a plugin with a file that is too large', () => {
         const root = HARNESSES[harness]();
-        home.write(
+        home.skill(`${root}/skills/a`, 'name: a\ndescription: d').write(
             `${root}/skills/s/SKILL.md`,
-            text('name: s\ndescription: d', 'b'.repeat(3_000 * KB)),
+            text('name: s\ndescription: d', LONG),
         );
-        expect(skillsOf()).toEqual({});
-        expect(issues()).toEqual([expect.stringMatching(TOO_MUCH)]);
+        expectRefused(`${root}/skills/s/SKILL.md`, '2 MB');
     });
 
-    it('takes the frontmatter of a plugin up to a limit', () => {
-        const root = HARNESSES[harness]();
-        for (let index = 10; index < 30; index++)
-            home.write(
-                `${root}/skills/s${index}/SKILL.md`,
-                text(
-                    `name: s${index}\ndescription: d\nx: ${'a'.repeat(50 * KB)}`,
-                ),
-            );
-        const count = Object.keys(skillsOf()).length;
-        expect(count).toBeGreaterThan(5);
-        expect(count).toBeLessThan(12);
-        expect(issues()).toHaveLength(20 - count);
-        for (const issue of issues()) expect(issue).toMatch(TOO_MUCH);
-    });
-
-    it('takes the files of a plugin up to a limit', () => {
-        const root = HARNESSES[harness]();
-        for (let index = 10; index < 40; index++)
-            home.write(
-                `${root}/skills/s${index}/SKILL.md`,
-                text(`name: s${index}\ndescription: d`, 'b'.repeat(1_900 * KB)),
-            );
-        const count = Object.keys(skillsOf()).length;
-        expect(count).toBeGreaterThan(10);
-        expect(count).toBeLessThan(20);
-    });
+    it.each([
+        // The largest real plugin has 2.3 MB of frontmatter, in files of 34 MB.
+        ['frontmatter', 60, 100, 300, '16 MB'],
+        ['files', 1, 2_000, 70, '128 MB'],
+    ])(
+        'takes %s of a plugin up to a total',
+        (_what, yaml, body, over, limit) => {
+            const root = HARNESSES[harness]();
+            const add = (from: number, to: number) => {
+                for (let index = from; index < to; index++)
+                    home.write(
+                        `${root}/skills/s${index}/SKILL.md`,
+                        text(
+                            `name: s${index}\ndescription: d\nx: ${'a'.repeat(yaml * KB)}`,
+                            'b'.repeat(body * KB),
+                        ),
+                    );
+            };
+            const few = Math.floor(over / 3);
+            add(0, few);
+            expect(Object.keys(skillsOf())).toHaveLength(few);
+            add(few, over);
+            expectRefused(`${root}/skills/`, limit);
+        },
+    );
 
     it('goes through hostile files in good time', () => {
         const root = HARNESSES[harness]();
@@ -164,12 +273,12 @@ describe.each(['claude', 'copilot', 'codex'] as const)('%s', (harness) => {
                 text(`description: d\nx: ${'[]'.repeat(2_000 * KB)}`),
             );
         const start = performance.now();
-        expect(skillsOf()).toEqual({});
+        expect(home.ids()).toEqual([]);
         expect(performance.now() - start).toBeLessThan(2_000);
     });
 });
 
-it('leaves out a skill of Codex CLI whose openai.yaml is refused', () => {
+it('loads nothing of a Codex CLI plugin whose openai.yaml is refused', () => {
     const root = HARNESSES.codex();
     const policy = 'policy: {allow_implicit_invocation: false}\n';
     home.write(
@@ -182,7 +291,19 @@ it('leaves out a skill of Codex CLI whose openai.yaml is refused', () => {
             `${root}/skills/s/agents/openai.yaml`,
             `${policy}x: ${more}${more.startsWith('[') ? ']'.repeat(200) : ''}`,
         );
-        expect(skillsOf()).toEqual({});
-        expect(issues()).toEqual([expect.stringMatching(TOO_MUCH)]);
+        expectRefused(`${root}/skills/s/agents/openai.yaml`, /64 KB|nested/);
     }
+});
+
+it('loads nothing of a Codex CLI plugin whose manifest or command is refused', () => {
+    const root = HARNESSES.codex();
+    home.skill(`${root}/skills/s`, 'name: s\ndescription: d').write(
+        `${root}/commands/c.md`,
+        LONG,
+    );
+    expectRefused(`${root}/commands/c.md`, '2 MB');
+    home.write(`${root}/commands/c.md`, 'x');
+    expect(skillsOf()).toEqual({ 'x:s': true });
+    home.write(`${root}/.codex-plugin/plugin.json`, { name: 'x', pad: LONG });
+    expectRefused(`${root}/.codex-plugin/plugin.json`, '2 MB');
 });

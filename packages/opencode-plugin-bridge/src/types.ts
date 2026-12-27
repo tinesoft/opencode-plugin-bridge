@@ -127,6 +127,8 @@ export interface Components {
     notCarriedOver: string[];
     /** Problems that left something out. The rest of the plugin still loads. */
     issues: string[];
+    /** Why nothing of it may load, if the bridge refused to go through one of its files. */
+    refused?: string;
 }
 
 /**

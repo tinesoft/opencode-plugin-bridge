@@ -26,6 +26,6 @@ Source, for an Agent Plugins package: `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` are 
 
 For the check of types in `codex-config.ts`: Codex CLI refuses its config when an entry of a plugin's `mcp_servers` is no table, such as `s = 3`. The bridge still takes it, and has to count it as broken.
 
-Read a plugin's files with its `Budget` (`budget.ts`).
+Read a plugin's files with its `Budget` (`budget.ts`): one that it refuses skips the whole plugin.
 
 To find out first: the folder in which another plugin's server starts, and what an approval mode of a tool should mean here. Ask the maintainer about the latter if it can restrict a tool.

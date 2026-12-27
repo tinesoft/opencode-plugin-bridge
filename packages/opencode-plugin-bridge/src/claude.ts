@@ -240,8 +240,10 @@ export function discoverClaude(
             userConfig: savedConfig(userSettings, key, manifest),
             secrets: {},
         };
-        if (on && unusable) skip(unusable);
-        if (!on || unusable) {
+        // One that is refused is held against its copies in other harnesses first.
+        const isUnusable = unusable && !plugin.refused;
+        if (on && isUnusable) skip(unusable);
+        if (!on || isUnusable) {
             result.off.push({ ...plugin, mcpServers: [], skippedServers: [] });
             continue;
         }

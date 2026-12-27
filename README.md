@@ -302,8 +302,9 @@ does with their apps and agents.
 - `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_PLUGIN_CACHE_DIR`, `COPILOT_HOME` and `CODEX_HOME` have to hold an absolute
   path. A relative one would lead into the project, where a repository could bring plugins of its own. Nothing is
   loaded from that tool then, and `list` names the variable. An empty one counts as not set.
-- A skill, command or agent far larger than real ones is left out, and `list` says so: over 2 MB, or with
-  over 64 KB of frontmatter. All files of a plugin together may have 32 MB, and 512 KB of frontmatter.
+- A plugin with a file far beyond real ones is skipped as a whole, and `list` names the file: over 2 MB, with
+  over 64 KB of frontmatter, or nested too deep. So is one whose files have over 128 MB together, or 16 MB of
+  frontmatter. A copy of it from another tool doesn't take its place, since that one could be less strict.
 - Plugins from OpenAI's own marketplace are untested, since it may need a sign-in. Those of other
   marketplaces are read, whether made for Codex CLI, for Claude Code or as an Agent Plugins package.
 - A Claude Code plugin installed for one project (scope `project` or `local`) is loaded in that project and

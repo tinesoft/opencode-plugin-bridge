@@ -11,13 +11,7 @@ import {
     real,
     record,
 } from './files.ts';
-import {
-    asBoolean,
-    asString,
-    isRecord,
-    parseMarkdown,
-    REFUSED,
-} from './frontmatter.ts';
+import { asBoolean, asString, isRecord, parseMarkdown } from './frontmatter.ts';
 import { Budget } from './budget.ts';
 import {
     claudeEvents,
@@ -71,6 +65,8 @@ interface Target {
     commands: Map<string, CommandDef>;
     /** With the reason for one that is left out. */
     agents: Map<string, AgentDef | string>;
+    /** Whether an agent was refused, whose name could be that of any other. */
+    hasUnknownAgent: boolean;
     /** Skills and agents that have hooks of their own. */
     withHooks: string[];
     issues: string[];
@@ -99,9 +95,7 @@ export function loadClaudePlugin(
         asString(own?.name) ?? fallbackName,
     );
     if (!own && existsSync(manifestFile))
-        target.issues.push(
-            `${manifestFile} is not valid JSON, or is too large`,
-        );
+        target.issues.push(`${manifestFile} is not valid JSON`);
 
     const conflict =
         own !== undefined &&
@@ -295,8 +289,7 @@ export function loadCopilotPlugin(
         boundary,
         asString(own?.name) ?? fallbackName,
     );
-    if (file && !own)
-        target.issues.push(`${file} is not valid JSON, or is too large`);
+    if (file && !own) target.issues.push(`${file} is not valid JSON`);
 
     if (own?.skills === undefined) {
         const directory = path.join(root, 'skills');
@@ -407,6 +400,7 @@ function createTarget(
         skills: new Map(),
         commands: new Map(),
         agents: new Map(),
+        hasUnknownAgent: false,
         withHooks: [],
         issues: [],
     };
@@ -419,6 +413,9 @@ function finish(
     { hooks, skippedHooks, issues, unusable }: DeclaredHooks,
     base = '.',
 ): Loaded {
+    if (target.hasUnknownAgent)
+        for (const id of target.agents.keys())
+            target.agents.set(id, 'a refused agent could have its name');
     return {
         name: target.name,
         skills: [...target.skills.values()],
@@ -455,6 +452,7 @@ function finish(
         issues: [...target.issues, ...issues],
         declared,
         ...(unusable ? { unusable } : {}),
+        ...(target.budget.refused ? { refused: target.budget.refused } : {}),
     };
 }
 
@@ -513,8 +511,7 @@ function declaredServers(
 /** Reads `{ "mcpServers": {...} }`, or the servers without that key around them. */
 function serversIn(target: Target, file: string): Record<string, unknown> {
     const content = readObject(file, target.budget);
-    if (!content)
-        target.issues.push(`${file} is not a valid MCP file, or is too large`);
+    if (!content) target.issues.push(`${file} is not a valid MCP file`);
     if (content?.mcpServers !== undefined) return record(content.mcpServers);
     return Object.fromEntries(
         Object.entries(record(content)).filter(([key]) => key !== '$schema'),
@@ -599,15 +596,10 @@ function addSkill(target: Target, file: string, naming: Naming): void {
     }
     const text = readText(file, target.budget);
     if (text === undefined) {
-        target.issues.push(`skill cannot be read, or is too large: ${file}`);
+        target.issues.push(`skill cannot be read: ${file}`);
         return;
     }
-    const { data, body, state } = parseMarkdown(text, target.budget);
-    // It could keep the skill from the model.
-    if (state === 'refused') {
-        target.issues.push(`skill is left out, since ${REFUSED}: ${file}`);
-        return;
-    }
+    const { data, body } = parseMarkdown(text, file, target.budget);
     const leaf = naming(file, data);
     if (leaf === undefined || /[\\/\0]/.test(leaf)) {
         target.issues.push(`skill name is not valid: ${file}`);
@@ -684,7 +676,7 @@ function addCommandFile(
         ? readText(file, target.budget)
         : undefined;
     if (text === undefined) {
-        target.issues.push(`command cannot be read, or is too large: ${file}`);
+        target.issues.push(`command cannot be read: ${file}`);
         return;
     }
     addCommand(target, names, text, file, overrides);
@@ -699,11 +691,7 @@ function addCommand(
 ): void {
     const id = [target.name, ...names].join(':');
     if (target.commands.has(id)) return;
-    const { data, body, state } = parseMarkdown(text, target.budget);
-    if (state === 'refused') {
-        target.issues.push(`command is left out, since ${REFUSED}: ${id}`);
-        return;
-    }
+    const { data, body } = parseMarkdown(text, file ?? id, target.budget);
     const description =
         asString(overrides.description) ?? asString(data.description);
     target.commands.set(id, {
@@ -737,10 +725,14 @@ function addAgent(
     file: string,
     prefix: string[] = [],
 ): void {
+    const { refusals } = target.budget;
     const text = contains(target.boundary, file)
         ? readText(file, target.budget)
         : undefined;
-    const markdown = parseMarkdown(text ?? '', target.budget);
+    const markdown = parseMarkdown(text ?? '', file, target.budget);
+    // Only Claude Code names an agent by what is in its file.
+    if (harness === 'claude' && target.budget.refusals > refusals)
+        target.hasUnknownAgent = true;
     const name =
         harness === 'claude'
             ? (asString(markdown.data.name) ?? stem(file))
@@ -755,10 +747,7 @@ function addAgent(
         return;
     }
     if (text === undefined) {
-        target.agents.set(
-            id,
-            'it cannot be read, is too large, or leads outside the plugin',
-        );
+        target.agents.set(id, 'it cannot be read, or leads outside the plugin');
         return;
     }
     try {
