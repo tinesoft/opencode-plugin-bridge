@@ -370,7 +370,14 @@ export default {
         const { stdout } = await run(
             process.execPath,
             [path.join(PACKAGE, 'dist', 'cli.js'), ...args],
-            { cwd: this.project, env: this.env },
+            {
+                cwd: this.project,
+                env: {
+                    ...this.env,
+                    // `install` runs the pinned opencode.
+                    PATH: `${BIN}${path.delimiter}${this.env.PATH}`,
+                },
+            },
         );
         return stdout;
     }

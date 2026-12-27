@@ -1,11 +1,26 @@
 #!/usr/bin/env node
-import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import * as clack from '@clack/prompts';
+import yargs from 'yargs';
+import { hideBin } from 'yargs/helpers';
 import { withLimits } from './agents.ts';
+import {
+    bridgeEntries,
+    configFiles,
+    configFolders,
+    foldersTo,
+    globalFolder,
+    NAME,
+} from './config.ts';
 import { discover } from './discover.ts';
 import { isFile, readObject, record } from './files.ts';
-import { isRecord } from './frontmatter.ts';
+import {
+    globalTarget,
+    install,
+    projectTarget,
+    type Target,
+} from './install.ts';
 import { withoutTaken } from './mcp.ts';
 import { readOptions, type Options } from './options.ts';
 import type {
@@ -14,12 +29,6 @@ import type {
     HookDef,
     SkippedComponent,
 } from './types.ts';
-
-const HELP = `Shows which Claude Code and Copilot CLI plugins opencode can use, and why others are left out.
-
-Usage: opencode-plugin-bridge list [--json] [directory]`;
-
-const NAME = 'opencode-plugin-bridge';
 
 /**
  * What the opencode config says, global first, then the project: the options of the last entry for the
@@ -31,25 +40,13 @@ function configured(projectDirs: string[]): {
     /** Whether the user has an agent of this id. */
     hasAgent: (id: string) => boolean;
 } {
-    const { env } = process;
-    const global = path.join(
-        env.XDG_CONFIG_HOME || path.join(homedir(), '.config'),
-        'opencode',
-    );
     let options: unknown;
     const servers: string[] = [];
     const agents: ((id: string) => boolean | undefined)[] = [];
-    const folders = projectDirs.flatMap((folder) => [
-        folder,
-        path.join(folder, '.opencode'),
-    ]);
-    for (const folder of [global, ...folders]) {
-        for (const file of ['opencode.json', 'opencode.jsonc']) {
-            const {
-                plugins,
-                mcp,
-                agents: own,
-            } = record(readObject(path.join(folder, file)));
+    for (const folder of [globalFolder(), ...configFolders(projectDirs)]) {
+        for (const file of configFiles(folder)) {
+            const config = record(readObject(file));
+            const { mcp, agents: own } = config;
             servers.push(...Object.keys(record(record(mcp).servers)));
             const configs = record(own);
             agents.push((id) =>
@@ -57,18 +54,8 @@ function configured(projectDirs: string[]): {
                     ? record(configs[id]).disabled !== true
                     : undefined,
             );
-            for (const item of Array.isArray(plugins) ? plugins : []) {
-                const entry: Record<string, unknown> = isRecord(item)
-                    ? item
-                    : { package: item };
-                const target = String(entry.package).replace(/[\\/]+$/, '');
-                if (
-                    target === NAME ||
-                    target.startsWith(`${NAME}@`) ||
-                    /[\\/]opencode-plugin-bridge$/.test(target)
-                )
-                    options = entry.options;
-            }
+            const entry = bridgeEntries(config).at(-1);
+            if (entry) options = entry.options;
         }
         // Not by going through the folders: links in them could make that take for ever.
         agents.push(
@@ -179,17 +166,6 @@ function fillIn(userConfig: Options['userConfig']): Options['userConfig'] {
     );
 }
 
-/** The folders from the repository's root down to the given one. Only that one outside a repository. */
-function foldersTo(directory: string): string[] {
-    const folders = [directory];
-    for (let at = directory; !existsSync(path.join(at, '.git')); ) {
-        const parent = path.dirname(at);
-        if (parent === at) return [directory];
-        folders.unshift((at = parent));
-    }
-    return folders;
-}
-
 function describe(
     { plugins, skipped }: Discovery,
     yours: SkippedComponent[],
@@ -246,24 +222,7 @@ const hookNames = (hooks: HookDef[]) => [
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
-function main(args: string[]): number {
-    const [command, ...rest] = args;
-    const flags = rest.filter((arg) => arg.startsWith('-'));
-    const [directory = '.', ...extra] = rest.filter(
-        (arg) => !arg.startsWith('-'),
-    );
-    if (command === undefined || command === '--help' || command === '-h') {
-        console.log(HELP);
-        return 0;
-    }
-    if (
-        command !== 'list' ||
-        extra.length ||
-        flags.some((flag) => flag !== '--json')
-    ) {
-        console.error(HELP);
-        return 2;
-    }
+function list(directory: string, asJson: boolean): void {
     const target = path.resolve(directory);
     const folders = foldersTo(target);
     const { options, servers, hasAgent } = configured(folders);
@@ -276,7 +235,7 @@ function main(args: string[]): number {
             ...withoutServer(plugin, result.plugins, servers, options.mcp),
         );
     const yours = limited(result, hasAgent);
-    if (flags.length) {
+    if (asJson) {
         const plugins = result.plugins.map((plugin) => ({
             ...plugin,
             skills: plugin.skills.map(({ id, path }) => ({ id, path })),
@@ -302,12 +261,174 @@ function main(args: string[]): number {
             ),
         );
     } else console.log(describe(result, yours));
+}
+
+/** Asks where to add the bridge. Undefined when the user cancels. */
+async function askTarget(): Promise<Target | undefined> {
+    const scope = await clack.select({
+        message: 'Where do you want to use the bridge?',
+        options: [
+            {
+                value: 'global' as const,
+                label: 'In every project',
+                hint: globalTarget().folder,
+            },
+            {
+                value: 'project' as const,
+                label: 'In this project only',
+                hint: path.join(
+                    foldersTo(process.cwd())[0] ?? '.',
+                    '.opencode',
+                ),
+            },
+        ],
+    });
+    if (clack.isCancel(scope)) return undefined;
+    return scope === 'global' ? globalTarget() : projectTarget('.');
+}
+
+/** Returns the exit code. */
+async function runInstall(chosen: Target | undefined): Promise<number> {
+    clack.intro(NAME);
+    const target = chosen ?? (await askTarget());
+    if (!target) {
+        clack.cancel('Nothing was changed.');
+        return 1;
+    }
+    if (target.listed) {
+        clack.outro(`Already installed: ${target.listed} lists the bridge.`);
+        return 0;
+    }
+    if (target.hidesOptions) {
+        clack.log.warn(
+            'Your own opencode config gives the bridge options, such as plugins to leave out. They will not count in this project: opencode uses those of the project instead.',
+        );
+        // A flag is an answer already.
+        const goOn =
+            chosen !== undefined ||
+            (await clack.confirm({
+                message: 'Add it to the project anyway?',
+                initialValue: false,
+            }));
+        if (goOn !== true) {
+            clack.cancel('Nothing was changed.');
+            return 1;
+        }
+    }
+    const spinner = clack.spinner();
+    spinner.start('opencode is installing the bridge');
+    try {
+        spinner.stop(await install(target));
+    } catch (error) {
+        spinner.error('The bridge was not installed');
+        throw error;
+    }
+    clack.outro(`See which plugins it finds: npx ${NAME} list`);
     return 0;
 }
 
+/** Wrong arguments. The help was shown already. */
+class UsageError extends Error {}
+
+const { version } = JSON.parse(
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+) as { version: string };
+
+const cli = yargs(hideBin(process.argv));
+
 try {
-    process.exitCode = main(process.argv.slice(2));
+    await cli
+        .scriptName(NAME)
+        // The rest of what the command prints is in English too.
+        .locale('en')
+        .usage(
+            '$0 <command>\n\nUse your Claude Code and Copilot CLI plugins in opencode.',
+        )
+        .command('$0', false, {}, () => {
+            cli.showHelp('log');
+        })
+        .command(
+            'install [directory]',
+            'Add the bridge to opencode, for every project or for one',
+            (command) =>
+                command
+                    .positional('directory', {
+                        type: 'string',
+                        describe:
+                            'The project to add it to (default: the current one)',
+                    })
+                    .option('global', {
+                        alias: 'g',
+                        type: 'boolean',
+                        describe:
+                            'Add it to your own config, for every project',
+                    })
+                    .option('project', {
+                        alias: 'p',
+                        type: 'boolean',
+                        describe: 'Add it to the config of a project',
+                    })
+                    .check(({ global, project, directory }) => {
+                        if (global && (project || directory !== undefined))
+                            throw new Error(
+                                'Choose either --global or a project',
+                            );
+                        if (
+                            !global &&
+                            !project &&
+                            directory === undefined &&
+                            !(process.stdin.isTTY && process.stdout.isTTY)
+                        )
+                            throw new Error(
+                                'Say where to install: --global or --project',
+                            );
+                        return true;
+                    }),
+            async ({ global, project, directory }) => {
+                process.exitCode = await runInstall(
+                    global
+                        ? globalTarget()
+                        : project || directory !== undefined
+                          ? projectTarget(directory ?? '.')
+                          : undefined,
+                );
+            },
+        )
+        .command(
+            'list [directory]',
+            'Show which plugins opencode can use, and why others are left out',
+            (command) =>
+                command
+                    .positional('directory', {
+                        type: 'string',
+                        default: '.',
+                        describe: 'The project to look at',
+                    })
+                    .option('json', {
+                        type: 'boolean',
+                        default: false,
+                        describe: 'Print JSON, for scripts',
+                    }),
+            ({ directory, json }) => list(directory, json),
+        )
+        .strict()
+        .version(version)
+        .alias({ help: 'h', version: 'v' })
+        .exitProcess(false)
+        .fail((message, error) => {
+            // What a command throws comes without a message.
+            if (!message) throw error;
+            cli.showHelp('error');
+            console.error(`\n${message}`);
+            throw new UsageError(message);
+        })
+        .parseAsync();
 } catch (error) {
-    console.error(`${NAME}: ${error instanceof Error ? error.message : error}`);
-    process.exitCode = 1;
+    if (error instanceof UsageError) process.exitCode = 2;
+    else {
+        console.error(
+            `${NAME}: ${error instanceof Error ? error.message : error}`,
+        );
+        process.exitCode = 1;
+    }
 }

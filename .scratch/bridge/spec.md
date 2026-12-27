@@ -65,6 +65,10 @@ Hooks
 37. As a plugin user, I want `list` to name each event that isn't carried over, so that I don't rely on a check that never runs.
 38. As an opencode user, I want to turn off every plugin's hooks with one option, so that no hook runs.
 
+Setup
+
+39. As an opencode user, I want one command that adds the bridge to opencode, for every project or for one, so that I don't edit a config file.
+
 ## Implementation Decisions
 
 - Plugins are read from the stores in place, from their files (ADR 0001).
@@ -75,6 +79,7 @@ Hooks
 - When both harnesses have a plugin, Claude Code's copy wins.
 - When a harness's docs and its CLI disagree, the CLI is followed.
 - Discovery is one module: it takes the project directories, the options and the machine, and returns the plugins, the skipped ones and the files to watch. The host adapter and `list` both use only that result. MCP servers and agents are added to it as further components.
+- `install` runs opencode's own `plugin add`, with `OPENCODE_CONFIG_DIR` set to the project's `.opencode` for a project. It changes nothing when the config lists the bridge already, since opencode would drop the version, and refuses a project whose `.opencode` leads out of it.
 - Each component type has an option to turn it off, appears in `list`, and leaves the README's "Not yet" row.
 - Data is loaded before the host's synchronous transform callbacks run; a change reloads the domains it touches.
 - An MCP server's id is `plugin:server`. opencode turns `:` into `_` in tool names, so the model sees `plugin_server_tool`.
@@ -152,7 +157,7 @@ Hooks
 ## Out of Scope
 
 - VS Code's own agent plugins. "Copilot" means Copilot CLI.
-- Installing, updating or configuring plugins. Their harness does that.
+- Installing, updating or configuring the plugins of a harness. Their harness does that.
 - Plugins synced from claude.ai, session-only plugins, and Claude Code policy delivered by MDM or a server.
 - LSP servers, output styles and executables. `list` names them as not carried over.
 - opencode 1.

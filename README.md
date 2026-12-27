@@ -18,7 +18,8 @@ and their hooks run.
 { "plugins": ["opencode-plugin-bridge"] }
 ```
 
-That line in your opencode config is the whole setup: see [Install](#install).
+That line in your opencode config is the whole setup, and `npx opencode-plugin-bridge install` adds it for you:
+see [Install](#install).
 
 ---
 
@@ -40,7 +41,17 @@ That line in your opencode config is the whole setup: see [Install](#install).
 
 ## Install
 
-Add the bridge to `~/.config/opencode/opencode.json` to have it in every project, or to `opencode.json` in
+```sh
+npx opencode-plugin-bridge install            # asks where
+npx opencode-plugin-bridge install --global   # in every project
+npx opencode-plugin-bridge install --project  # in this project only
+```
+
+This runs opencode's own `opencode plugin add`, so `opencode` must be on your `PATH`. For a project, the bridge goes in
+`.opencode/opencode.json` at the project's root. Give a directory to install in another project. If your config
+lists the bridge already, nothing changes.
+
+You can also do it by hand. Add the bridge to `~/.config/opencode/opencode.json` to have it in every project, or to `opencode.json` in
 a project's root to have it only there:
 
 ```json

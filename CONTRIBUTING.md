@@ -59,7 +59,9 @@ In `packages/opencode-plugin-bridge/src`:
 | `render.ts`              | Arguments and embedded shell                                            |
 | `events.ts`, `time.ts`   | Following opencode's events, and waiting no longer than Node can        |
 | `files.ts`               | Safe reads: a store or a repository's file can be missing or hostile    |
-| `index.ts`, `cli.ts`     | The opencode plugin, and the `list` command. Both use only `discover()` |
+| `config.ts`              | Where opencode's config files are, and which list the bridge            |
+| `install.ts`             | The `install` command: has opencode add the bridge to a config          |
+| `index.ts`, `cli.ts`     | The opencode plugin, and the commands. Both discover by `discover()`    |
 
 Elsewhere: decisions in `docs/adr`, the domain vocabulary in `GLOSSARY.md`, and release, packaging and
 history checks in `tools/scripts`.
