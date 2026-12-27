@@ -434,6 +434,27 @@ function matches(pattern: string, text: string): boolean {
     return new RegExp(`^${source}$`, 's').test(text.replaceAll('\\', '/'));
 }
 
+/** What opencode makes of rules: the last match wins, and without any it asks. The strictest resource counts. */
+export function effectOf(
+    rules: readonly Rule[],
+    action: string,
+    resources: readonly string[],
+): Rule['effect'] {
+    const effects = (resources.length ? resources : ['*']).map(
+        (resource) =>
+            rules.findLast(
+                (rule) =>
+                    matches(rule.action, action) &&
+                    matches(rule.resource, resource),
+            )?.effect ?? 'ask',
+    );
+    return stricter(effects);
+}
+
+const stricter = (effects: Rule['effect'][]): Rule['effect'] =>
+    (['deny', 'ask'] as const).find((effect) => effects.includes(effect)) ??
+    'allow';
+
 /** True when the limits deny an action on any of the resources. As in opencode, the last match counts. */
 export function isDenied(
     limits: Rule[],

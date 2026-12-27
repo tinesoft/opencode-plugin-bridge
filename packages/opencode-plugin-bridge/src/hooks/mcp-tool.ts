@@ -3,14 +3,13 @@ import { setTimeout as wait } from 'node:timers/promises';
 import type { Plugin } from '@opencode/plugin';
 import { isRecord } from '../frontmatter.ts';
 import { toolPrefix } from '../mcp.ts';
-import type { BridgedPlugin } from '../types.ts';
+import { effectOf } from '../agents.ts';
+import type { BridgedPlugin, Rule } from '../types.ts';
 import { claudeReply, type Reply } from './answers.ts';
 import { labelOf } from './command.ts';
-import type { Runner } from './engine.ts';
+import type { Moment, Runner } from './engine.ts';
+import { CALLER } from './hidden.ts';
 import { textIn } from './tools.ts';
-
-/** Who calls for a hook when the agent of the session can't: only the user's rules hold for it. */
-const CALLER = 'opencode-plugin-bridge:caller';
 
 const CHECK_MS = 100;
 const LATE_MS = 5000;
@@ -51,34 +50,33 @@ export function fillPaths(value: unknown, input: object): unknown {
  * agent's limits don't: the call is the hook's, not the agent's, and a check that they stop wouldn't guard.
  */
 export class ToolCalls {
-    /** Those that run now, by the id opencode knows them by. */
-    private readonly ids = new Set<string>();
+    /** Those that run now with the rules for them, by the id opencode knows them by. */
+    private readonly calls = new Map<string, Rule[]>();
     private readonly missing = new Set<string>();
 
     constructor(
         private readonly ctx: Plugin.Context,
         private readonly plugins: () => BridgedPlugin[],
         private readonly isLimited: (agent: string) => boolean,
+        /** The user's rules for any agent. */
+        private readonly userRules: () => Rule[],
+        /** Settles once these are known. */
+        private readonly ready: () => Promise<void>,
     ) {}
-
-    /** Adds the agent for such calls. No model ever runs as it. */
-    async register(): Promise<void> {
-        await this.ctx.agent.transform((editor) => {
-            const isNeeded = this.plugins().some(({ hooks }) =>
-                hooks.some(({ type }) => type === 'mcp_tool'),
-            );
-            if (isNeeded)
-                editor.update(CALLER, (info) => {
-                    info.mode = 'subagent';
-                    info.hidden = true;
-                    info.description = 'Calls tools for the hooks of plugins';
-                });
-        });
-    }
 
     /** Whether a call is a hook's own, so that no hook runs on it. */
     has(id: string | undefined): boolean {
-        return id !== undefined && this.ids.has(id);
+        return id !== undefined && this.calls.has(id);
+    }
+
+    /** What the rules say of a hook's own call. Undefined for any other. */
+    effectOf(
+        id: string | undefined,
+        action: string,
+        resources: readonly string[],
+    ): Rule['effect'] | undefined {
+        const rules = id === undefined ? undefined : this.calls.get(id);
+        return rules && effectOf(rules, action, resources);
     }
 
     readonly run: Runner = async (_, hook, input, surroundings) => {
@@ -90,14 +88,13 @@ export class ToolCalls {
                 : AbortSignal.timeout(Math.min(timeoutMs, 2 ** 31 - 1));
         const both = AbortSignal.any([signal, ...(timeout ? [timeout] : [])]);
         const id = `hook_${randomUUID()}`;
-        this.ids.add(id);
         let reply: Reply;
         try {
             const call = this.call(
                 String(handler.server),
                 String(handler.tool),
                 fillPaths(handler.input ?? {}, input),
-                { sessionID: moment.source?.root, id, signal: both },
+                { source: moment.source, id, signal: both },
             );
             // A server can ignore that the call has ended.
             const ended = new Promise<never>((_, reject) => {
@@ -112,7 +109,7 @@ export class ToolCalls {
                 timedOut: timeout?.aborted === true,
             };
         } finally {
-            this.ids.delete(id);
+            this.calls.delete(id);
         }
         return signal.aborted
             ? {}
@@ -177,30 +174,42 @@ export class ToolCalls {
         tool: string,
         input: unknown,
         {
-            sessionID,
+            source,
             id,
             signal,
         }: {
-            sessionID: string | undefined;
+            source: Moment['source'];
             id: string;
             signal: AbortSignal;
         },
     ): Promise<string> {
         const target = await this.find(server, tool, signal);
+        if (!source) throw new Error('it belongs to no session');
+        // The user sees a question in the session that they started.
+        const sessionID = source.root;
         const session = await this.ctx.session.get({
             sessionID: sessionID as never,
         });
+        const { permissions = [] } = await this.ctx.session.get({
+            sessionID: source.sessionID as never,
+        });
+        await this.ready();
         const { data } = await this.ctx.agent.list();
         const agent = session.agent ?? data[0]?.id;
         // One of a plugin has limits of its own, and one that is gone may do nothing.
-        const isUsable =
-            agent !== undefined &&
-            !this.isLimited(agent) &&
-            data.some(({ id }) => id === agent);
+        const usable =
+            agent === undefined || this.isLimited(agent)
+                ? undefined
+                : data.find(({ id }) => id === agent);
+        this.calls.set(id, [
+            ...(usable?.permissions ?? this.userRules()),
+            // A subagent's session can have more of them than the one above it.
+            ...permissions,
+        ]);
         const { content } = await target.execute(input as never, {
             sessionID: sessionID as never,
             // Whose rules hold.
-            agent: (isUsable ? agent : CALLER) as never,
+            agent: (usable?.id ?? CALLER) as never,
             messageID: `msg_${randomUUID()}` as never,
             id: id as never,
             signal,

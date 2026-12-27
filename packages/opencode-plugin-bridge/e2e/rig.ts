@@ -272,7 +272,7 @@ export class Rig {
     /** What opencode has printed. */
     log = '';
     private server?: ChildProcess;
-    private modelUrl = '';
+    modelUrl = '';
     private url = '';
     private password = '';
 

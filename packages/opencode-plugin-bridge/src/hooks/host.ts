@@ -15,9 +15,11 @@ import {
     ANSWER,
     Judge,
     OWN_PROVIDER,
-    VERIFIER,
+    MAX_STEPS,
+    VERIFIER_SYSTEM,
     type ModelRef,
 } from './judge.ts';
+import { CALLER, HiddenAgents, VERIFIER } from './hidden.ts';
 import { ToolCalls } from './mcp-tool.ts';
 import {
     agentName,
@@ -95,6 +97,7 @@ export class HookHost {
     private readonly transcripts: Transcripts;
     private readonly calls: ToolCalls;
     private readonly judge: Judge;
+    private readonly hidden: HiddenAgents;
     /** Sessions of `agent` hooks. An event of one can still come when it is gone. */
     private readonly verifiers = new Set<string>();
     private readonly states = new Map<string, Promise<State>>();
@@ -112,27 +115,38 @@ export class HookHost {
     ) {
         const { directory } = ctx.location;
         this.transcripts = new Transcripts(directory);
-        this.calls = new ToolCalls(ctx, plugins, isLimited);
+        this.calls = new ToolCalls(
+            ctx,
+            plugins,
+            isLimited,
+            () => this.hidden.userRules,
+            () => this.hidden.close(),
+        );
+        this.hidden = new HiddenAgents(
+            ctx,
+            plugins,
+            (id) => this.verifiers.has(id),
+            (id) => this.calls.has(id),
+        );
         this.engine = new Engine(plugins, directory, process.env, warn, {
             mcp_tool: this.calls.run,
             prompt: (...run) => this.judge.prompt(...run),
             agent: (...run) => this.judge.agent(...run),
         });
-        this.judge = new Judge(
-            ctx,
-            {
-                modelOf: (id) => this.modelOf(id),
-                messages: (id) => this.messages(id),
-                permissionsOf: async (id) =>
-                    (await this.agentOf(id))?.permissions ?? [],
-                adopt: (id, origin) => this.adopt(id, origin),
-                isVerifier: (id) => this.verifiers.has(id),
+        this.judge = new Judge(ctx, {
+            ready: () => this.hidden.close(),
+            modelOf: (id) => this.modelOf(id),
+            messages: (id) => this.messages(id),
+            permissionsOf: async (id) => {
+                const { permissions = [] } = await ctx.session.get({
+                    sessionID: id as never,
+                });
+                const agent = await this.agentOf(id);
+                return [...(agent?.permissions ?? []), ...permissions];
             },
-            () =>
-                plugins().some(({ hooks }) =>
-                    hooks.some(({ type }) => type === 'agent'),
-                ),
-        );
+            adopt: (id, origin) => this.adopt(id, origin),
+            isVerifier: (id) => this.verifiers.has(id),
+        });
     }
 
     private get directory(): string {
@@ -142,7 +156,8 @@ export class HookHost {
     async register(): Promise<void> {
         const { ctx } = this;
         await this.judge.register();
-        await this.calls.register();
+        await this.hidden.register(VERIFIER_SYSTEM, MAX_STEPS);
+        await ctx.session.hook('context', () => this.hidden.close());
         await ctx.tool.hook('execute.before', (event) => this.before(event));
         await ctx.tool.hook('execute.after', (event) =>
             this.quietly(() => this.after(event)),
@@ -250,18 +265,29 @@ export class HookHost {
 
     /**
      * The model that the user chose for a session: its own, else that of its agent, else their default.
-     * Without any, opencode picks one. That only counts once the session runs on it, and not when it is
+     * One that isn't there is passed over. Without any, opencode picks one. That only counts once the session runs on it, and not when it is
      * one of opencode's own, which the user may not even know of.
      */
     private async modelOf(sessionID: string): Promise<ModelRef | undefined> {
         const { model } = await this.ctx.session.get({
             sessionID: sessionID as never,
         });
-        const chosen =
-            model ??
-            (await this.agentOf(sessionID))?.model ??
-            (await this.defaultModel());
-        if (chosen) return refOf(chosen);
+        const { data } = await this.ctx.model.list();
+        const isThere = (ref: ModelRef) =>
+            data.some(
+                ({ providerID, id, enabled }) =>
+                    String(providerID) === ref.providerID &&
+                    String(id) === ref.id &&
+                    enabled,
+            );
+        for (const find of [
+            () => model,
+            async () => (await this.agentOf(sessionID))?.model,
+            () => this.defaultModel(),
+        ]) {
+            const chosen = await find();
+            if (chosen && isThere(refOf(chosen))) return refOf(chosen);
+        }
         const last = (await this.messages(sessionID)).findLast(
             (message) => message.type === 'assistant',
         );
@@ -489,6 +515,14 @@ export class HookHost {
 
     /** Before a tool call. It throws to refuse the call, and opencode then judges the input it leaves. */
     private async before(event: Before): Promise<void> {
+        const refusal =
+            this.hidden.refusalOf(event.agent, event.sessionID, event.id) ??
+            (await this.hidden.startRefusal(
+                event.tool,
+                event.info,
+                event.input,
+            ));
+        if (refusal) throw new Error(refusal);
         // An answer to a hook is nothing for hooks.
         if (!this.isActive || event.tool === ANSWER) return;
         const { sessionID, id, codemode } = event;
@@ -686,29 +720,47 @@ export class HookHost {
 
     /** What a hook may do here is refuse. The user's own `ask` and `deny` stay as they are. */
     private async evaluate(event: Evaluation): Promise<void> {
-        const { action, source, effect, sessionID } = event;
+        const { action, resources, source, effect, sessionID } = event;
         const id = source?.type === 'tool' ? source.id : undefined;
-        // Nobody sees the session of a hook, so nobody could answer.
-        if (
-            this.verifiers.has(sessionID) &&
-            (effect === 'ask' || action === ASK)
-        ) {
+        const agent =
+            event.agent ?? (await this.ctx.session.get({ sessionID })).agent;
+        const why =
+            this.hidden.refusalOf(agent, sessionID, id) ??
+            (await this.hidden.startRefusal(action, undefined, resources));
+        if (why) {
             event.effect = 'deny';
-            event.message = 'This needs the approval of the user.';
+            event.message = why;
             return;
         }
+        // A hook's own call starts no hooks.
+        const ruled = this.calls.effectOf(id, action, resources);
+        if (ruled) {
+            // What the agent of the bridge asks is not the user's rule. Any other can only get stricter.
+            if (agent === CALLER || effect === 'allow' || ruled === 'deny')
+                event.effect = ruled;
+            return;
+        }
+        // Nobody sees the session of a hook, so nobody could answer.
+        const isUnseen = this.verifiers.has(sessionID);
+        const refuseUnseen = () => {
+            event.effect = 'deny';
+            event.message = 'This needs the approval of the user.';
+        };
+        if (isUnseen && (effect === 'ask' || action === ASK))
+            return refuseUnseen();
         if (action === ASK) {
             const reason = id === undefined ? undefined : this.reasons.get(id);
             if (reason) event.message = reason;
             if (effect !== 'deny') event.effect = 'ask';
             return;
         }
-        // A hook's own call starts no hooks.
-        if (effect === 'deny' || !this.isActive || this.calls.has(id)) return;
+        if (effect === 'deny' || !this.isActive) return;
         const state = await this.state(sessionID);
         const call = await this.callOf(state, id, event);
         if (action === 'webfetch' && id !== undefined)
             await this.beforeFetch(state, call, id, event);
+        // A hook can want the user asked about an address.
+        if (isUnseen && event.effect === 'ask') return refuseUnseen();
         if (event.effect !== 'ask') return;
         const [theirs] = toTheirs(call, 'claude', this.directory) ?? [];
         const name = 'PermissionRequest';

@@ -41,11 +41,14 @@ Decided while building (the rest is in the spec):
 Decided while fixing the review's findings:
 
 - The model of the session comes from what the user chose (spec). `ctx.model.default()` can't tell that from opencode's own pick, and a transform registered at the start runs before the user's config, so `HookHost.defaultModel` looks each time.
+- Decided by the maintainer: with no model chosen anywhere, a hook uses the model the session last ran on, unless it is of opencode's own provider.
+- `src/hooks/hidden.ts` holds the bridge's own agents. opencode applies a transform that is registered at the start before the config, and one registered later after it. So `register` adds them early, to get the user's rules, and `close` takes every permission from them by the first request.
 - A `fetch` in `execute` is checked in `permission.evaluate`. opencode's hook for a tool call never sees its address.
 - The first review ticked "both ways" and "handled as its harness handles it" too early: `~`, direct MCP calls and errors of the bridge were open. They have tests now, in `e2e/hook-guards.e2e.ts` and `test/hook-engine.test.ts`.
 
 Known limits:
 
+- A form that an MCP server opens during a check belongs to no session: the user sees it, and the check waits.
 - `if` rules for `Glob` and `Grep` weren't compared with Claude Code: it had no such tools in the compared sessions. Some lines that Claude Code can take apart count as a match here, so a hook can run once too often.
 - A program that leaves its process group (`setsid`) isn't stopped.
 - Hooks get no `CLAUDE_ENV_FILE`, `effort` or `context_window`. Copilot CLI's get no `transcriptPath`. Its `modifiedResponse` on `subagentStop` has no effect.

@@ -39,6 +39,7 @@ In `packages/opencode-plugin-bridge/src`:
 | `hooks/declare.ts`       | The hooks a plugin declares, and what each CLI makes of a malformed one |
 | `hooks/engine.ts`        | Which hooks run at a moment, in what order, and what they answer        |
 | `hooks/host.ts`          | The moments of opencode at which hooks run, and what an answer does     |
+| `hooks/hidden.ts`        | The bridge's own agents that work for hooks, and who may use them       |
 | `hooks/judge.ts`         | The model that decides for `prompt` and `agent` hooks                   |
 | `hooks/match.ts`         | Which calls a matcher or an `if` rule of a hook covers                  |
 | `hooks/tools.ts`         | Tool names and inputs, from opencode to each harness and back           |

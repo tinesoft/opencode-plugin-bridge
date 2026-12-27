@@ -12,7 +12,7 @@ An entry under an agent's id in the user's config stays when the plugin is off, 
 
 A folder limit such as `Read(src/**)` counts for the path as written and for where it really leads. Otherwise a repository could bring a link that leads out of the folder.
 
-An `agent` hook checks a call in a session of its own, with the call's input in its prompt. That input can hold instructions, so the session is held to the limits of the agent that it checks too. Otherwise an agent without the shell could reach one through its own check. Where the limits allow the shell, the check has it, and a shell can write files.
+An `agent` hook checks a call in a session of its own, with the call's input in its prompt. That input can hold instructions, so the session is held to the limits of the agent that it checks too, and to the rules of the session. Otherwise an agent without the shell could reach one through its own check. Where the limits allow the shell, the check has it, and a shell can write files. The bridge's own agents for hooks may do nothing by themselves, and no model can start them.
 
 We considered leaving it to the rules, as opencode does for its own agents. That breaks the promise without telling anyone. We also considered an exception for rules the user sets under that agent's own id. The bridge sees one merged list, so it would have to read the user's opencode config to tell those rules from the global ones.
 
