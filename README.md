@@ -53,8 +53,9 @@ a project's root to have it only there:
 In a project, `.opencode/opencode.json` works too. When both your own config and the project's list the
 bridge, the options of the project's entry count.
 
-Tested on Linux with opencode 2.6.7, Claude Code 2.1.358 and Copilot CLI 1.0.129. macOS and Windows are
-not tested yet. opencode 1 is not supported.
+Tested on Linux and macOS with opencode 2.6.7, Claude Code 2.1.358 and Copilot CLI 1.0.129. On Windows, only
+the unit tests and a check of file rules against Claude Code run so far, not opencode itself. opencode 1 is not
+supported.
 
 ---
 
