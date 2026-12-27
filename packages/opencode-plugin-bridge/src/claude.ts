@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { loadClaudePlugin, type MarketplaceEntry } from './components.ts';
 import {
+    folderIn,
+    managedFolder,
     contains,
     entries,
     isBroken,
@@ -35,9 +37,11 @@ export function discoverClaude(
     options: Options = DEFAULTS,
 ): Discovery {
     const { env, home } = machine;
-    const config = env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
+    const config =
+        folderIn(env, 'CLAUDE_CONFIG_DIR') ?? path.join(home, '.claude');
     const store =
-        env.CLAUDE_CODE_PLUGIN_CACHE_DIR || path.join(config, 'plugins');
+        folderIn(env, 'CLAUDE_CODE_PLUGIN_CACHE_DIR') ??
+        path.join(config, 'plugins');
     const watched: string[] = [];
     const read = (file: string, load = readObject) => {
         watched.push(file);
@@ -303,13 +307,14 @@ function readManaged(
     { platform, env }: Machine,
     read: (file: string) => Record<string, unknown>,
 ): { file: string; settings: Record<string, unknown> }[] {
-    const directory =
-        env.OPENCODE_PLUGIN_BRIDGE_MANAGED_DIR ??
-        (platform === 'darwin'
+    const directory = managedFolder(
+        env,
+        platform === 'darwin'
             ? '/Library/Application Support/ClaudeCode'
             : platform === 'win32'
               ? 'C:\\Program Files\\ClaudeCode'
-              : '/etc/claude-code');
+              : '/etc/claude-code',
+    );
     const dropIns = path.join(directory, 'managed-settings.d');
     const files = [
         path.join(directory, 'managed-settings.json'),

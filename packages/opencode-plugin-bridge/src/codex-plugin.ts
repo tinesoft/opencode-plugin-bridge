@@ -1,6 +1,7 @@
-import { lstatSync, readdirSync, type Dirent } from 'node:fs';
+import { isUtf8 } from 'node:buffer';
+import { lstatSync, readdirSync, readFileSync, type Dirent } from 'node:fs';
 import path from 'node:path';
-import { parse } from 'yaml';
+import { readCodexSkill } from './codex-frontmatter.ts';
 import { otherParts } from './components.ts';
 import {
     contains,
@@ -10,7 +11,7 @@ import {
     readText,
     record,
 } from './files.ts';
-import { asString, isRecord, parseMarkdown } from './frontmatter.ts';
+import { asString, isRecord, parseYaml } from './frontmatter.ts';
 import type { Components, SkillDef, SkippedComponent } from './types.ts';
 
 /** A plugin of Codex CLI, as far as the bridge carries it over. */
@@ -27,6 +28,8 @@ const MANIFESTS = [
 const STANDARD = 'https://agent-plugins.org/schemas/';
 const CONVERTED = '.codex-plugin/migrated-command-skills';
 const DEPTH = 6;
+/** How many folders Codex CLI goes through. Links can make far more of them than there are. */
+const MAX_FOLDERS = 2_000;
 const MAX_NAME = 64;
 
 /**
@@ -133,8 +136,8 @@ function findManifest(
         const standard = kind('plugin.json');
         if (standard === 'other') return undefined;
         const own = readObject(path.join(root, 'plugin.json'));
-        const schema = String(own?.$schema);
-        if (own && schema.startsWith(STANDARD))
+        const schema = asString(own?.$schema);
+        if (own && schema?.startsWith(STANDARD))
             return schema === `${STANDARD}1.0.0/plugin.schema.json`
                 ? { manifest: own, isStandard: true }
                 : undefined;
@@ -197,13 +200,15 @@ function skillFiles(
     directory: string,
     depth: number,
     onlyLast = false,
+    left = { folders: MAX_FOLDERS },
 ): string[] {
+    if (left.folders-- <= 0) return [];
     return list(directory).flatMap((entry) => {
         const file = path.join(directory, entry.name);
         if (entry.name === 'SKILL.md' && isFile(file))
             return onlyLast && depth > 0 ? [] : [file];
         return depth > 0 && !entry.name.startsWith('.') && isDirectory(file)
-            ? skillFiles(file, depth - 1, onlyLast)
+            ? skillFiles(file, depth - 1, onlyLast, left)
             : [];
     });
 }
@@ -211,13 +216,16 @@ function skillFiles(
 /** A skill, or why Codex CLI doesn't offer it. */
 function readSkill(plugin: string, file: string): SkillDef | string {
     const text = readText(file);
-    if (text === undefined) return 'skill cannot be read';
-    const { data, body, state } = parseMarkdown(text);
-    if (state === 'broken') return 'skill has frontmatter that is not valid';
-    const line = (value: unknown) =>
-        asString(value)?.split(/\s+/).join(' ') ?? '';
-    const leaf = line(data.name) || path.basename(path.dirname(file));
-    const description = line(data.description);
+    // What isn't UTF-8 shows as this sign, which a text can also hold.
+    if (
+        text === undefined ||
+        (text.includes('\uFFFD') && !isUtf8(readFileSync(file)))
+    )
+        return 'skill cannot be read';
+    const skill = readCodexSkill(text);
+    if (typeof skill === 'string') return skill;
+    const { description, body } = skill;
+    const leaf = skill.name || path.basename(path.dirname(file));
     if (/[\\/\0]/.test(leaf) || [...leaf].length > MAX_NAME)
         return 'skill name is not valid';
     if (!description) return 'skill has no description';
@@ -231,32 +239,48 @@ function readSkill(plugin: string, file: string): SkillDef | string {
         description,
         path: file,
         body,
-        frontmatter: data,
-        // Codex CLI knows neither `disable-model-invocation` nor `user-invocable`.
+        // Codex CLI knows none of the other fields, such as `disable-model-invocation`.
+        frontmatter: {},
         modelInvocable: implicit,
         userInvocable: true,
     };
 }
 
-/** What a skill's `agents/openai.yaml` says about its use. One that isn't valid says nothing. */
+const PRODUCT = /^(?:chatgpt|codex|atlas|CHATGPT|CODEX|ATLAS)$/;
+
+/**
+ * What a skill's `agents/openai.yaml` says about its use. As in Codex CLI, one with a wrong type anywhere in
+ * what it reads says nothing, and the skill stays.
+ */
 function readPolicy(file: string): { implicit: boolean; products: string[] } {
-    let policy: Record<string, unknown> = {};
+    const nothing = { implicit: true, products: [] };
+    let yaml: unknown;
     try {
-        policy = record(record(parse(readText(file) ?? '')).policy);
+        yaml = parseYaml(readText(file) ?? '');
     } catch {
-        // As in Codex CLI, the skill stays.
+        return nothing;
     }
-    const { allow_implicit_invocation: implicit, products = [] } = policy;
-    const isValid =
-        Array.isArray(products) &&
-        products.every((item) =>
-            /^(?:chatgpt|codex|atlas|CHATGPT|CODEX|ATLAS)$/.test(String(item)),
-        );
+    const { interface: look, dependencies, policy } = record(yaml);
+    const parts = [look, dependencies, policy].map((part) => part ?? {});
+    const { allow_implicit_invocation: implicit, products = [] } =
+        record(policy);
+    if (
+        !parts.every(isRecord) ||
+        !Array.isArray(record(dependencies).tools ?? []) ||
+        !Object.values(record(look)).every(
+            (value) => typeof value !== 'object' || value === null,
+        ) ||
+        !['boolean', 'undefined'].includes(typeof (implicit ?? undefined)) ||
+        !Array.isArray(products) ||
+        !products.every(
+            (item): item is string =>
+                typeof item === 'string' && PRODUCT.test(item),
+        )
+    )
+        return nothing;
     return {
         implicit: implicit !== false,
-        products: isValid
-            ? products.map((item) => String(item).toLowerCase())
-            : [],
+        products: products.map((item) => item.toLowerCase()),
     };
 }
 
@@ -323,18 +347,34 @@ const slug = (parts: string[]) =>
         .replace(/^-+|-+$/g, '')
         .toLowerCase();
 
+/** The parts of a command that Codex CLI looks at when it converts one. It repairs nothing here. */
+function readCommand(text: string): { description?: string; body: string } {
+    const start = /^---\r?\n/.exec(text)?.[0].length ?? 0;
+    const rest = text.slice(start);
+    const end = /\r?\n---(?:\r?\n)?/.exec(rest);
+    if (!start || !end) return { body: text };
+    const body = rest.slice(end.index + end[0].length);
+    try {
+        const data = record(parseYaml(rest.slice(0, end.index)));
+        return { description: asString(data.description), body };
+    } catch {
+        return { body };
+    }
+}
+
 /** By the rules in Codex CLI's source. That there is no skill is what counts, whatever these say. */
 function whyLeft(parts: string[], file: string, isTwice: boolean): string {
     const text = readText(file);
     if (text === undefined) return 'it cannot be read';
-    const { data, body } = parseMarkdown(text);
-    const { description } = data;
+    const { description, body } = readCommand(text);
     if (parts.at(-1) === 'README')
         return 'Codex CLI takes no command from a README';
-    if (isRecord(description) || !asString(description))
-        return 'Codex CLI converts none without a description';
+    if (!description) return 'Codex CLI converts none without a description';
     if (slug(parts).length > MAX_NAME) return 'its name is too long';
-    if (/\$ARGUMENTS|\$\d|\{\{[^]*\}\}/.test(body))
+    if (
+        /\$ARGUMENTS|\$\d/.test(body) ||
+        (body.includes('{{') && body.includes('}}'))
+    )
         return 'Codex CLI converts none that uses arguments';
     if (/! ?`/.test(body))
         return 'Codex CLI converts none that embeds shell commands';

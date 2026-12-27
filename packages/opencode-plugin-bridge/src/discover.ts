@@ -1,4 +1,5 @@
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
+import path from 'node:path';
 import { withLimits } from './agents.ts';
 import { discoverClaude } from './claude.ts';
 import { discoverCodex } from './codex.ts';
@@ -14,7 +15,13 @@ const NAMES: Record<Harness, string> = {
 };
 
 export function thisMachine(): Machine {
-    return { home: homedir(), env: process.env, platform: process.platform };
+    const home = homedir();
+    return {
+        // An empty or relative HOME would make a folder of the project the user's own.
+        home: path.isAbsolute(home) ? home : userInfo().homedir,
+        env: process.env,
+        platform: process.platform,
+    };
 }
 
 /** Finds every plugin to bridge into the project, and says why any other one is left out. */
@@ -29,7 +36,10 @@ export function discover(
             ...discoverClaude(machine, projectDirs, options),
         },
         { on: options.copilot, ...discoverCopilot(machine, projectDirs) },
-        { on: options.codex, ...discoverCodex(machine, projectDirs) },
+        // Its plugins have no agents, whose limits would hold with the harness off. So it isn't read then.
+        ...(options.codex
+            ? [{ on: true, ...discoverCodex(machine, projectDirs) }]
+            : []),
     ];
     const found = all.filter(({ on }) => on);
     const result: Discovery = {

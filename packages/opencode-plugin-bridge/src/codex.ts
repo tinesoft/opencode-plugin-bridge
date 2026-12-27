@@ -6,25 +6,52 @@ import {
     readRepositoryConfig,
     type CodexConfig,
 } from './codex-config.ts';
-import { loadCodexPlugin } from './codex-plugin.ts';
+import { loadCodexPlugin, type CodexPlugin } from './codex-plugin.ts';
 import { marketplacePolicy } from './codex-policy.ts';
-import { entries, real, record } from './files.ts';
+import { entries, folderIn, managedFolder, real, record } from './files.ts';
 import type { Discovery, Machine } from './types.ts';
 
 /**
- * Finds the Codex CLI plugins that are installed on this machine and enabled by the user or the administrator. As with the other
- * harnesses, a repository's config can only turn a plugin off (docs/adr/0002). Codex CLI obeys it in a
- * project the user trusts; here an off switch always counts.
+ * Finds the Codex CLI plugins that are installed on this machine and enabled by the user or an administrator.
+ * As with the other harnesses, a repository's config can only turn a plugin off (docs/adr/0002). Codex CLI
+ * obeys it in a project the user trusts; here it counts in any. An administrator's "on" beats it.
+ *
+ * A fault in the bridge itself costs only the plugin it is met in, or else those of Codex CLI. Its message
+ * could quote the config, so it isn't shown.
  */
 export function discoverCodex(
     machine: Machine,
     projectDirs: string[],
 ): Discovery {
-    const { env, home } = machine;
-    const store = env.CODEX_HOME || path.join(home, '.codex');
-    const cache = path.join(store, 'plugins', 'cache');
+    const store =
+        folderIn(machine.env, 'CODEX_HOME') ??
+        path.join(machine.home, '.codex');
     const watched: string[] = [];
-    const read = (file: string, load = readCodexConfig) => {
+    try {
+        return readStore(machine, projectDirs, store, watched);
+    } catch {
+        const skipped = [
+            { harness: 'codex' as const, key: store, reason: FAULT },
+        ];
+        return { plugins: [], off: [], skipped, watched };
+    }
+}
+
+const FAULT = 'the bridge failed to read it, which is a fault in the bridge';
+
+/** Adds each file it reads to `watched`, so that they are known whatever happens. */
+function readStore(
+    machine: Machine,
+    projectDirs: string[],
+    store: string,
+    watched: string[],
+): Discovery {
+    const { home } = machine;
+    const cache = path.join(store, 'plugins', 'cache');
+    const read = (
+        file: string,
+        load: (file: string) => CodexConfig = (item) => readCodexConfig(item),
+    ) => {
         watched.push(file);
         return { file, ...load(file) };
     };
@@ -32,7 +59,10 @@ export function discoverCodex(
     const directory = managedDirectory(machine);
     // The first gives defaults, which the user's config beats. The other two beat the user's.
     const system = read(path.join(directory, 'config.toml'));
-    const requirements = read(path.join(directory, 'requirements.toml'));
+    const requirements = read(
+        path.join(directory, 'requirements.toml'),
+        (file) => readCodexConfig(file, true),
+    );
     const managed = read(path.join(directory, 'managed_config.toml'));
     const repository = repositoryFolders(projectDirs)
         .map((folder) => path.join(folder, '.codex', 'config.toml'))
@@ -84,18 +114,22 @@ export function discoverCodex(
             : undefined;
     };
 
+    const isSkillOff = skillSwitch(user, store, home);
     for (const key of [...listed].sort()) {
         const { name, market } = split(key);
         const folder = isKey(key) ? path.join(cache, market, name) : undefined;
         // An update changes nothing but this folder.
         if (folder) watched.push(folder);
         const version = folder && versionInUse(folder);
-        const reason =
+        let reason =
             whyOff(key) ?? (version ? undefined : 'enabled but not installed');
         const root = path.join(folder ?? '', version ?? '');
-        const loaded = reason
-            ? undefined
-            : loadCodexPlugin(root, name, skillSwitch(user, store, home));
+        let loaded: CodexPlugin | undefined;
+        try {
+            if (!reason) loaded = loadCodexPlugin(root, name, isSkillOff);
+        } catch {
+            reason = FAULT;
+        }
         if (!loaded) {
             result.skipped.push({
                 harness: 'codex',
@@ -180,14 +214,17 @@ function repositoryFolders([root, ...others]: string[]): string[] {
 }
 
 /** Where an administrator puts settings. Policy delivered any other way isn't visible here. */
-function managedDirectory({ env, platform }: Machine): string {
-    return (
-        env.OPENCODE_PLUGIN_BRIDGE_MANAGED_DIR ??
-        (platform === 'win32'
-            ? path.join(env.ProgramData ?? 'C:\\ProgramData', 'OpenAI', 'Codex')
-            : '/etc/codex')
+const managedDirectory = ({ env, platform }: Machine) =>
+    managedFolder(
+        env,
+        platform === 'win32'
+            ? path.join(
+                  folderIn(env, 'ProgramData') ?? 'C:\\ProgramData',
+                  'OpenAI',
+                  'Codex',
+              )
+            : '/etc/codex',
     );
-}
 
 /** The skills that the user turned off. The last entry that fits counts. */
 function skillSwitch(

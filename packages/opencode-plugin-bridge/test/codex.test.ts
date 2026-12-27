@@ -1,4 +1,4 @@
-import { symlinkSync } from 'node:fs';
+import { symlinkSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { discover } from '../src/discover.ts';
 import { DEFAULTS } from '../src/options.ts';
@@ -601,3 +601,176 @@ it.skipIf(process.platform === 'win32')(
         );
     },
 );
+
+/** The ids of a plugin with one skill for each text, by its folder. */
+const idsOf = (skills: Record<string, string>) => {
+    const root = home.codexPlugin('x');
+    for (const [folder, text] of Object.entries(skills))
+        home.write(`${root}/skills/${folder}/SKILL.md`, text);
+    home.codex(X);
+    return home.ids().filter((id) => id !== 'x:s');
+};
+const skill = (frontmatter: string) => `---\n${frontmatter}\n---\nBody\n`;
+
+// Each as the real CLI took it.
+it.each([
+    ['a second description', skill('name: a\ndescription: b\ndescription: c')],
+    ['metadata that is a text', skill('name: a\ndescription: b\nmetadata: x')],
+    ['a name that is a list', skill('name: [a]\ndescription: b')],
+    ['a description that is a list', skill('name: a\ndescription: [b]')],
+    ['an alias of nothing', skill('name: a\ndescription: *b')],
+    ['a quote that never ends', skill('name: a\ndescription: "b')],
+    ['a byte order mark', `\uFEFF${skill('name: a\ndescription: b')}`],
+    ['an empty first line', `\n${skill('name: a\ndescription: b')}`],
+    ['no end', '---\nname: a\ndescription: b\n'],
+])('leaves out a skill with %s, and says so', (_what, text) => {
+    expect(idsOf({ a: text })).toEqual([]);
+    expect(home.discover().plugins[0]?.issues).toEqual([
+        expect.stringMatching(/^skill .+: .+SKILL\.md$/),
+    ]);
+});
+
+it('leaves out a skill that is not UTF-8', () => {
+    const root = home.codexPlugin('x');
+    home.codex(X);
+    const file = home.at(`${root}/skills/s/SKILL.md`);
+    writeFileSync(file, Buffer.from(skill('description: \xff'), 'latin1'));
+    expect(home.ids()).toEqual([]);
+    writeFileSync(file, skill('description: \uFFFD'));
+    expect(home.ids()).toEqual(['x:s']);
+});
+
+it.each([
+    ['x:12', skill('name: 12\ndescription: b')],
+    ['x:1.50', skill('name: 1.50\ndescription: b')],
+    ['x:true', skill('name: true\ndescription: 5')],
+    ['x:a', skill('name:\ndescription: b')],
+    ['x:{a: b}', skill('name: {a: b}\ndescription: b')],
+    ['x:n', skill('name: n\ndescription: a: b: c')],
+    ['x:n', skill('name: n\ndescription: [Beta] thing')],
+    ['x:n', skill('name: n\ndescription: @a')],
+    ['x:n', skill('name: n\ndescription: b\nfoo: {a')],
+    ['x:n', skill('name: n\ndescription: b\nfoo: 1\nfoo: 2')],
+    ['x:n', skill('name: n\ndescription: b\nmetadata:')],
+    ['x:n', skill('name: n\ndescription: b').replaceAll('\n', '\r\n')],
+    ['x:n', ` ---  \nname: n\ndescription: b\n---\u00a0\nBody`],
+])('names a skill %s as Codex CLI does: %j', (id, text) => {
+    expect(idsOf({ a: text })).toEqual([id]);
+    expect(home.discover().plugins[0]?.skills[0]?.body).toMatch(/^Body/);
+});
+
+// All of the file counts for nothing when a part of it is wrong. The skill stays.
+it.each([
+    'policy: {products: [{toString: x}]}',
+    'policy: {products: [chatgpt, 3]}',
+    'policy: {products: [Codex]}',
+    'policy: {products: null, allow_implicit_invocation: false}',
+    'policy: {allow_implicit_invocation: false, products: [nope]}',
+    'policy: {allow_implicit_invocation: "false"}',
+    'policy: x',
+    'interface: 3\npolicy: {products: [chatgpt]}',
+    'dependencies: 3\npolicy: {products: [chatgpt]}',
+    'policy: {products: [chatgpt]}\npolicy: {}',
+])('ignores an openai.yaml that is not valid: %j', (text) => {
+    const root = home.codexPlugin('x');
+    home.write(`${root}/skills/s/agents/openai.yaml`, text).codex(X);
+    expect(home.ids()).toEqual(['x:s']);
+    expect(home.discover().plugins[0]?.skills[0]?.modelInvocable).toBe(true);
+});
+
+it.each([
+    `${X}remote_plugin_id = 3`,
+    `${X}release_id = 3`,
+    `${X}auto_provision = "x"`,
+    `${X}apps = 3`,
+    `${X}mcp_servers = 3`,
+    `${X}[marketplaces.q]\nsource_type = "nope"`,
+    `${X}[marketplaces.q]\nsource = 3`,
+    `${X}[marketplaces.q]\nref = 3`,
+    `${X}[marketplaces.q]\nauto_update = 3`,
+    `${X}[marketplaces.q]\nsparse_paths = [3]`,
+    `${X}[marketplaces]\nq = 3`,
+    `${X}[skills]\ninclude_instructions = 3`,
+    `${X}[skills]\nbundled = 3`,
+    `${X}[skills]\nmax_context_tokens = 0`,
+    `${X}[skills]\ncatalog_layout = "nope"`,
+    `${X}[features]\nhooks = 3`,
+])('takes a config for broken that Codex CLI refuses: %j', (config) => {
+    home.codexPlugin('x');
+    home.codex(config);
+    expect(home.ids()).toEqual([]);
+    expect(Object.values(home.reasons())).toEqual([
+        'not a valid config, so nothing is loaded from Codex CLI',
+    ]);
+});
+
+it('reads a config with settings that Codex CLI allows', () => {
+    home.codexPlugin('x');
+    home.codex(
+        `${X}unknown = 3
+remote_plugin_id = "r"
+[plugins._default]
+remote_plugin_id = 3
+[marketplaces.q]
+source_type = "git"
+sparse_paths = ["a"]
+auto_update = true
+[skills]
+include_instructions = true
+max_context_tokens = 5
+catalog_layout = "descriptions_and_names"
+[skills.bundled]
+[features]
+hooks = true
+`,
+    );
+    expect(home.ids()).toEqual(['x:s']);
+});
+
+const long = (text: string) => text.repeat(200_000 / text.length);
+it.each([
+    ['open braces', long('{{')],
+    ['empty lines', `---\ndescription: a: b${long('\n')}y: [\n---\n`],
+    ['a long text', `---\ndescription: a: b${long('\n c: d')}\n---\n`],
+    ['open keys', `---\ndescription: a\n${long('? ')}\n---\n`],
+    [
+        'many keys',
+        `---\ndescription: a\n${Array.from({ length: 25_000 }, (_, i) => `k${i}: 1\n`).join('')}---\n`,
+    ],
+    ['open lists', `---\ndescription: ${long('[')}\n---\n`],
+    ['spaces', `---\ndescription: a\nx:${long(' ')}a\u2028b: [\n---\n`],
+])('goes through a hostile text in good time: %s', (_what, text) => {
+    const root = home.codexPlugin('x');
+    home.write(`${root}/skills/a/SKILL.md`, text)
+        .write(`${root}/skills/s/agents/openai.yaml`, text)
+        .write(
+            `${root}/commands/c.md`,
+            text.startsWith('---') ? text : command(text),
+        )
+        .codex(X);
+    const start = performance.now();
+    home.discover();
+    expect(performance.now() - start).toBeLessThan(2_000);
+});
+
+it('reads nothing of Codex CLI when it is off', () => {
+    home.codexPlugin('x');
+    home.codex(X);
+    const { off, watched } = home.discover({ codex: false });
+    expect(off).toEqual([]);
+    expect(watched.join()).not.toContain('.codex');
+});
+
+it('goes through each folder once, however many links lead to it', () => {
+    if (process.platform === 'win32') return;
+    const root = home.codexPlugin('x');
+    for (let index = 0; index < 12; index++)
+        symlinkSync(
+            home.at(`${root}/skills`),
+            home.at(`${root}/skills/${index}`),
+        );
+    home.codex(X);
+    const start = performance.now();
+    expect(home.ids()).toEqual(['x:s']);
+    expect(performance.now() - start).toBeLessThan(2_000);
+});

@@ -89,6 +89,22 @@ function stat(target: string, look: typeof lstatSync = statSync) {
     }
 }
 
+/**
+ * The folder that an environment variable names. One that isn't absolute doesn't count: opencode runs in the
+ * project, so it would be a folder of the repository, which could turn plugins on that way (docs/adr/0002).
+ */
+export function folderIn(
+    env: NodeJS.ProcessEnv,
+    name: string,
+): string | undefined {
+    const folder = env[name];
+    return folder && path.isAbsolute(folder) ? folder : undefined;
+}
+
+/** Where an administrator puts a harness's settings, unless a test says otherwise. */
+export const managedFolder = (env: NodeJS.ProcessEnv, usual: string): string =>
+    folderIn(env, 'OPENCODE_PLUGIN_BRIDGE_MANAGED_DIR') ?? usual;
+
 /** Entry names in a stable order, without hidden ones. */
 export function entries(directory: string): string[] {
     try {

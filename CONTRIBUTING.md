@@ -35,6 +35,7 @@ In `packages/opencode-plugin-bridge/src`:
 | `claude.ts`,`copilot.ts`, `codex.ts` | Find installed, enabled plugins in each harness's store                        |
 | `codex-config.ts`                    | The few settings the bridge uses of Codex CLI's config, which can hold secrets |
 | `codex-plugin.ts`                    | Read a plugin's components by Codex CLI's rules                                |
+| `codex-frontmatter.ts`               | Read a SKILL.md as Codex CLI does: what it repairs, and what it refuses        |
 | `codex-policy.ts`                    | Which marketplaces Codex CLI's managed requirements allow                      |
 | `components.ts`                      | Read a plugin's components, by Claude Code's and Copilot CLI's rules           |
 | `mcp.ts`, `policy.ts`                | Make MCP servers ready to start; Claude Code's allow and deny lists            |

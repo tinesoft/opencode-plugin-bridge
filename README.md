@@ -299,6 +299,8 @@ does with their apps and agents.
 - A Codex CLI plugin is loaded when your `~/.codex/config.toml` lists it and doesn't turn it off, or when an
   administrator's `config.toml` or `managed_config.toml` in `/etc/codex` turns it on. Skills you turned off
   there are off too. The `requirements.toml` there counts as well, not policy delivered by MDM or a server.
+- `CLAUDE_CONFIG_DIR`, `COPILOT_HOME` and `CODEX_HOME` count when they hold an absolute path. A relative one would
+  lead into the project, where a repository could bring plugins of its own, so the usual folder is read instead.
 - Plugins from OpenAI's own marketplace are untested, since it may need a sign-in. Those of other
   marketplaces are read, whether made for Codex CLI, for Claude Code or as an Agent Plugins package.
 - A Claude Code plugin installed for one project (scope `project` or `local`) is loaded in that project and
@@ -318,7 +320,8 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
 - **A repository can turn a plugin off, never on.** Its `.claude/settings.json`,
   `.github/copilot/settings.json` or `.codex/config.toml` cannot activate something you did not install or have disabled.
   Copilot CLI plugins follow the first two, as in Copilot CLI. It and Codex CLI obey such files only in a folder you
-  trust; the bridge always obeys an off switch, except in a repository's settings file over 1 MB, which it ignores.
+  trust; the bridge obeys an off switch in any, except in a repository's settings file over 1 MB, which it ignores.
+  Only an administrator's `managed_config.toml` for Codex CLI beats it.
 - **Codex CLI's config can hold secrets.** The bridge reads it, since only it says which plugins are on. It uses the
   settings for plugins, marketplaces and skills, and never shows or logs anything else of it. It never opens
   `auth.json`, which holds your sign-in.

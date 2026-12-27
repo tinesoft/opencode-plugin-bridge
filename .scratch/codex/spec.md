@@ -59,10 +59,12 @@ Hooks
 Discovery
 
 - Codex CLI is a further harness, `codex`, beside `claude` and `copilot`: in the options, in `disable` (`codex:name`) and in `list`. Its reader is a module of its own with the interface of the other two, and discovery combines all three.
-- The store is `$CODEX_HOME`, or else `~/.codex`.
+- The store is `$CODEX_HOME`, or else `~/.codex`. Like every variable that names a folder of a harness, it counts only with an absolute path. Codex CLI resolves a relative one against the folder it runs in, which would let a repository bring a store of its own (ADR 0002).
+- With the option `codex` off, nothing of Codex CLI is read: its plugins have no agents, whose limits would hold all the same.
+- A fault of the bridge in one plugin, or in the reader for Codex CLI, leaves the other plugins and harnesses alone. `list` says so, without the message, which could quote the config.
 - A plugin is on when the config of the user or an administrator has an entry for its key that isn't `enabled = false`. An entry without `enabled` counts as on. Without an entry it is off, even if its files are in the cache.
 - A plugin's files are in the cache, by marketplace, name and version. A version called `local` wins, then the highest one. Plugins of a local marketplace are copied there too, so Codex CLI has no live plugins.
-- A repository's `.codex/config.toml` can turn a plugin off, never on (ADR 0002). Codex CLI obeys that file only in a project the user trusts; here the off switch always counts, as for the other harnesses. The limit on the size of a repository's settings files holds.
+- A repository's `.codex/config.toml` can turn a plugin off, never on (ADR 0002). Codex CLI obeys that file only in a project the user trusts; here the off switch counts in any project, as for the other harnesses. Only `managed_config.toml` beats it. The limit on the size of a repository's settings files holds.
 - Every folder from the project's root down to the one that is open can have such a config, as in Codex CLI.
 - `[plugins._default]` and `[features] plugins` count too: the first for entries without `enabled`, the second for all plugins.
 - Codex CLI's managed settings count. `/etc/codex/config.toml` gives defaults, which the user's config beats. `managed_config.toml` and `requirements.toml` there beat the user's. A plugin that only the system's or the managed config lists is on, as in Codex CLI. `managed_config.toml` also turns on a plugin that the user or a repository turned off. These files are the administrator's, so ADR 0002 holds. The requirements can limit the marketplaces to some sources.
@@ -72,7 +74,8 @@ Discovery
 
 Skills and commands
 
-- A skill's id uses the `name` in its frontmatter, as in Codex CLI, not the name of its folder.
+- A skill's id uses the `name` in its frontmatter, as in Codex CLI, not the name of its folder. The part before the colon is the manifest's `name`. For a manifest without one, Codex CLI uses the folder, which is the version, as in `local:skill`. The bridge uses the plugin's name in its key there, on purpose: unrelated plugins would share a name otherwise.
+- What Codex CLI refuses in a SKILL.md is left out, with the reason in `list`: a `name` or `description` that is a list or there twice, `metadata` that is no map, a byte order mark, no frontmatter.
 - Commands appear only as the skills Codex CLI converted them to, under its names: `plugin:source-command-list`. The bridge converts nothing itself. `list` names a command that Codex CLI left out. It does so for one that uses arguments, embedded shell or `@file`, has no description or too long a name or text, is a README, or shares its name with another.
 - Skills the user turned off in the config are off: by `name = "plugin:skill"` or by the path of the SKILL.md. The last entry that fits counts. A repository's entries don't, as in Codex CLI.
 - Codex CLI changes nothing in a skill's text (seen in the real CLI): path variables, `$ARGUMENTS`, `$1`, embedded shell and `@file` reach the model as they are written. A skill typed with `$plugin:skill` comes in a message of its own, and what is typed after it stays in the user's prompt. The bridge does the same: it fills in nothing, and attaches the skill beside the typed text. This differs from Copilot CLI's plugins, whose path variables the bridge fills in.

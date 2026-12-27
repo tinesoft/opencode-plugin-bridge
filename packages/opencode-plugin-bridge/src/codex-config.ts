@@ -15,7 +15,11 @@ export interface SkillSwitch {
  * the file is read (docs/adr/0008).
  */
 export interface CodexConfig {
-    /** Set when Codex CLI would refuse the file. Never says why: that could quote the file. */
+    /**
+     * Set when the file is no TOML, or has a wrong type in the sections that the bridge reads: Codex CLI
+     * refuses it then. It also refuses faults elsewhere, such as `profile = "p"`, which go unnoticed here.
+     * Never says why: that could quote the file.
+     */
     broken: boolean;
     /** By key, as written. */
     plugins: Map<string, Record<string, unknown>>;
@@ -28,8 +32,11 @@ export interface CodexConfig {
     feature?: unknown;
 }
 
-/** Reads a config, or the requirements, of Codex CLI. One that isn't there is empty. */
-export function readCodexConfig(file: string): CodexConfig {
+/** Reads a config of Codex CLI, or the requirements. One that isn't there is empty. */
+export function readCodexConfig(
+    file: string,
+    isRequirements = false,
+): CodexConfig {
     const text = readText(file);
     let toml: Record<string, unknown> = {};
     let broken = text === undefined && existsSync(file);
@@ -46,16 +53,24 @@ export function readCodexConfig(file: string): CodexConfig {
     plugins.delete('_default');
     const features = toml.features ?? toml.feature_requirements;
     const { config: skills = [] } = record(toml.skills);
-    broken ||=
-        ![toml.plugins, toml.marketplaces, toml.skills, features].every(
-            (value) => value === undefined || isRecord(value),
-        ) ||
-        ![byDefault ?? {}, ...plugins.values()].every(
-            (entry) => isRecord(entry) && isSwitch(entry.enabled),
-        ) ||
-        !isSwitch(record(features).plugins) ||
-        !Array.isArray(skills) ||
-        !skills.every(isSkillSwitch);
+    broken ||= !(
+        isTable(toml.plugins, () => true) &&
+        isTable(
+            byDefault,
+            (value, name) => name !== 'enabled' || is(value, 'boolean'),
+        ) &&
+        [...plugins.values()].every(isPlugin) &&
+        isTable(
+            toml.marketplaces,
+            (value) => isRequirements || isMarketplace(value),
+        ) &&
+        isTable(
+            features,
+            (value, name) =>
+                is(value, 'boolean') || (name !== 'plugins' && isRecord(value)),
+        ) &&
+        isTable(toml.skills, isSkillSetting)
+    );
     return {
         broken,
         plugins: new Map(
@@ -72,8 +87,64 @@ export function readCodexConfig(file: string): CodexConfig {
 export const readRepositoryConfig = (file: string): CodexConfig =>
     readCodexConfig(isOversized(file) ? '' : file);
 
-const isSwitch = (value: unknown) =>
-    value === undefined || typeof value === 'boolean';
+const is = (value: unknown, type: 'boolean' | 'string') =>
+    typeof value === type;
+
+/** Whether it is missing, or a table whose values all pass. */
+const isTable = (
+    value: unknown,
+    passes: (value: unknown, name: string) => boolean,
+) =>
+    value === undefined ||
+    (isRecord(value) &&
+        Object.entries(value).every(([name, item]) => passes(item, name)));
+
+const isPlugin = (entry: unknown) =>
+    isRecord(entry) &&
+    isTable(entry, (value, name) => {
+        if (name === 'enabled' || name === 'auto_provision')
+            return is(value, 'boolean');
+        if (name === 'remote_plugin_id' || name === 'release_id')
+            return is(value, 'string');
+        return !['mcp_servers', 'apps'].includes(name) || isRecord(value);
+    });
+
+const isMarketplace = (entry: unknown) =>
+    isRecord(entry) &&
+    isTable(entry, (value, name) => {
+        if (name === 'source_type') return value === 'git' || value === 'local';
+        if (name === 'auto_update') return is(value, 'boolean');
+        if (name === 'sparse_paths')
+            return (
+                Array.isArray(value) &&
+                value.every((item) => is(item, 'string'))
+            );
+        return (
+            !['source', 'ref', 'last_updated', 'last_revision'].includes(
+                name,
+            ) || is(value, 'string')
+        );
+    });
+
+const LAYOUTS = ['legacy', 'descriptions', 'descriptions_and_names'];
+
+const isSkillSetting = (value: unknown, name: string) => {
+    if (name === 'config')
+        return Array.isArray(value) && value.every(isSkillSwitch);
+    if (name === 'include_instructions') return is(value, 'boolean');
+    if (name === 'max_context_tokens')
+        return typeof value === 'number' && value >= 1;
+    if (name === 'catalog_layout')
+        return LAYOUTS.some((item) => item === value);
+    return (
+        name !== 'bundled' ||
+        (isRecord(value) &&
+            isTable(
+                value,
+                (item, key) => key !== 'enabled' || is(item, 'boolean'),
+            ))
+    );
+};
 
 const isText = (value: unknown) =>
     value === undefined || typeof value === 'string';

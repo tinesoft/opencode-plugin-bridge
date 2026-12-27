@@ -73,7 +73,26 @@ beforeAll(async () => {
         `${openai}/skills/flags/SKILL.md`,
         'name: flags\ndescription: Flags\ndisable-model-invocation: true\nuser-invocable: false',
     );
+    // An `openai.yaml` that isn't valid counts for nothing.
+    rig.write(
+        `${openai}/skills/flags/agents/openai.yaml`,
+        'policy: {allow_implicit_invocation: false, products: [{toString: x}]}',
+    );
+    // Codex CLI drops all of these.
     file(`${openai}/skills/silent/SKILL.md`, 'name: silent');
+    file(
+        `${openai}/skills/twice/SKILL.md`,
+        'name: twice\ndescription: a\ndescription: b',
+    );
+    file(
+        `${openai}/skills/meta/SKILL.md`,
+        'name: meta\ndescription: a\nmetadata: x',
+    );
+    file(`${openai}/skills/list/SKILL.md`, 'name: [list]\ndescription: a');
+    rig.write(
+        `${openai}/skills/mark/SKILL.md`,
+        '\uFEFF---\nname: mark\ndescription: a\n---\nx',
+    );
     file(`${openai}/skills/manual/SKILL.md`, 'name: manual\ndescription: Hand');
     rig.write(
         `${openai}/skills/manual/agents/openai.yaml`,
@@ -216,6 +235,18 @@ it.each([
 it.each([
     ['a switch of a wrong type', '[plugins."z@z"]\nenabled = "SECRET-MARK"'],
     ['a skill without a switch', '[[skills.config]]\nname = "SECRET-MARK"'],
+    [
+        "a plugin's number for a text",
+        '[plugins."z@z"]\nremote_plugin_id = 3\nnote = "SECRET-MARK"',
+    ],
+    [
+        'an unknown kind of marketplace',
+        '[marketplaces.z]\nsource_type = "SECRET-MARK"',
+    ],
+    [
+        'a skill setting of a wrong type',
+        '[skills]\ninclude_instructions = "SECRET-MARK"',
+    ],
     ['a line that is no TOML', 'SECRET-MARK SECRET-MARK'],
 ])(
     'loads nothing where Codex CLI refuses its config: %s',

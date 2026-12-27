@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { loadCopilotPlugin, type MarketplaceEntry } from './components.ts';
 import {
+    folderIn,
     isBroken,
     isDirectory,
     mergeEnabled,
@@ -39,7 +40,7 @@ export function discoverCopilot(
     { env, home }: Machine,
     projectDirs: string[],
 ): Discovery {
-    const store = env.COPILOT_HOME || path.join(home, '.copilot');
+    const store = folderIn(env, 'COPILOT_HOME') ?? path.join(home, '.copilot');
     const watched: string[] = [];
     const read = (file: string, load = readObject) => {
         watched.push(file);

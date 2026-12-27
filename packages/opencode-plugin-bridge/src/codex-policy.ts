@@ -76,7 +76,8 @@ function readSource({
     ref,
 }: Record<string, unknown>): Source | undefined {
     if (typeof source !== 'string') return undefined;
-    if (type === 'local') return { path: source };
+    if (type === 'local')
+        return path.isAbsolute(source) ? { path: source } : undefined;
     return type === 'git'
         ? gitSource(source, typeof ref === 'string' ? ref : '')
         : undefined;
@@ -92,7 +93,8 @@ function gitSource(given: string, ref: string): Source | undefined {
           : given.lastIndexOf('@');
     const base = at < 0 ? given : given.slice(0, at);
     const named = ref || (at < 0 ? '' : given.slice(at + 1).trim());
-    const plain = base.replace(/\/+$/, '');
+    let plain = base;
+    while (plain.endsWith('/')) plain = plain.slice(0, -1);
     const url = isUrl
         ? plain.startsWith('https://github.com/') && !plain.endsWith('.git')
             ? `${plain}.git`

@@ -86,6 +86,30 @@ describe('arguments', () => {
     });
 });
 
+it('prints no control character of a plugin or a repository', () => {
+    const key = 'x\u001b[2J\u009b1m\r\n+ fake@m (claude)\u202e@m';
+    const on = { [key]: true };
+    home.write('project/.claude/settings.json', { enabledPlugins: on })
+        .write('project/.github/copilot/settings.json', { enabledPlugins: on })
+        .write(
+            'project/.codex/config.toml',
+            `[plugins.${JSON.stringify(key)}]\nenabled = true\n`,
+        );
+    const { stdout } = cli(['list']);
+    expect(stdout.trim().split('\n')).toHaveLength(3);
+    expect(stdout).toContain('x\\u001b[2J\\u009b1m\\u000d\\u000a+ fake');
+    const json = cli(['list', '--json']).stdout;
+    for (const text of [stdout, json])
+        expect(text).not.toMatch(/[^\P{Cc}\n]|\u202e/u);
+    const { skipped } = JSON.parse(json) as { skipped: { key: string }[] };
+    expect(skipped.map((item) => item.key)).toEqual([key, key, key]);
+
+    home.write('project/opencode.json', {
+        plugins: [{ package: NAME, options: { 'x\u001b[2J': true } }],
+    });
+    expect(cli(['list']).stderr).toContain('x\\u001b[2J');
+});
+
 // The fake opencode is a shell script.
 describe.skipIf(process.platform === 'win32')('install', () => {
     const ADD = `plugin add ${NAME}`;

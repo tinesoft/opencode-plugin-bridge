@@ -213,10 +213,22 @@ function describe(
     for (const { id, reason } of yours)
         lines.push(`! your own agent ${id} ${reason}`);
     return (
-        lines.join('\n') ||
+        lines.map(printable).join('\n') ||
         'No Claude Code, Copilot CLI or Codex CLI plugins found.'
     );
 }
+
+// Also those that turn the direction of text around.
+const CONTROL =
+    // eslint-disable-next-line no-control-regex
+    /[\0-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g;
+
+/** Shows what could steer a terminal as `\u001b`. A repository can bring names with such characters. */
+const printable = (text: string) =>
+    text.replace(
+        CONTROL,
+        (sign) => `\\u${sign.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    );
 
 /** Their events and types, once each. What they run can hold a secret. */
 const hookNames = (hooks: HookDef[]) => [
@@ -260,12 +272,16 @@ function list(directory: string, asJson: boolean): void {
             secrets: undefined,
             httpLimits: undefined,
         }));
+        // JSON leaves some of them as they are, and reads these escapes too.
         console.log(
             JSON.stringify(
                 { plugins, skipped: result.skipped, limited: yours },
                 null,
                 2,
-            ),
+            )
+                .split('\n')
+                .map(printable)
+                .join('\n'),
         );
     } else console.log(describe(result, yours));
 }
@@ -434,7 +450,7 @@ try {
     if (error instanceof UsageError) process.exitCode = 2;
     else {
         console.error(
-            `${NAME}: ${error instanceof Error ? error.message : error}`,
+            `${NAME}: ${printable(error instanceof Error ? error.message : String(error))}`,
         );
         process.exitCode = 1;
     }
