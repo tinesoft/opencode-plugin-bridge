@@ -100,7 +100,7 @@ interface Fields {
 }
 
 /** Runs the hooks of plugins on the events of opencode. */
-export class HookHost {
+export class HookMoments {
     private readonly engine: Engine;
     private readonly transcripts: Transcripts;
     private readonly calls: ToolCalls;

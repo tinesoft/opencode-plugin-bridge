@@ -8,7 +8,7 @@ import { actionsOf } from './called.ts';
 import { discover } from './discover.ts';
 import { destination } from './files.ts';
 import { asString } from './frontmatter.ts';
-import { ASK, HookHost } from './hooks/host.ts';
+import { ASK, HookMoments } from './hooks/moments.ts';
 import { VERIFIER } from './hooks/hidden.ts';
 import { ANSWER, VERIFIER_LIMITS } from './hooks/judge.ts';
 import { withoutTaken } from './mcp.ts';
@@ -95,7 +95,7 @@ const plugin: Plugin.Plugin = {
         const bridged = new Set<string>();
         // Agents that are gone from their plugin, or with it: a session can go on with one.
         let former: BridgedPlugin[] = [];
-        let hooks: HookHost | undefined = undefined;
+        let hooks: HookMoments | undefined = undefined;
         const checked = async (id: string) => hooks?.checkedAgent(id);
         const agents = await limitAgents(ctx, checked, (running) => {
             const { plugins } = current;
@@ -128,7 +128,7 @@ const plugin: Plugin.Plugin = {
         await agents.follow();
         // After the limits of agents: opencode runs hooks in this order, and no hook of a plugin may come
         // before what refuses a call.
-        hooks = new HookHost(
+        hooks = new HookMoments(
             ctx,
             // A server that is left out for another of its name is no plugin's: a repository can have one.
             () => withoutTaken(current.plugins, configured),
@@ -399,7 +399,7 @@ const refusal = (agent: string, action: string) =>
         ? `A check by a hook may not use "${action}".`
         : `The plugin of the agent ${agent} does not let it use "${action}" for this.`;
 
-/** opencode brands its ids; the bridge builds them from plain strings, here only. */
+/** opencode brands its ids; the bridge builds those of its skills from plain strings. */
 const toId = (id: string) => id as SkillInfo['id'];
 
 function toSkill(

@@ -1,6 +1,6 @@
 import type { Plugin } from '@opencode/plugin';
 import { expect, it } from 'vitest';
-import { HookHost } from '../src/hooks/host.ts';
+import { HookMoments } from '../src/hooks/moments.ts';
 import type { BridgedPlugin, HookDef } from '../src/types.ts';
 
 // What opencode never does with the versions that `e2e/` runs, but must be safe all the same.
@@ -48,7 +48,7 @@ const start = async (hook: Partial<HookDef>) => {
         skippedServers: [],
         secrets: {},
     } as unknown as BridgedPlugin;
-    const host = new HookHost(
+    const host = new HookMoments(
         context as unknown as Plugin.Context,
         () => [plugin],
         () => false,
