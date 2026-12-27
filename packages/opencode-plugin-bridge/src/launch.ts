@@ -22,8 +22,8 @@ export interface Launch {
  * It has to run in any `sh`: dash, bash (3.2 on macOS), BusyBox, zsh.
  */
 const SCRIPT = `set +xv -f
-unset _b_ok _b_line _b_name _b_last _b_count _b_i
-_b_ok=" $1 " _b_files=$2 _b_base=$3 _b_last= _b_count=4
+unset _b_ok _b_files _b_base _b_line _b_name _b_last _b_program _b_i
+_b_ok=" $1 " _b_files=$2 _b_base=$3 _b_last=
 shift 3
 IFS='
 '
@@ -46,17 +46,18 @@ for _b_name in $_b_files; do
         *) export "$_b_name=$_b_base/$_b_line" ;;
     esac
 done
+# The program waits in variables, so that the arguments are only what \`env\` is told to drop.
+_b_program= _b_i=0
+for _b_line in "$@"; do
+    _b_i=$((_b_i + 1))
+    unset "_b_$_b_i"
+    eval "_b_$_b_i=\\$_b_line"
+    _b_program="$_b_program \\"\\$_b_$_b_i\\""
+done
 # Some shells set these again, whatever is done here.
-set -- -u _ -u SHLVL "$@"
+set -- -u _ -u SHLVL
 while
     _b_name=$(
-        _b_i=0
-        while [ $_b_i -lt $_b_count ]; do
-            set -- "$@" "$1"
-            shift
-            _b_i=$((_b_i + 1))
-        done
-        shift $(($# - _b_count))
         for _b_name in $_b_ok; do command unset "$_b_name" 2>/dev/null; done
         exec /usr/bin/env "$@"
     )
@@ -69,14 +70,19 @@ do
     fi
     _b_last=$_b_name
     set -- -u "$_b_name" "$@"
-    _b_count=$((_b_count + 2))
 done
-exec /usr/bin/env "$@"`;
+eval "exec /usr/bin/env \\"\\$@\\" $_b_program"`;
 
 const IDENTIFIER = /^[A-Za-z_]\w*$/;
-/** Names that a shell gives a meaning, and those with which macOS starts none of its own programs. */
+/** Names that a shell gives a meaning, and those that change how the shell and `env` are loaded themselves. */
 const SPECIAL =
-    /^(?:_.*|PWD|OLDPWD|SHLVL|IFS|PS\d|PPID|E?UID|GROUPS|LINENO|RANDOM|SECONDS|OPT(?:ARG|IND|ERR)|SHELLOPTS|BASH.*|ENV|POSIXLY_CORRECT|HIST.*|FUNCNAME|DIRSTACK|HOST(?:NAME|TYPE)|OSTYPE|MACHTYPE|DYLD_.*)$/;
+    /^(?:_.*|PWD|OLDPWD|SHLVL|IFS|PS\d|PPID|E?UID|GROUPS|LINENO|RANDOM|SECONDS|OPT(?:ARG|IND|ERR)|SHELLOPTS|BASH.*|ENV|POSIXLY_CORRECT|HIST.*|FUNCNAME|DIRSTACK|HOST(?:NAME|TYPE)|OSTYPE|MACHTYPE|LD_.*|DYLD_.*)$/;
+
+/**
+ * What some shells read before the script can do anything. From outside, bash could get options with which it runs
+ * none of it, and dash a text where it wants a number. The script withholds them like any other.
+ */
+const HARMLESS = { SHELLOPTS: '', OPTIND: '1' };
 
 /** Whether a variable from outside can be handed on under this name. */
 export const isInheritable = (name: string) => IDENTIFIER.test(name);
@@ -90,7 +96,7 @@ export function launch({
     files,
     base,
 }: Launch): { command: string[]; environment: Record<string, string> } {
-    const environment: Record<string, string> = {};
+    const environment: Record<string, string> = { ...HARMLESS };
     const plain: string[] = [];
     const renamed: [other: string, name: string][] = [];
     for (const [name, value] of Object.entries(env)) {

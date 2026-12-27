@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeHome } from './fake-home.ts';
@@ -58,7 +58,12 @@ const local = (id?: string) => {
     const { command, cwd, environment } = config;
     // The shell, its script and what that takes come first.
     const start = command[0] === '/bin/sh' ? 7 : 0;
-    return { command: command.slice(start), cwd, environment };
+    const own = Object.fromEntries(
+        Object.entries(environment).filter(
+            ([name]) => !['SHELLOPTS', 'OPTIND'].includes(name),
+        ),
+    );
+    return { command: command.slice(start), cwd, environment: own };
 };
 interface Started {
     env?: Record<string, string>;
@@ -70,11 +75,17 @@ interface Started {
     stderr: string;
 }
 /** Starts a local server as opencode does, and gives what it got. `later` is set after discovery. */
-const start = (later: Record<string, string> = {}, id?: string): Started => {
+const start = (
+    later: Record<string, string> = {},
+    id?: string,
+    /** What `/bin/sh` is, which differs between systems. */
+    shell?: string,
+): Started => {
     const config = configOf(id);
     if (config.type !== 'local') throw new Error('not local');
     const [file = '', ...args] = config.command;
-    const { stdout, stderr, status, pid } = spawnSync(file, args, {
+    const { stdout, stderr, status, pid } = spawnSync(shell ?? file, args, {
+        argv0: file,
         env: { ...home.machine.env, ...later, ...config.environment },
         encoding: 'utf8',
     });
@@ -397,6 +408,50 @@ describe.skipIf(windows)('the environment of a local server', () => {
         servers({ s: { ...REPORT, args: [...REPORT.args, ...args] } });
         const { shell, ...found } = start({ 'a.b': '1' });
         expect(found).toMatchObject({ args, pid: shell });
+    });
+
+    it.each(
+        ['/bin/sh', '/bin/bash', '/bin/dash', '/bin/zsh'].filter((file) =>
+            existsSync(file),
+        ),
+    )('starts whatever shell options are exported: %s', (shell) => {
+        servers({ s: REPORT });
+        const found = {
+            env: start({}, undefined, shell).env,
+            stderr: '',
+        };
+        expect(found.env).not.toHaveProperty('SHELLOPTS');
+        expect(found.env).not.toHaveProperty('OPTIND');
+        const all: Record<string, string>[] = [
+            { SHELLOPTS: 'errexit' },
+            { SHELLOPTS: 'noexec' },
+            { SHELLOPTS: 'xtrace:verbose:allexport', PS4: '$(echo s3cret)' },
+            { OPTIND: 's3cret' },
+        ];
+        for (const later of all)
+            expect(
+                start(later, undefined, shell),
+                JSON.stringify(later),
+            ).toMatchObject(found);
+    });
+
+    it('starts in good time with many variables that no shell can hold', () => {
+        servers({ s: REPORT });
+        const names = Array.from({ length: 300 }, (_, index) => `a.${index}`);
+        const many = Object.fromEntries(names.map((name) => [name, 'x']));
+        const before = performance.now();
+        expect(
+            Object.keys(start(many, undefined, '/bin/bash').env ?? {}),
+        ).not.toContain('a.1');
+        expect(performance.now() - before).toBeLessThan(3_000);
+    });
+
+    it('gives its own variables for the loader to the server only', () => {
+        const env = { LD_LIBRARY_PATH: '/lib/a', DYLD_LIBRARY_PATH: '/lib/b' };
+        servers({ s: { ...REPORT, env } });
+        expect(start().env).toMatchObject(env);
+        for (const name of Object.keys(env))
+            expect(local().environment).not.toHaveProperty(name);
     });
 
     it('leaves the error of a program that is not there', () => {

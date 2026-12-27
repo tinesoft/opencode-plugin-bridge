@@ -59,14 +59,18 @@ Others:
 - A server that signs in with the ChatGPT account, or gets its headers from a command, is skipped.
 - A plugin that `disable` leaves out frees the names of its servers. One that is refused for its size, or loaded from another harness, keeps them.
 - An approval holds until opencode has reloaded its servers, also when another harness's copy takes over the id: until then, the old server's tools still ask. A looser setting for the same plugin's own server counts at once.
+- The script for `/bin/sh` starts with a harmless `SHELLOPTS` and `OPTIND`, which it withholds like any other variable. An exported one could stop bash or dash before the first line.
+- A server's own `LD_…` variables reach the server only, not the shell or `env`, as those for macOS (`DYLD_…`) did already.
 
 ### Known limits
 
+- A child that a server detaches from its process group goes on when its plugin is turned off. That is so for a server of Claude Code's too: both were compared in one run of opencode, which ended the server and its other child.
+- A thousand variables with names that no shell can hold, such as `a.b`, make a server start two to three seconds later in bash, and one second in zsh. In dash and BusyBox they cost nothing.
 - **No end-to-end test covers managed settings**, as in ticket 01. They were compared once by hand with the patched copy of the binary, in 51 cases. In 42, both had the same servers. In the other nine, all with patterns, the bridge had fewer or Codex CLI refused to start.
 - Windows is untested: its list of variables rests on the source, and a program could tell an empty variable from a missing one. A variable that is set there after discovery reaches a server that starts later.
 - OAuth settings, timeouts and `cwd` on another machine rest on the source and unit tests.
 - A local server whose program is missing shows as failed in opencode with the message of `env`, which names the program.
 - Not run on macOS itself.
-- A variable of a server's own whose name a shell can't hold, such as `a.b`, needs an `env` with `-S`. BusyBox, as on Alpine, has none: such a server fails there, and says so. One that names such a variable in `env_vars` is skipped.
+- A variable of a server's own whose name a shell can't hold, such as `a.b`, or gives it a meaning, such as `LD_LIBRARY_PATH`, needs an `env` with `-S`. BusyBox, as on Alpine, has none: such a server fails there, and says so. One that names such a variable in `env_vars` is skipped.
 - Codex CLI puts a folder of its own programs in front of a server's `PATH`. The bridge doesn't.
 - A wrong type in the user's own `[mcp_servers.x]`, for which Codex CLI refuses its config, isn't noticed.
