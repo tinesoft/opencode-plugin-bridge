@@ -7,6 +7,7 @@ import {
     type ServerSetting,
 } from './codex-config.ts';
 import { loadCodexPlugin } from './codex-plugin.ts';
+import { trimmed } from './codex-text.ts';
 import { marketplacePolicy, serverPolicy } from './codex-policy.ts';
 import {
     mergeTools,
@@ -99,7 +100,7 @@ function readStore(
         });
     if (result.skipped.length) return result;
 
-    const isAllowed = marketplacePolicy(requirements, directory);
+    const isAllowed = marketplacePolicy(requirements);
     const marketplaceOf = (name: string) =>
         Object.assign(
             {},
@@ -362,7 +363,7 @@ function skillSwitch(
             (item) => (item.name === undefined) !== (item.path === undefined),
         )
         .map(({ name, path: file, enabled }) => ({
-            name: name?.trim(),
+            name: name === undefined ? undefined : trimmed(name),
             file:
                 file === undefined
                     ? undefined

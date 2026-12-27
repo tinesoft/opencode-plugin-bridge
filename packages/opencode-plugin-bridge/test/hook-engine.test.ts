@@ -1,5 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { setImmediate as turn } from 'node:timers/promises';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
     Engine,
     type Outcome,
@@ -433,3 +436,48 @@ describe('a hook that has not answered when the bridge stops', () => {
         },
     );
 });
+
+describe.runIf(process.platform !== 'win32')(
+    'the first line of a script that is not executable',
+    () => {
+        let folder: string;
+        beforeEach(() => {
+            folder = mkdtempSync(path.join(tmpdir(), 'bridge-'));
+        });
+        afterEach(() => rmSync(folder, { recursive: true }));
+        /** Starts a script by `echo`, which prints how it was called. */
+        const start = async (line: string) => {
+            const file = path.join(folder, 'x');
+            writeFileSync(file, `${line}\necho '{}'\n`);
+            const { warnings, ...outcome } = await run(
+                {
+                    format: 'camel',
+                    handler: { exec: file, timeoutSec: 20 },
+                },
+                {},
+            );
+            return { warnings: warnings.join(), outcome };
+        };
+
+        it.each([
+            ['no more than a program', '#!/bin/false'],
+            ['spaces and an end of Windows', '#! \t/bin/false \t\r'],
+            ['an argument', '#!/usr/bin/env false'],
+            ['spaces around that', '#!/usr/bin/env \t false  \t'],
+        ])('can have %s', async (_what, line) => {
+            expect((await start(line)).warnings).toContain('code 1');
+        });
+
+        it.each([
+            ['many spaces', `#!/bin/false a${' '.repeat(100_000)}b`],
+            [
+                'a program without an end',
+                `#!/${'a'.repeat(100_000)}\r/bin/false`,
+            ],
+        ])('is read in good time with %s', async (_what, line) => {
+            const before = performance.now();
+            await start(line);
+            expect(performance.now() - before).toBeLessThan(1_000);
+        });
+    },
+);

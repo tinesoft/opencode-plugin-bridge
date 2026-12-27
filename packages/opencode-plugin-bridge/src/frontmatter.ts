@@ -59,7 +59,10 @@ export function parseYamlDocument(
         visit(document, {
             Map: (_key, { items }) => {
                 const keys = items.flatMap(({ key }) =>
-                    isScalar(key) ? [key.value] : [],
+                    // `.nan` is never the same as another one.
+                    isScalar(key) && !Number.isNaN(key.value)
+                        ? [key.value]
+                        : [],
                 );
                 if (new Set(keys).size < keys.length)
                     throw new SyntaxError('a key is there twice');
@@ -216,9 +219,16 @@ function parseLoose(source: string): Record<string, unknown> {
     for (const line of source.split(/\r?\n/)) {
         const match = /^([A-Za-z0-9_-]+):(.*)$/s.exec(line);
         if (!match?.[1]) continue;
-        const raw = (match[2] ?? '').trim();
-        const quoted = /^(["'])(.*)\1$/s.exec(raw);
-        data[match[1]] = quoted ? quoted[2] : raw;
+        const text = (match[2] ?? '').trimStart();
+        const raw = text.trimEnd();
+        const value = /^(["'])(.*)\1$/s.exec(raw)?.[2] ?? raw;
+        // What has line breaks of its own counts as a switch at most, and doesn't undo an earlier one.
+        if (
+            /[\r\u2028\u2029]/.test(text) &&
+            (Object.hasOwn(data, match[1]) || asBoolean(value) === undefined)
+        )
+            continue;
+        data[match[1]] = value;
     }
     return data;
 }

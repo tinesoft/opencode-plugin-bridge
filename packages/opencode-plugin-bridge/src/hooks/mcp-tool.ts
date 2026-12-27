@@ -18,8 +18,10 @@ const LATE_MS = 5000;
 
 /** Fills `${path.to.field}` in every text of a value, from the hook's input. */
 export function fillPaths(value: unknown, input: object): unknown {
-    if (typeof value === 'string')
-        return value.replace(/\$\{([^}]*)\}/g, (_, path: string) => {
+    if (typeof value === 'string') {
+        // Without what follows the last `}`: for each `${` in it, the search would go to the end of the text.
+        const end = value.lastIndexOf('}') + 1;
+        const fill = (_: string, path: string) => {
             const found = path
                 .split('.')
                 .reduce<unknown>(
@@ -35,7 +37,12 @@ export function fillPaths(value: unknown, input: object): unknown {
                 : typeof found === 'object'
                   ? JSON.stringify(found)
                   : String(found);
-        });
+        };
+        return (
+            value.slice(0, end).replace(/\$\{([^}]*)\}/g, fill) +
+            value.slice(end)
+        );
+    }
     if (Array.isArray(value))
         return value.map((item) => fillPaths(item, input));
     if (!isRecord(value)) return value;

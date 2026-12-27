@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { CodexConfig } from './codex-config.ts';
+import { trimmed } from './codex-text.ts';
 import { real, record } from './files.ts';
 import type { CodexServer } from './codex-servers.ts';
 import { isRecord } from './frontmatter.ts';
@@ -14,15 +15,14 @@ type Source =
  * sources. As in Codex CLI, one rule that can't be read allows nothing, and so does a marketplace that the
  * config doesn't tell the source of.
  */
-export function marketplacePolicy(
-    { marketplaces }: Pick<CodexConfig, 'marketplaces'>,
-    directory: string,
-): (marketplace: unknown) => boolean {
+export function marketplacePolicy({
+    marketplaces,
+}: Pick<CodexConfig, 'marketplaces'>): (marketplace: unknown) => boolean {
     const { restrict_to_allowed_sources: isLimited, allowed_sources: rules } =
         marketplaces;
     if (isLimited === undefined || isLimited === false) return () => true;
     const allowed = isRecord(rules)
-        ? Object.values(rules).map((rule) => readRule(record(rule), directory))
+        ? Object.values(rules).map((rule) => readRule(record(rule)))
         : [];
     if (allowed.includes(undefined)) return () => false;
     return (marketplace) => {
@@ -47,15 +47,12 @@ function matches(rule: Source, source: Source): boolean {
     return host !== undefined && 'host' in rule && rule.host.test(host);
 }
 
-function readRule(
-    rule: Record<string, unknown>,
-    directory: string,
-): Source | undefined {
+function readRule(rule: Record<string, unknown>): Source | undefined {
     const text = (name: string) =>
-        typeof rule[name] === 'string' ? rule[name].trim() : '';
+        typeof rule[name] === 'string' ? trimmed(rule[name]) : '';
     if (rule.source === 'local')
-        return text('path')
-            ? { path: path.resolve(directory, text('path')) }
+        return typeof rule.path === 'string' && path.isAbsolute(rule.path)
+            ? { path: rule.path }
             : undefined;
     if (rule.source === 'git')
         return rule.ref !== undefined && !text('ref')
@@ -80,7 +77,7 @@ function readSource({
     if (type === 'local')
         return path.isAbsolute(source) ? { path: source } : undefined;
     return type === 'git'
-        ? gitSource(source, typeof ref === 'string' ? ref : '')
+        ? gitSource(trimmed(source), typeof ref === 'string' ? ref : '')
         : undefined;
 }
 
@@ -93,7 +90,7 @@ function gitSource(given: string, ref: string): Source | undefined {
           ? -1
           : given.lastIndexOf('@');
     const base = at < 0 ? given : given.slice(0, at);
-    const named = ref || (at < 0 ? '' : given.slice(at + 1).trim());
+    const named = ref || (at < 0 ? '' : trimmed(given.slice(at + 1)));
     let plain = base;
     while (plain.endsWith('/')) plain = plain.slice(0, -1);
     const url = isUrl

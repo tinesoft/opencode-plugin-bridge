@@ -210,6 +210,16 @@ it.each([
         7,
     ],
     [
+        'a skill by its name between what Rust takes for spaces',
+        '[[skills.config]]\nname = "\\u0085own:greet\\u0085"\nenabled = false',
+        7,
+    ],
+    [
+        'no skill by a name with a byte order mark',
+        '[[skills.config]]\nname = "\\uFEFFown:greet"\nenabled = false',
+        8,
+    ],
+    [
         'a skill by its path',
         '[[skills.config]]\npath = "plugins/cache/openai/own/1.0.0/skills/greet/SKILL.md"\nenabled = false',
         7,
@@ -247,6 +257,11 @@ it.each([
         'a skill setting of a wrong type',
         '[skills]\ninclude_instructions = "SECRET-MARK"',
     ],
+    [
+        'a feature with a table for a switch',
+        '[features]\nhooks = {enabled = "SECRET-MARK"}',
+    ],
+    ['an app that is no table', '[plugins."z@z"]\napps.a = "SECRET-MARK"'],
     ['a line that is no TOML', 'SECRET-MARK SECRET-MARK'],
 ])(
     'loads nothing where Codex CLI refuses its config: %s',
@@ -260,6 +275,33 @@ it.each([
         });
     },
 );
+
+it('takes a table for the same features as Codex CLI', async () => {
+    const names = (await rig.cli('codex', 'features', 'list'))
+        .split('\n')
+        .flatMap((line) => /^\w+(?=\s)/.exec(line) ?? []);
+    expect(names).toContain('plugins');
+    const refuses = async (feature: string) => {
+        let isRefused = false;
+        await withConfig(`[features]\n${feature}`, async () => {
+            isRefused = await rig.cli('codex', 'features', 'list').then(
+                () => false,
+                () => true,
+            );
+            const text = await rig.bridge('list');
+            expect(text.includes('not a valid config'), feature).toBe(
+                isRefused,
+            );
+        });
+        return isRefused;
+    };
+    const tables: string[] = [];
+    for (const name of names)
+        if (!(await refuses(`${name} = {}`))) tables.push(name);
+    expect(tables).toContain('code_mode');
+    for (const name of [...tables, 'tool_registry'])
+        await refuses(`${name} = true`);
+}, 180_000);
 
 it('uses the version that Codex CLI uses', async () => {
     const cache = 'home/.codex/plugins/cache/openai/own';

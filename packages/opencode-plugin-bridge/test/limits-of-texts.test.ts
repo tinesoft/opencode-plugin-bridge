@@ -71,6 +71,14 @@ describe.each(['claude', 'copilot'] as const)('%s', (harness) => {
             'a lone carriage return, beside what is no YAML',
             'description: d\nx: [\ndisable-model-invocation:\rtrue',
         ],
+        ...['\r', '\u2028', '\u2029'].map((separator) => [
+            `a second value with ${JSON.stringify(separator)}, beside what is no YAML`,
+            `description: d\nx: [\ndisable-model-invocation: true\ndisable-model-invocation: a${separator} `,
+        ]),
+        [
+            'two keys that are `.nan`, which YAML allows',
+            `${OFF}\n.nan: a\n.nan: b`,
+        ],
     ])('keeps a skill from the model with %s', (_what, frontmatter) => {
         const root = HARNESSES[harness]();
         home.write(
@@ -79,6 +87,21 @@ describe.each(['claude', 'copilot'] as const)('%s', (harness) => {
         );
         expect(skillsOf()).toEqual({ 'x:s': false });
     });
+
+    it.each(['\r', '\u2028', '\u2029'])(
+        'gives a skill no description with %j in it, beside what is no YAML',
+        (separator) => {
+            const root = HARNESSES[harness]();
+            home.write(
+                `${root}/skills/s/SKILL.md`,
+                text(`x: [\ndescription: a${separator}b\nname: s`),
+            );
+            // opencode doesn't offer the model a skill without one.
+            const [skill] = home.discover().plugins[0]?.skills ?? [];
+            expect(skill).toMatchObject({ id: 'x:s' });
+            expect(skill).not.toHaveProperty('description');
+        },
+    );
 
     it.each(['skills/s/SKILL.md', 'commands/c.md', 'agents/s.md'])(
         'loads nothing of a plugin whose %s is refused',

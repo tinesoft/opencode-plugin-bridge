@@ -62,3 +62,12 @@ it('fills in the input of an mcp_tool hook, only from what the hook gets', () =>
         ),
     ).toEqual({ a: 'x ${cwd}|/p||$cwd|', b: ['[1]', '1', 2] });
 });
+
+it('goes through a long text with open braces in good time', () => {
+    const text = '${'.repeat(200_000);
+    const start = performance.now();
+    expect(fillPaths(`\${a}${text}`, { a: 1 })).toBe(`1${text}`);
+    expect(performance.now() - start).toBeLessThan(500);
+    // The braces around a path end at the first closing one, as before.
+    expect(fillPaths('${x${a}}${', { a: 1 })).toBe('}${');
+});

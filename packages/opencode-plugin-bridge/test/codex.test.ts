@@ -222,6 +222,10 @@ it.skipIf(process.platform === 'win32')('takes no link for a version', () => {
 it.each([
     ['its name', '[[skills.config]]\nname = "x:s"\nenabled = false'],
     [
+        'its name between spaces',
+        '[[skills.config]]\nname = "\u0085 x:s\u0085"\nenabled = false',
+    ],
+    [
         'its path',
         '[[skills.config]]\npath = "~/.codex/plugins/cache/m/x/1.0.0/skills/s/SKILL.md"\nenabled = false',
     ],
@@ -470,6 +474,36 @@ it.each([
         false,
     ],
     ['source = "local"\npath = "/m"', '', false],
+    [
+        'source = "git"\nurl = "\u0085o/r\u0085"\nref = "\u0085v1"',
+        `${GIT} "\u0085https://github.com/o/r#v1\u0085"`,
+        true,
+    ],
+    [
+        'source = "git"\nurl = "o/r"\nref = "\uFEFFv1"',
+        `${GIT} "https://github.com/o/r"\nref = "v1"`,
+        false,
+    ],
+    [
+        'source = "git"\nurl = "o/r"\nref = "v1"',
+        `${GIT} "https://github.com/o/r#\uFEFFv1"`,
+        false,
+    ],
+    [
+        'source = "git"\nurl = "\uFEFFhttps://github.com/o/r"',
+        `${GIT} "https://github.com/o/r"`,
+        false,
+    ],
+    [
+        'source = "host_pattern"\nhost_pattern = "\uFEFFgit"',
+        `${GIT} "https://git.corp/o/r.git"`,
+        false,
+    ],
+    [
+        'source = "local"\npath = " /m"',
+        'source_type = "local"\nsource = "/m"',
+        false,
+    ],
 ])(
     'follows the managed limit on marketplaces: %j for %j',
     (rule, source, isAllowed) => {
@@ -694,6 +728,12 @@ it.each([
     `${X}[skills]\nmax_context_tokens = 1.5`,
     `${X}[skills]\ncatalog_layout = "nope"`,
     `${X}[features]\nhooks = 3`,
+    `${X}[features]\nplugins = {}`,
+    `${X}[features]\nhooks = {enabled = true}`,
+    `${X}[features]\nunknown = {}`,
+    `${X}[features]\ntool_registry = true`,
+    `${X}apps.a = 3`,
+    `${X}apps.a.enabled = 3`,
 ])('takes a config for broken that Codex CLI refuses: %j', (config) => {
     home.codexPlugin('x');
     home.codex(config);
@@ -722,6 +762,11 @@ catalog_layout = "descriptions_and_names"
 [skills.bundled]
 [features]
 hooks = true
+unknown = true
+code_mode = {}
+tool_registry = {}
+[plugins."x@m".apps.a]
+enabled = false
 `,
     );
     expect(home.ids()).toEqual(['x:s']);

@@ -346,8 +346,11 @@ function interpreterOf(file: string, cwd: string): string[] {
         } catch {
             return [];
         }
-        const [, program = '/bin/sh', rest] =
-            /^#!\s*(\S+)[ \t]*(.*?)\s*$/.exec(line ?? '') ?? [];
+        // In two steps: one pattern for all of it takes ages for a long line.
+        const text = (line ?? '').trimEnd();
+        const [start = '', program] = /^#!\s*(\S+)/.exec(text) ?? [];
+        const rest = text.slice(start.length).replace(/^[ \t]+/, '');
+        if (program === undefined || rest.includes('\r')) return ['/bin/sh'];
         return rest ? [program, rest] : [program];
     }
 }

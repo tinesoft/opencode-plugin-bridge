@@ -98,10 +98,8 @@ export function readCodexConfig(
             toml.marketplaces,
             (value) => isRequirements || isMarketplace(value),
         ) &&
-        isTable(
-            features,
-            (value, name) =>
-                is(value, 'boolean') || (name !== 'plugins' && isRecord(value)),
+        isTable(features, (value, name) =>
+            isFeature(value, name, isRequirements),
         ) &&
         isTable(toml.skills, isSkillSetting) &&
         isTable(states, isHookState) &&
@@ -147,6 +145,47 @@ const isTable = (
     (isRecord(value) &&
         Object.entries(value).every(([name, item]) => passes(item, name)));
 
+/** The features with settings of their own. Codex CLI refuses a table for any other, also for one it doesn't know. */
+const FEATURE_TABLES = new Set([
+    'apps_mcp_path_override',
+    'async_compaction',
+    'code_mode',
+    'code_mode_host',
+    'context_management',
+    'current_time_reminder',
+    'guardianv2',
+    'guardianv3',
+    'multi_agent_v2',
+    'network_proxy',
+    'non_prefixed_mcp_tool_names',
+    'rollout_budget',
+    'runtime_agent_instances',
+    'send_message_to_user_async',
+    'sleep_tool',
+    'token_budget',
+    'tool_registry',
+]);
+/** Those that are no switch as well. */
+const NO_SWITCH = new Set(['rollout_budget', 'tool_registry']);
+
+const isFeature = (value: unknown, name: string, isRequirements: boolean) => {
+    if (isRequirements)
+        return (
+            is(value, 'boolean') ||
+            (name === 'runtime_agent_instances' && isRecord(value))
+        );
+    return isRecord(value)
+        ? FEATURE_TABLES.has(name)
+        : is(value, 'boolean') && !NO_SWITCH.has(name);
+};
+
+const isApp = (value: unknown) =>
+    isRecord(value) &&
+    isTable(
+        value,
+        (item, name) => !/(?:^|_)enabled$/.test(name) || is(item, 'boolean'),
+    );
+
 const hasIdentity = (value: unknown) => readIdentity(value) !== undefined;
 
 const isPlugin = (entry: unknown, isServer: (value: unknown) => boolean) =>
@@ -157,7 +196,7 @@ const isPlugin = (entry: unknown, isServer: (value: unknown) => boolean) =>
         if (name === 'remote_plugin_id' || name === 'release_id')
             return is(value, 'string') || value instanceof Date;
         if (name === 'mcp_servers') return isTable(value, isServer);
-        return name !== 'apps' || isRecord(value);
+        return name !== 'apps' || isTable(value, isApp);
     });
 
 const APPROVAL_MODES = ['auto', 'prompt', 'writes', 'approve'];
