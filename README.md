@@ -1,22 +1,47 @@
+<div align="center">
+
 # opencode-plugin-bridge
+
+**Your Claude Code and Copilot CLI plugins, in opencode.**
 
 [![CI](https://github.com/tinesoft/opencode-plugin-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/tinesoft/opencode-plugin-bridge/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/opencode-plugin-bridge.svg)](https://www.npmjs.com/package/opencode-plugin-bridge)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
+</div>
+
 Use the plugins you installed with Claude Code and GitHub Copilot CLI in
 [opencode](https://opencode.ai) v2. Their skills, commands, agents and MCP servers show up as if they were opencode's own,
 and their hooks run.
 
-- **Nothing to install twice.** The bridge reads plugins where Claude Code and Copilot CLI keep them.
+```json
+{ "plugins": ["opencode-plugin-bridge"] }
+```
+
+That line in your opencode config is the whole setup: see [Install](#install).
+
+---
+
+## Features
+
+- ♻️ **Nothing to install twice.** The bridge reads plugins where Claude Code and Copilot CLI keep them.
   It copies nothing and never writes to their folders.
-- **Same switches.** A plugin you disable in Claude Code or Copilot CLI is off in opencode too,
+- 🔄 **Same switches.** A plugin you disable in Claude Code or Copilot CLI is off in opencode too,
   within seconds and without a restart.
-- **Native.** The model loads skills with opencode's `skill` tool. You start them with `@` or `/`.
+- 🧠 **Native skills and commands.** The model loads skills with opencode's `skill` tool. You start them with
+  `@` or `/`.
+- 🤖 **Agents with their limits.** A plugin's agents become subagents, held to the tools their plugin gives them.
+- 🔌 **MCP servers.** Local and HTTP servers start with opencode, and the model can call their tools.
+- 🪝 **Hooks.** They run at the matching moments, with the tool names and fields of the CLI they were made for.
+- 🔎 **No guessing.** `list` shows what is available, where it comes from and why something is missing.
+- 🔒 **Your choice only.** A repository can turn a plugin off, never on: see [Security](#security).
+
+---
 
 ## Install
 
-Add the bridge to `~/.config/opencode/opencode.json`:
+Add the bridge to `~/.config/opencode/opencode.json` to have it in every project, or to `opencode.json` in
+a project's root to have it only there:
 
 ```json
 {
@@ -25,8 +50,13 @@ Add the bridge to `~/.config/opencode/opencode.json`:
 }
 ```
 
+In a project, `.opencode/opencode.json` works too. When both your own config and the project's list the
+bridge, the options of the project's entry count.
+
 Tested on Linux with opencode 2.6.7, Claude Code 2.1.358 and Copilot CLI 1.0.129. macOS and Windows are
 not tested yet. opencode 1 is not supported.
+
+---
 
 ## Use
 
@@ -52,6 +82,19 @@ To see what is available, where it comes from and why something is missing:
 ```sh
 npx opencode-plugin-bridge list
 ```
+
+```text
++ my-plugin@acme (claude): 1 skill, 1 command, 1 agent, 1 MCP server, 1 hook
+    from ~/.claude/plugins/cache/acme/my-plugin/1.0.0
+    my-plugin:brainstorming, my-plugin:deploy, my-plugin:reviewer, my-plugin:docs
+    hooks on PreToolUse
+    - MCP server my-plugin:events: opencode does not support SSE servers
+- old-plugin@acme (claude): disabled in Claude Code
+```
+
+Add `--json` for scripts, or a directory to look at another project.
+
+---
 
 ## Options
 
@@ -125,6 +168,8 @@ refused. This also holds for an agent of your own under the name of one from an 
 or that was skipped: a skipped agent's limits are unknown, so it may do nothing. `list`
 names such agents of yours.
 
+---
+
 ## What is supported
 
 |                                                      | Claude Code                                    | Copilot CLI                                        |
@@ -145,12 +190,22 @@ names such agents of yours.
 | Hooks in the frontmatter of a skill or an agent      | Not yet                                        | Not yet                                            |
 | Portable hooks of Agent Plugins 1.1                  | Not yet                                        | Not yet                                            |
 
-Good to know:
+### Good to know
+
+<details>
+<summary><strong>Skills and commands</strong></summary>
 
 - With a skill started by `@`, or loaded by the model, `$ARGUMENTS` and embedded shell stay as text.
 - `opencode run` sends `/name` and `@name` as plain text. The model can still load the skill itself.
 - `allowed-tools`, `model` and similar frontmatter is ignored, and skills that name Claude Code's tools
   are not rewritten.
+- Embedded shell with `shell: powershell` runs in `pwsh`, or in Windows' own `powershell` without it.
+
+</details>
+
+<details>
+<summary><strong>Agents</strong></summary>
+
 - An agent runs on your session's model. `list` shows the model it names. Of its other fields only
   `description` and `maxTurns` count: `skills`, `hooks`, `permissionMode`, `memory`, `isolation`, `background`,
   `color`, `mcp-servers`, `infer`, `disable-model-invocation` and the like are ignored.
@@ -169,6 +224,28 @@ Good to know:
   `Bash(git *)` refuses, when your rules allow the shell.
 - An agent can't use the tools of an MCP server whose name begins like opencode's own tools, such as
   `opencode` or `browser`, when its `tools` name them. `list` says so.
+- opencode has one permission for writing and editing: allowing one allows both, and denying one
+  denies both.
+- An agent whose limits can't be read is skipped, and so are two agents of a plugin with one name.
+
+</details>
+
+<details>
+<summary><strong>MCP servers</strong></summary>
+
+- opencode has no support for MCP servers over SSE or WebSocket, or whose headers come from a command
+  (`headersHelper`). They are skipped, and so is a server that Copilot CLI limits to some of its `tools`.
+- Claude Code's `deniedMcpServers` and `allowedMcpServers` and Copilot CLI's `disabledMcpServers` count here
+  too. A server you turned off with `/mcp` in Claude Code does not: use `mcp.servers` as above.
+- An MCP server that you configured in opencode under the name of a plugin's takes its place, also one whose name
+  differs only in signs such as `:` and `_`. The plugin's hooks then guard its tools, and the plugin's agents may
+  use them. An `mcp_tool` hook doesn't call it, since a repository can bring such a server too.
+
+</details>
+
+<details>
+<summary><strong>Hooks</strong></summary>
+
 - A hook gets the tool names and fields of the CLI its plugin was made for: `Bash` and `file_path`, not
   `shell` and `path`. `list` names each event that opencode has no moment for.
 - A hook that fails does what it does in its own CLI. In Claude Code the call mostly goes on, in Copilot CLI
@@ -176,9 +253,6 @@ Good to know:
 - A hook that allows a call has no objection, and no more: your `ask` and `deny` rules still count, and so do
   an agent's limits, also for an input that the hook changed. When a hook wants you to be asked, you are,
   whatever your rules allow. The request shows what would run, with every file and the changes of the hook.
-- An MCP server that you configured in opencode under the name of a plugin's takes its place, also one whose name
-  differs only in signs such as `:` and `_`. The plugin's hooks then guard its tools, and the plugin's agents may
-  use them. An `mcp_tool` hook doesn't call it, since a repository can bring such a server too.
 - An `mcp_tool` hook can't run when its server is off, skipped or replaced. `list` names it, with the reason.
 - `WebFetch` hooks also see the address of a `fetch` in code that the model runs with `execute`, and of each
   redirect. They can refuse it there, not change it, and no hook runs after it.
@@ -190,27 +264,25 @@ Good to know:
   none, the one your session last ran on is used, but never one of opencode's own: then the hook fails, and
   nothing is sent. An agent's model or a default that isn't there is passed over. When the session's own isn't
   there, the hook fails.
-- An `agent` hook works under your rules and the limits of the agent it checks. It has no tools to edit files,
-  start agents or ask you, and doesn't get a project's `AGENTS.md`, `instructions` or list of skills. **It does
-  have the shell**, to run tests for example, when those rules and limits allow it, and a shell command can
-  write files. Deny `shell` for an agent to keep it from its checks too.
 - Hooks get no `CLAUDE_ENV_FILE`, and those of Copilot CLI no transcript. A session always starts as `startup`,
   `resume` or `compact`.
 - Hooks follow `disableAllHooks`, `allowManagedHooksOnly`, `allowedHttpHookUrls` and `httpHookAllowedEnvVars`.
-- opencode has one permission for writing and editing: allowing one allows both, and denying one
-  denies both.
-- An agent whose limits can't be read is skipped, and so are two agents of a plugin with one name.
-- Embedded shell with `shell: powershell` runs in `pwsh`, or in Windows' own `powershell` without it.
-- opencode has no support for MCP servers over SSE or WebSocket, or whose headers come from a command
-  (`headersHelper`). They are skipped, and so is a server that Copilot CLI limits to some of its `tools`.
-- Claude Code's `deniedMcpServers` and `allowedMcpServers` and Copilot CLI's `disabledMcpServers` count here
-  too. A server you turned off with `/mcp` in Claude Code does not: use `mcp.servers` as above.
+
+</details>
+
+<details>
+<summary><strong>Which plugins are read</strong></summary>
+
 - A plugin installed in both tools is loaded once, from Claude Code.
 - A Claude Code plugin installed for one project (scope `project` or `local`) is loaded in that project and
   its Git worktrees, not in another clone.
 - Plugins synced from claude.ai, session-only plugins (`--plugin-dir`) and VS Code's own agent plugins
   are not read. Neither is Claude Code policy delivered by MDM or a server, only
   `managed-settings.json`.
+
+</details>
+
+---
 
 ## Security
 
@@ -232,6 +304,10 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
   are programs that run as you, and `http` hooks send what a tool is called with to an address of the plugin.
   They end when you disable the plugin, except for a program that detaches itself from its process group. Set
   `"hooks": false` to run none.
+- An `agent` hook works under your rules and the limits of the agent it checks. It has no tools to edit files,
+  start agents or ask you, and doesn't get a project's `AGENTS.md`, `instructions` or list of skills. **It does
+  have the shell**, to run tests for example, when those rules and limits allow it, and a shell command can
+  write files. Deny `shell` for an agent to keep it from its checks too.
 - **A repository can only restrict hooks.** It can turn them off or narrow the addresses they may use.
 - **The name of a project folder can become shell** in a Copilot CLI hook whose command holds
   `${CLAUDE_PROJECT_DIR}`, as in Copilot CLI itself: in a folder named `a$(cmd)`, it runs `cmd`.
@@ -248,6 +324,13 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
 - What you type after the slash is quoted, and never becomes a command.
 - Paths in a manifest may not lead outside the plugin.
 
+---
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, the tests,
+and the commit conventions.
+
 ## Credits
 
 Parts of the frontmatter and argument handling are adapted from
@@ -256,4 +339,4 @@ Parts of the frontmatter and argument handling are adapted from
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © 2026 Tine Kondo
