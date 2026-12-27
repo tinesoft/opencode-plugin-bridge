@@ -5,7 +5,7 @@ The bridge makes plugins installed with other AI coding tools usable in opencode
 ## Language
 
 **Harness**:
-An AI coding tool whose plugins the bridge reads: Claude Code or Copilot CLI. opencode is the **host**.
+An AI coding tool whose plugins the bridge reads: Claude Code, Copilot CLI or Codex CLI. opencode is the **host**.
 _Avoid_: Agent, tool, provider, source
 
 **Plugin**:
@@ -13,11 +13,11 @@ A package installed with a harness. The bridge itself is "the bridge", never "th
 _Avoid_: Extension, package
 
 **Store**:
-The files where a harness keeps its plugins and records them (`~/.claude/plugins`, `~/.copilot`). Read-only.
+The files where a harness keeps its plugins and records them (`~/.claude/plugins`, `~/.copilot`, `~/.codex`). Read-only.
 _Avoid_: Registry, cache
 
 **Key**:
-A plugin's id in its harness's `enabledPlugins`, `name@marketplace`.
+A plugin's id in its harness's settings, `name@marketplace`.
 _Avoid_: Id (that is a component's)
 
 **Component**:
@@ -35,7 +35,7 @@ _Avoid_: Invoke, trigger, activate
 
 **Moment**:
 A point in the host's work at which hooks run, such as before a tool call. A plugin's hook names an **event** of its
-harness. Events of both harnesses, in every spelling, lead to one moment.
+harness. Events of every harness, in every spelling, lead to one moment.
 _Avoid_: Stage, phase
 
 **Check**:
@@ -46,6 +46,10 @@ _Avoid_: Judge, review
 **Tool limits**:
 What an agent's plugin says about the tools it may use: those it allows and those it disallows.
 _Avoid_: Permissions (those are the host's rules)
+
+**Trust**:
+The user's approval, given in Codex CLI, of a plugin's hook as it was then. A change to the plugin ends it.
+_Avoid_: Permission, enabled (a hook can be enabled and untrusted)
 
 **Sensitive value**:
 An option of a plugin that its harness keeps apart as a secret, such as a token. The user gives it to the bridge.

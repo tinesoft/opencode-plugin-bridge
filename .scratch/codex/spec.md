@@ -1,0 +1,118 @@
+# Bridge Codex CLI plugins into opencode v2
+
+**Status:** ready-for-agent
+
+This spec covers only what Codex CLI adds or does differently. Everything else follows the bridge's own spec (`.scratch/bridge/spec.md`), whose rules hold for every harness.
+
+## Problem Statement
+
+I installed plugins with Codex CLI, and I also work in opencode. The bridge brings my Claude Code and Copilot CLI plugins there, but not those of Codex CLI. I would have to install them again with another harness, and switch them on and off in two places.
+
+## Solution
+
+The bridge reads Codex CLI's store as a third harness. A plugin I installed and enabled there is usable in opencode under `plugin:component`, with nothing more to set up. My switches and my trust in hooks, given in Codex CLI, keep counting. `list` shows what comes from Codex CLI, and why anything is skipped.
+
+## User Stories
+
+Every component
+
+1. As a Codex CLI user, I want the plugins I installed there to work in opencode, so that I don't install them twice.
+2. As a Codex CLI user, I want a plugin I disable there to be off in opencode within seconds, so that I have one switch.
+3. As a Codex CLI user, I want the version that Codex CLI itself uses, so that both behave the same.
+4. As a Codex CLI user, I want a plugin I removed to be gone even if files of it remain, so that nothing old keeps running.
+5. As a user of several harnesses, I want a plugin installed in more than one to load once, so that I don't see everything double.
+6. As a current user of the bridge, I want nothing to change for my Claude Code and Copilot CLI plugins, so that an update is safe.
+7. As an opencode user, I want an option that turns off everything from Codex CLI, so that I choose what the bridge adds.
+8. As an opencode user, I want to leave out one plugin of Codex CLI only, so that another harness's copy can load.
+9. As a security-conscious user, I want a repository's Codex config to be unable to turn a plugin on, so that opening it runs no third-party code.
+10. As a team member, I want a repository's Codex config to be able to turn a plugin off, so that a project can opt out.
+11. As an administrator, I want Codex CLI's managed settings to win, so that a blocked plugin stays blocked.
+12. As a security-conscious user, I want nothing else of my Codex config to be shown or logged, so that a token in it stays private.
+13. As a security-conscious user, I want the bridge never to open Codex CLI's sign-in, so that it can't leak.
+14. As a Codex CLI user, I want the bridge never to write to its store, so that it can't break Codex CLI.
+15. As a Codex CLI user with a broken config, I want nothing loaded from there and a reason, so that no switch is silently lost.
+
+Skills and commands
+
+16. As a Codex CLI user, I want a plugin's skills under the names I know from there, so that I find them.
+17. As a Codex CLI user, I want the commands that Codex CLI made into skills, so that I have in opencode what I have there.
+18. As a Codex CLI user, I want `list` to say why a command is missing, so that I don't think the bridge lost it.
+19. As a Codex CLI user, I want a skill I turned off there to be off here, so that I have one switch.
+20. As a Codex CLI user, I want `list` to name the agents and apps that aren't carried over, so that I know what is missing.
+
+MCP servers
+
+21. As a Codex CLI user, I want the MCP servers of my plugins to start in opencode as they do there, so that their tools are there without configuration.
+22. As a Codex CLI user, I want a server I turned off there to stay off, so that nothing starts against my will.
+23. As a Codex CLI user, I want a server that can't start in Codex CLI to be skipped with a reason, so that I don't look for a fault in the bridge.
+
+Hooks
+
+24. As a Codex CLI user, I want the hooks I trust there to run in opencode, so that a plugin's checks keep working.
+25. As a security-conscious user, I want a hook I haven't trusted to stay off, so that no unapproved code runs.
+26. As a security-conscious user, I want a changed plugin to lose its trust, so that an update can't bring a hook I never saw.
+27. As a Codex CLI user, I want `list` to say that a hook isn't trusted, so that I know to approve it in Codex CLI.
+28. As a plugin author, I want my hooks to get Codex CLI's tool names, fields and variables, so that they run unchanged.
+
+## Implementation Decisions
+
+Discovery
+
+- Codex CLI is a further harness, `codex`, beside `claude` and `copilot`: in the options, in `disable` (`codex:name`) and in `list`. Its reader is a module of its own with the interface of the other two, and discovery combines all three.
+- The store is `$CODEX_HOME`, or else `~/.codex`.
+- A plugin is on when the user's config has an entry for its key that isn't `enabled = false`. An entry without `enabled` counts as on. Without an entry it is off, even if its files are in the cache.
+- A plugin's files are in the cache, by marketplace, name and version. A version called `local` wins, then the highest one. Plugins of a local marketplace are copied there too, so Codex CLI has no live plugins.
+- A repository's `.codex/config.toml` can turn a plugin off, never on (ADR 0002). Codex CLI obeys that file only in a project the user trusts; here the off switch always counts, as for the other harnesses. The limit on the size of a repository's settings files holds.
+- Codex CLI's managed settings count, both the system-wide config and the requirements. They can turn off and restrict.
+- When a user's or managed config is broken, nothing is loaded from Codex CLI.
+- When several harnesses have a plugin, the order is Claude Code, Copilot CLI, Codex CLI. The reason in `list` names the harness whose copy is loaded.
+- The config is read with `smol-toml`, a new runtime dependency. Only the settings for plugins, marketplaces, skills and hooks are used. Nothing else of it is printed or logged, not even in a parser's error message (ADR 0008).
+
+Skills and commands
+
+- A skill's id uses the `name` in its frontmatter, as in Codex CLI, not the name of its folder.
+- Commands appear only as the skills Codex CLI converted them to, under its names: `plugin:source-command-list`. The bridge converts nothing itself. `list` names a command that Codex CLI left out. It does so for one that uses arguments, embedded shell or `@file`.
+- Skills the user turned off in the config are off.
+- Agents and apps aren't carried over, and `list` says so. That Codex CLI doesn't load a plugin's agents is to be confirmed end to end.
+
+MCP servers
+
+- A server is started as Codex CLI starts it. Codex CLI fills in path variables only for an Agent Plugins package. In another plugin's file they stay as text, so a server that holds one is skipped, with the reason in `list`.
+- The user's settings for a plugin's single servers count. A server limited to some of its tools is skipped, as for Copilot CLI, since opencode would offer them all.
+
+Hooks
+
+- A hook runs only when the user trusted it in Codex CLI and neither its declaration nor the plugin's files have changed since (ADR 0009). The files are checked again each time a hook runs, as Codex CLI does.
+- A hook the user turned off stays off, trusted or not.
+- An approval from an older Codex CLI has no hash of the files. It counts only when the baseline that Codex CLI keeps for it matches. Without a baseline the hook is untrusted: the bridge doesn't create one.
+- Trust counts only for a plugin loaded from Codex CLI. The hooks of Claude Code's or Copilot CLI's copy run without it.
+- Codex CLI skips `prompt` and `agent` hooks. So does the bridge, with the reason in `list`.
+- A hook that fails does what it does in Codex CLI (ADR 0007).
+
+## Testing Decisions
+
+- A good test checks what a user or the host sees: ids, reasons, prompts, tool calls. It doesn't check how files are read.
+- The three seams of the bridge's spec serve here too, and no new one is added:
+    - **Discovery on a fake home**, for the store, versions, switches, order, trust and what `list` says.
+    - **The real CLI through the end-to-end rig**, with Codex CLI pinned as a dev dependency beside the other two. Its own output is the reference for which plugins and skills there are, and for the hashes.
+    - **The plugin on a mock host**, for a store that changes while a hook is about to run.
+- Every behaviour of Codex CLI is pinned end to end first, then matched. Where its docs or its source disagree with the CLI, the CLI counts.
+- Tests never use the real `~/.codex`.
+- ADR 0002 gets a test for each component type: a repository that enables a plugin the user turned off.
+- Prior art: the discovery tests of Copilot CLI, and the end-to-end tests that compare names and hooks with the CLIs.
+
+## Out of Scope
+
+- Agents and apps of a Codex CLI plugin.
+- Converting commands that Codex CLI leaves out.
+- Approving hooks from opencode. The user does that in Codex CLI.
+- Installing, updating or configuring plugins of Codex CLI.
+- Codex in the IDE, in the ChatGPT app and in the cloud, session-only plugins, and policy delivered by MDM or a server.
+
+## Further Notes
+
+Tickets: skills and commands (01), MCP servers (02), hooks (03).
+
+Plugins from OpenAI's own marketplace are untested: its name is reserved, so it couldn't be added by hand, and it may need a sign-in. The README says so until the maintainer has signed in, installed one, and the store has been compared.
+
+Observed with Codex CLI 0.180.0 on Linux, on a throwaway home with superpowers, hookify and two test plugins. Facts marked "source" in the tickets were read in the code of that version and not seen in a session.
