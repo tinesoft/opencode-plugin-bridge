@@ -54,6 +54,7 @@ In `packages/opencode-plugin-bridge/src`:
 | `hooks/shell-lines.ts`   | What a line of shell runs, as Claude Code tells for its `if` rules      |
 | `hooks/tools.ts`         | Tool names and inputs, from opencode to each harness and back           |
 | `hooks/transcripts.ts`   | A session as the transcript file that hooks of Claude Code read         |
+| `limits.ts`              | Adds the agents to opencode, and holds them to their tool limits        |
 | `called.ts`              | Which tool a call means, whatever name the model gave it                |
 | `render.ts`              | Arguments and embedded shell                                            |
 | `events.ts`, `time.ts`   | Following opencode's events, and waiting no longer than Node can        |
