@@ -592,10 +592,14 @@ export default {
             },
         );
         this.server = child;
+        this.url = '';
+        this.password = '';
         await new Promise<void>((resolve, reject) => {
             let output = '';
             const read = (chunk: Buffer) => {
                 this.log += chunk;
+                // One that was stopped can still print.
+                if (this.server !== child) return;
                 if (this.url && this.password) return;
                 output += chunk;
                 this.url = /listening on (http\S+)/.exec(output)?.[1] ?? '';

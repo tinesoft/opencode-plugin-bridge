@@ -1,7 +1,8 @@
 import { homedir } from 'node:os';
 import { record } from '../files.ts';
+import { isRecord } from '../frontmatter.ts';
 import type { BridgedPlugin, HookDef, HookType } from '../types.ts';
-import type { Answer } from './answers.ts';
+import { noAnswer, type Answer } from './answers.ts';
 import { labelOf, ownerOf, runCommand, type Surroundings } from './command.ts';
 import { runHttp } from './http.ts';
 import { matchesRule, matchesSubject, type Subject } from './match.ts';
@@ -17,6 +18,8 @@ export interface Moment {
     subject?: Subject;
     /** The tool call it is about. */
     call?: TheirCall;
+    /** Counts every `if` as a match, for a call that can't be told in the harness's words. */
+    ignoresRules?: boolean;
     /** Types of hook that don't run this time. */
     without?: HookType[];
     /** Where it happens in opencode: the session, and the one that all of it belongs to. */
@@ -96,7 +99,7 @@ export class Engine {
         harness: BridgedPlugin['harness'],
         moment: Moment,
     ): { owner: BridgedPlugin; hook: HookDef }[] {
-        const { name, subject, call, without = [] } = moment;
+        const { name, subject, call, ignoresRules, without = [] } = moment;
         const places = { directory: this.projectDir, home: homedir() };
         return this.plugins()
             .filter((owner) => owner.harness === harness)
@@ -119,6 +122,7 @@ export class Engine {
                                 matchesSubject(format, matcher, seenAs)) &&
                             // Without a tool, such a hook never runs.
                             (harness !== 'claude' ||
+                                ignoresRules === true ||
                                 rule === undefined ||
                                 rule === '' ||
                                 (call !== undefined &&
@@ -165,18 +169,15 @@ export class Engine {
         next: (outcome: Outcome) => boolean = () => true,
     ): Promise<void> {
         for (const { owner, hook } of this.matching('copilot', moment())) {
-            // Its plugin was turned off while an earlier one ran.
-            if (
-                !this.plugins().some((item) => ownerOf(item) === ownerOf(owner))
-            )
-                continue;
+            // It was turned off while an earlier one ran.
+            if (!running(this.plugins()).has(ownerOf(owner))) continue;
             if (!next(await this.run(owner, hook, moment(), payload))) return;
         }
     }
 
-    /** Ends what plugins that are no longer on have running. */
+    /** Ends what plugins have running that are off now, or whose hooks are. */
     keepOnly(plugins: BridgedPlugin[]): void {
-        const kept = new Set(plugins.map(ownerOf));
+        const kept = running(plugins);
         for (const [owner, controller] of this.running)
             if (!kept.has(owner)) {
                 controller.abort();
@@ -190,7 +191,7 @@ export class Engine {
         this.processes.stop();
     }
 
-    /** Runs one hook. It never throws: a hook that can't run has a failure as its answer. */
+    /** Runs one hook. It never throws: when it can't run, its harness says what that means (ADR 0007). */
     async run(
         owner: BridgedPlugin,
         hook: HookDef,
@@ -202,6 +203,8 @@ export class Engine {
         this.running.set(id, controller);
         const run = this.runners[hook.type];
         const label = labelOf(hook);
+        const failed = (why: string) =>
+            noAnswer(hook, { label, key: owner.key }, why);
         // An `async` one may take as long as it likes.
         const isFree = hook.format === 'claude' && hook.handler.async === true;
         let answer: Answer;
@@ -217,32 +220,60 @@ export class Engine {
                       ...(isFree ? {} : { timeoutMs: timeoutOf(hook) * 1000 }),
                       moment,
                   })
-                : { failure: 'the bridge cannot run this type' };
+                : failed('the bridge cannot run this type');
         } catch (error) {
-            answer = {
-                failure: error instanceof Error ? error.message : String(error),
-            };
+            answer = controller.signal.aborted
+                ? {}
+                : failed(
+                      error instanceof Error ? error.message : String(error),
+                  );
         }
-        if (answer.failure !== undefined && !controller.signal.aborted)
+        // All of it is for the model, the user or the log, but for the input of a tool.
+        const { input, ...texts } = answer;
+        const clean = withoutSecrets(owner, texts);
+        if (clean.failure !== undefined && !controller.signal.aborted)
             this.warn(
-                `the ${hook.event} hook of ${owner.key} failed: ${withoutSecrets(owner, answer.failure)}`,
+                `the ${hook.event} hook of ${owner.key} failed: ${clean.failure}`,
             );
-        return { ...answer, hook, owner, label };
+        return {
+            ...clean,
+            ...(input === undefined ? {} : { input }),
+            hook,
+            owner,
+            label,
+        };
     }
 }
 
-/** A text without the plugin's sensitive values, which a hook can have printed. */
-export function withoutSecrets(
+/** The plugins that have hooks to run. */
+const running = (plugins: BridgedPlugin[]) =>
+    new Set(plugins.filter(({ hooks }) => hooks.length > 0).map(ownerOf));
+
+/** What a hook said without the plugin's sensitive values, in every text of it. */
+export function withoutSecrets<T>(
     { secrets }: Pick<BridgedPlugin, 'secrets'>,
-    text: string,
-): string {
+    said: T,
+): T {
     const values = Object.values(secrets)
         .map(String)
         .filter(Boolean)
         // A longer one first: it can hold another.
         .sort((a, b) => b.length - a.length);
-    return values.reduce(
-        (result, value) => result.replaceAll(value, '***'),
-        text,
-    );
+    const clean = (value: unknown): unknown => {
+        if (typeof value === 'string')
+            return values.reduce(
+                (text, secret) => text.replaceAll(secret, '***'),
+                value,
+            );
+        if (Array.isArray(value)) return value.map(clean);
+        return isRecord(value)
+            ? Object.fromEntries(
+                  Object.entries(value).map(([key, item]) => [
+                      String(clean(key)),
+                      clean(item),
+                  ]),
+              )
+            : value;
+    };
+    return (values.length ? clean(said) : said) as T;
 }

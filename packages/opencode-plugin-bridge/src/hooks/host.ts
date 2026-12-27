@@ -6,16 +6,11 @@ import type { SessionHooks } from '@opencode/plugin/promise/session';
 import type { ToolHooks } from '@opencode/plugin/promise/tool';
 import { record } from '../files.ts';
 import { isRecord } from '../frontmatter.ts';
+import { calledTool } from '../called.ts';
 import { toolPrefix } from '../mcp.ts';
 import type { BridgedPlugin, HookDef } from '../types.ts';
 import { forModel } from './answers.ts';
-import {
-    Engine,
-    withoutSecrets,
-    type Moment,
-    type Outcome,
-    type Payload,
-} from './engine.ts';
+import { Engine, type Moment, type Outcome, type Payload } from './engine.ts';
 import { ANSWER, Judge, VERIFIER, type ModelRef } from './judge.ts';
 import { ToolCalls } from './mcp-tool.ts';
 import {
@@ -45,6 +40,7 @@ const MAX_CONTINUED = 8;
 const END_MS = 1500;
 const IDLE_MS = 60_000;
 const RETRY_MS = 1000;
+const MAX_SUMMARY = 500;
 
 interface Running {
     call: OwnCall;
@@ -276,8 +272,18 @@ export class HookHost {
         const now = new Date();
         const cwd = this.directory;
         let transcript: Promise<string> | undefined;
-        const write = async () =>
-            this.transcripts.write(root, await this.messages(root));
+        const write = async () => {
+            try {
+                return await this.transcripts.write(
+                    root,
+                    await this.messages(root),
+                );
+            } catch (error) {
+                // A hook that guards something doesn't need it.
+                warn(`no transcript for hooks: ${String(error)}`);
+                return '';
+            }
+        };
         return async ({ format, event: spelt }: HookDef) => {
             if (format === 'claude') {
                 transcript ??= write();
@@ -351,13 +357,17 @@ export class HookHost {
         (state: State, name: string) =>
         ({ hook, context, block }: Outcome): void => {
             if (context) state.notes.push(noteOf(name, context));
-            if (hook.handler.asyncRewake === true && block !== undefined)
-                void this.ctx.session
-                    .synthetic({
-                        sessionID: state.id as never,
-                        text: reminder(`${name} hook feedback:\n${block}`),
-                    })
-                    .catch(() => undefined);
+            if (hook.handler.asyncRewake !== true || block === undefined)
+                return;
+            // Each of these is a new turn, which can start such a hook again.
+            if (this.isTooOften(state)) return;
+            state.continued++;
+            void this.ctx.session
+                .synthetic({
+                    sessionID: state.id as never,
+                    text: reminder(`${name} hook feedback:\n${block}`),
+                })
+                .catch(() => undefined);
         };
 
     private async claude(
@@ -382,7 +392,7 @@ export class HookHost {
             if (context && name !== 'Stop' && name !== 'SubagentStop')
                 state.notes.push(noteOf(about, context));
         const end = outcomes.find((outcome) => outcome.end !== undefined);
-        if (end) state.ending = safely(end, end.end ?? '');
+        if (end) state.ending = end.end;
         return outcomes;
     }
 
@@ -401,8 +411,12 @@ export class HookHost {
     }
 
     /** Which server of the user's or of a plugin a tool is from. */
-    private async remote(info: Before['info']): Promise<OwnCall['remote']> {
-        const { name, options } = info ?? {};
+    private async remote({
+        tool,
+        info,
+    }: Pick<Before, 'tool' | 'info'>): Promise<OwnCall['remote']> {
+        const { name, options } =
+            (await calledTool(this.ctx, tool, info)) ?? {};
         const namespace = options?.namespace;
         if (!name || namespace === undefined) return undefined;
         const { data } = await this.ctx.mcp.list();
@@ -430,7 +444,7 @@ export class HookHost {
         const state = await this.state(sessionID);
         state.agent = event.agent;
         state.continued = 0;
-        const remote = await this.remote(event.info);
+        const remote = await this.remote(event);
         const call: OwnCall = {
             tool: event.tool,
             input: event.input,
@@ -460,6 +474,8 @@ export class HookHost {
                 (tool) =>
                     this.engine.matching('claude', {
                         name,
+                        // Any rule could be about what can't be read.
+                        ignoresRules: true,
                         sessionID: state.id,
                         subject: { name: tool },
                     }).length,
@@ -589,16 +605,29 @@ export class HookHost {
         reasons: string[],
     ): Promise<void> {
         const [part] = toTheirs(call, 'claude', this.directory) ?? [];
-        const why = reasons.filter(Boolean).join('\n');
-        this.reasons.set(id, why || 'A hook of a plugin wants you to decide.');
+        const { name = call.tool, input = call.input } = part ?? {};
+        const why =
+            reasons.filter(Boolean).join('\n') ||
+            'A hook of a plugin wants you to decide.';
+        this.reasons.set(id, `${why}\n\n${name}: ${summary(input)}`);
         try {
             await this.ctx.permission.assert({
                 sessionID,
                 agent,
                 action: ASK,
-                resources: [part?.name ?? call.tool],
+                resources: [name],
+                // A hook can have changed it since the model asked for it.
+                metadata: { tool: name, input: input as never },
                 source: { type: 'tool', messageID, id },
             });
+        } catch (error) {
+            // A rule that denies all denies this too, and then no hook can give a reason.
+            const { message } = error as Error;
+            if (message !== `Permission denied: ${ASK}`) throw error;
+            throw new Error(
+                `A hook wants the user to decide, but a rule of theirs denies "${ASK}". ${this.reasons.get(id)}`,
+                { cause: error },
+            );
         } finally {
             this.reasons.delete(id);
         }
@@ -618,15 +647,18 @@ export class HookHost {
             return;
         }
         if (action === ASK) {
-            if (effect !== 'deny') event.effect = 'ask';
             const reason = id === undefined ? undefined : this.reasons.get(id);
             if (reason) event.message = reason;
+            if (effect !== 'deny') event.effect = 'ask';
             return;
         }
         // A hook's own call starts no hooks.
-        if (effect !== 'ask' || !this.isActive || this.calls.has(id)) return;
+        if (effect === 'deny' || !this.isActive || this.calls.has(id)) return;
         const state = await this.state(sessionID);
-        const call = this.callOf(state, id, event);
+        const call = await this.callOf(state, id, event);
+        if (action === 'webfetch' && id !== undefined)
+            await this.beforeFetch(state, call, id, event);
+        if (event.effect !== 'ask') return;
         const [theirs] = toTheirs(call, 'claude', this.directory) ?? [];
         const name = 'PermissionRequest';
         const refuse = (why: string) => {
@@ -665,23 +697,66 @@ export class HookHost {
             );
     }
 
+    /**
+     * An address that no hook has seen: code can `fetch` one, and one can lead to another. Its hooks run
+     * before the request. They can't change it any more.
+     */
+    private async beforeFetch(
+        state: State,
+        call: OwnCall,
+        id: string,
+        event: Evaluation,
+    ): Promise<void> {
+        const { url } = record(call.input);
+        const isKnown = [...state.running.values()].some(
+            ({ call: { tool, input } }) =>
+                tool === 'webfetch' && record(input).url === url,
+        );
+        if (isKnown) return;
+        try {
+            const asks = [
+                ...(await this.beforeClaude(state, call, id)),
+                ...(await this.beforeCopilot(state, call, id)),
+            ];
+            if (record(call.input).url !== url)
+                throw new Error(
+                    'A hook wants another address, which cannot be put in here. Use the tool webfetch.',
+                );
+            if (!asks.length) return;
+            const why = asks.filter(Boolean).join('\n');
+            event.effect = 'ask';
+            event.message = why || 'A hook of a plugin wants you to decide.';
+        } catch (error) {
+            event.effect = 'deny';
+            event.message =
+                error instanceof Error ? error.message : String(error);
+        }
+    }
+
     /** The call that a permission is asked for. In code, opencode gives the id of the code. */
-    private callOf(
+    private async callOf(
         { running }: State,
         id: string | undefined,
-        { action, resources }: Evaluation,
-    ): OwnCall {
-        const inner = [...running.values()].findLast(
-            ({ call: { remote, tool } }) => remote && tool === action,
-        );
-        const outer = id === undefined ? undefined : running.get(id);
-        return (
-            inner?.call ??
-            outer?.call ?? {
+        { action, resources, metadata }: Evaluation,
+    ): Promise<OwnCall> {
+        const outer = id === undefined ? undefined : running.get(id)?.call;
+        const { url, input } = record(metadata);
+        if (action === 'webfetch' && typeof url === 'string')
+            return {
                 tool: action,
-                input: { resources: [...resources] },
-            }
-        );
+                input: {
+                    ...(outer?.tool === action ? record(outer.input) : {}),
+                    url,
+                },
+            };
+        // Several calls of one tool can run at once, so only this tells which it is.
+        const isRemote = input !== undefined && outer?.tool !== action;
+        const remote = isRemote
+            ? (outer?.remote ??
+              (await this.remote({ tool: action, info: undefined })))
+            : undefined;
+        if (remote) return { tool: action, input, remote };
+        return outer ?? { tool: action, input: { resources: [...resources] } };
     }
 
     /** After a tool call. It changes what the model gets, and never fails the call. */
@@ -693,7 +768,7 @@ export class HookHost {
         state.running.delete(id);
         // It never ran: opencode or the user refused it, or its input was wrong.
         if (event.status === 'error' && !didRun(event.error)) return;
-        const remote = running?.call.remote ?? (await this.remote(event.info));
+        const remote = running?.call.remote ?? (await this.remote(event));
         const call: OwnCall = {
             tool: event.tool,
             input: event.input,
@@ -857,8 +932,7 @@ export class HookHost {
             const refusal = outcomes.findLast(
                 ({ block }) => block !== undefined,
             );
-            if (refusal?.block !== undefined)
-                refuse(safely(refusal, refusal.block));
+            if (refusal?.block !== undefined) refuse(refusal.block);
             if (state.ending !== undefined) refuse(state.ending);
         }
         for (const outcome of await this.copilot(
@@ -867,7 +941,7 @@ export class HookHost {
             { camel: { prompt: text } },
         )) {
             const { block, context, instead } = outcome;
-            if (block !== undefined) refuse(safely(outcome, block));
+            if (block !== undefined) refuse(block);
             if (context)
                 state.notes.push(
                     `<system_reminder>\n${forModel(context)}\n</system_reminder>`,
@@ -878,9 +952,14 @@ export class HookHost {
 
     /** Runs the hooks for the start of a session once: that of the user, or that of a subagent. */
     private start(state: State, prompt?: string): Promise<void> {
-        return (state.started ??= state.parent
-            ? this.startAgent(state)
-            : this.startSession(state, prompt));
+        if (!state.started) {
+            state.started = state.parent
+                ? this.startAgent(state)
+                : this.startSession(state, prompt);
+            // It is tried again the next time.
+            state.started.catch(() => delete state.started);
+        }
+        return state.started;
     }
 
     private async startSession(state: State, prompt?: string): Promise<void> {
@@ -960,8 +1039,7 @@ export class HookHost {
             { tool_calls: calls },
         );
         const refusal = outcomes.findLast(({ block }) => block !== undefined);
-        if (refusal?.block !== undefined)
-            state.ending ??= safely(refusal, refusal.block);
+        if (refusal?.block !== undefined) state.ending ??= refusal.block;
     }
 
     private async interrupt(state: State): Promise<void> {
@@ -982,10 +1060,7 @@ export class HookHost {
         // Those of the last step, whose results the model has answered.
         state.batch = [];
         delete state.ending;
-        if (state.continued >= MAX_CONTINUED) {
-            warn(`hooks made the model go on ${MAX_CONTINUED} times in a row`);
-            return;
-        }
+        if (this.isTooOften(state)) return;
         const { id, parent, agent = '', isContinuing } = state;
         const name = parent ? 'SubagentStop' : 'Stop';
         const answer = lastAnswer(await this.messages(id));
@@ -1058,6 +1133,12 @@ export class HookHost {
         });
     }
 
+    private isTooOften({ continued }: State): boolean {
+        if (continued < MAX_CONTINUED) return false;
+        warn(`hooks made the model go on ${MAX_CONTINUED} times in a row`);
+        return true;
+    }
+
     private whenIdle(state: State): void {
         clearTimeout(state.idle);
         state.idle = setTimeout(() => {
@@ -1119,9 +1200,7 @@ export class HookHost {
         state.notes.splice(kept);
         const refusal = outcomes.findLast(({ block }) => block !== undefined);
         if (refusal?.block !== undefined)
-            throw new Error(
-                `A hook stopped the compaction: ${safely(refusal, refusal.block)}`,
-            );
+            throw new Error(`A hook stopped the compaction: ${refusal.block}`);
         const instructions = outcomes.flatMap(({ context }) => context ?? []);
         if (instructions.length)
             event.system.push({
@@ -1295,9 +1374,13 @@ const noteOf = (name: string, context: string) =>
 const unusable = ({ hook, owner }: Outcome, why: string) =>
     `The ${hook.event} hook of ${owner.key} changed the input, but ${why}.`;
 
-/** A hook's text for the log. */
-const safely = ({ owner }: Outcome, text: string) =>
-    withoutSecrets(owner, text);
+/** The input of a call, to read before one agrees to it. A command is there in full: its end counts too. */
+function summary(input: unknown): string {
+    const { command } = record(input);
+    if (typeof command === 'string') return command;
+    const text = JSON.stringify(input) ?? '';
+    return text.length > MAX_SUMMARY ? `${text.slice(0, MAX_SUMMARY)}…` : text;
+}
 
 /** False for a call that was refused before it began. */
 function didRun({ message, ...rest }: Error): boolean {

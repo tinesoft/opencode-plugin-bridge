@@ -217,7 +217,7 @@ export class Judge {
                     sessionID: id,
                     text: [
                         `The check:\n${fillPrompt(String(hook.handler.prompt), input)}`,
-                        ...(typeof transcript === 'string'
+                        ...(typeof transcript === 'string' && transcript
                             ? [`The transcript of the session: ${transcript}`]
                             : []),
                     ].join('\n\n'),

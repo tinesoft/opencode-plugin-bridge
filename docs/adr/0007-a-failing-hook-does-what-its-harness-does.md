@@ -4,6 +4,8 @@ A hook that runs before a tool call can fail to start, crash or time out. Its an
 
 The bridge does what the hook's own harness does in that case, per harness and per kind of failure. Each case is observed in the real CLI and pinned in `e2e/` first. A plugin's author tested the hook against that behaviour, and the user already lives with it.
 
+An error of the bridge itself around a hook counts as such a failure. So a hook with `onFailure: "block"` still blocks, and a Copilot CLI hook still denies.
+
 We considered always blocking. One broken hook would then stop every tool call it matches, in opencode only. We also considered never blocking. A check that its harness enforces even when it fails would then stop guarding here, without telling anyone.
 
 ## Consequences

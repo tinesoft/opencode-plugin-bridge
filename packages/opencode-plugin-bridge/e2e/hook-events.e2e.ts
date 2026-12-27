@@ -691,7 +691,7 @@ describe('hooks and the rules of the user', () => {
             const id = await rig.newSession(agent);
             const turn = rig.goOn(id, shell(command), 'done');
             const request = await asked(id);
-            expect(request.message).toBe('SURE?');
+            expect(request.message).toBe(`SURE?\n\nBash: ${command}`);
             // The next time it is asked again.
             await reply(id, request, { decision: 'always' });
             expect((await turn).results.join()).toMatch(/RAN|git version/);

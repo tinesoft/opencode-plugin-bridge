@@ -109,13 +109,16 @@ Hooks
 - All hook types are carried over: `command`, `http`, `prompt`, `agent` and `mcp_tool`. The portable hooks of Agent Plugins 1.1 (ticket 04) and hooks in frontmatter (ticket 05) come later.
 - A Claude Code plugin with a malformed hook on `PreToolUse` or `PermissionRequest` is dropped by Claude Code. The bridge carries over nothing of it, with the reason in `list`. On other events only that hook is left out. In Copilot CLI one malformed entry rejects all hooks of the plugin, and the rest of it stays.
 - The plugin's hooks run after the agents' own checks (ADR 0006), and only ever refuse, ask or change the input. opencode judges the changed input again, by the user's rules and the agent's limits.
-- A hook's `ask` asks the user through `ctx.permission.assert`, with a permission of the bridge's own (`opencode-plugin-bridge:hook`). No rule can answer it, so an `always` doesn't last. Claude Code's `defer` counts as `ask`.
-- Claude Code's hooks see a `patch` of opencode as one `Edit` or `Write` per file. A patch that can't be read is refused when a hook checks `Edit` or `Write`.
+- A hook's `ask` asks the user through `ctx.permission.assert`, with a permission of the bridge's own (`opencode-plugin-bridge:hook`). No rule can answer it, so an `always` doesn't last. The request holds the final input, in its message and its metadata. A user's rule that denies everything denies this too, and the model gets the hook's reason. Claude Code's `defer` counts as `ask`.
+- Claude Code's hooks see a `patch` of opencode as one `Edit` or `Write` per file. A patch that can't be read is refused when a hook checks `Edit` or `Write`, whatever its `if` rule.
 - A prompt that a hook blocks fails in opencode with a bare server error. The reason is in opencode's log.
 - `disableAllHooks` in any settings file turns hooks off, and a repository's `false` doesn't turn them on. Of Claude Code's managed settings, `allowManagedHooksOnly` counts too.
 - A script of a Copilot CLI hook that isn't executable starts through its first line. Copilot CLI makes it executable, but the store is never written.
 - Hooks run in a process group of their own, which ends with its plugin, with opencode, or at the hook's timeout.
-- `list` names the events of a plugin's hooks, not what they run. A failure in the log has no sensitive value in it.
+- `list` names the events of a plugin's hooks, not what they run. No sensitive value of the plugin is in the log, nor in what a hook tells the model or the user. An input that a hook changed keeps them: the call may need them.
+- An `if` rule is never weaker than in Claude Code: a command that the bridge can't take apart counts as a match. `pnpm compare` checks this against the real CLI.
+- Hooks see an MCP tool under its harness's name however the model calls it, and paths with `~` as opencode expands them.
+- `WebFetch` hooks also run for `fetch` inside `execute`, and for each redirect, from `permission.evaluate`, before the request goes out. There they can refuse or ask, but not change the address, and no hook runs afterwards.
 - `allowedHttpHookUrls` and `httpHookAllowedEnvVars` count for `http` hooks. Claude Code joins the lists of all settings files; here a repository's list only takes away.
 - An `http` hook goes to the addresses its harness allows, checked for the one it connects to. In Claude Code that leaves out link-local, cloud metadata and reserved ones, in Copilot CLI also private and local ones. A redirect isn't followed.
 - An `mcp_tool` hook calls the tool under the user's rules, not under the limits of the agent it checks: a check that those stop wouldn't guard. An `ask` rule for that tool asks the user, where Claude Code asks nothing.
@@ -123,7 +126,7 @@ Hooks
 - An objection of a Claude Code `prompt` hook ends the turn, as there, and the reason is in the log. With `continueOnBlock` the model gets it and goes on. On `Stop` the model goes on, unless the hook's model says that the condition can never be met.
 - An `agent` hook runs in a session of its own, which is removed afterwards. The user's rules hold there, an `ask` is refused since nobody sees it, and it can't edit, start agents or ask. Hooks of other types run on its tool calls, `agent` hooks don't.
 - What a `prompt` hook's model answers counts only when it is nothing but the verdict, since it can quote what it was given.
-- When hooks have made the model go on 8 times in a row, it stops, for both harnesses. A tool call starts the count again.
+- When hooks have made the model go on 8 times in a row, it stops, for both harnesses. A tool call starts the count again. What an `asyncRewake` hook sends counts too.
 - Copilot CLI's `prompt` hook on the start of a session isn't carried over: it would start work in every new session.
 - A `prompt` or `agent` hook uses the model it names if exactly one of the user's own providers has it, else the session's. It never picks one of opencode's free models by itself.
 - MIT-licensed code of other bridges may be reused, with attribution.

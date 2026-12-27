@@ -200,6 +200,17 @@ export function claudeReply(
         : failed('its answer is not JSON');
 }
 
+/** What a hook that couldn't be asked at all means to its harness. */
+export function noAnswer(hook: HookDef, about: About, error: string): Answer {
+    if (hook.format !== 'claude') return copilotAnswer(hook, about, { error });
+    // Claude Code has no `onFailure` for those that a model decides.
+    if (hook.type === 'prompt' || hook.type === 'agent')
+        return { failure: error };
+    return hook.type === 'command'
+        ? claudeAnswer(hook, about, { error })
+        : claudeReply(hook, about, { error });
+}
+
 /** What a hook of Copilot CLI wants, given how it ended or what its server sent (ADR 0007). */
 export function copilotAnswer(
     { moment, format }: HookDef,

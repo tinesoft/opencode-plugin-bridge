@@ -25,6 +25,7 @@ export function readPatch(text: string): PatchPart[] | undefined {
         lines.pop()?.trim() !== '*** End Patch'
     )
         return undefined;
+    if (/^\*\*\* Environment ID: /.test(lines[0] ?? '')) lines.shift();
     const parts: PatchPart[] = [];
     let kind = '';
     let file = '';

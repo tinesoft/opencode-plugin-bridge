@@ -3,7 +3,7 @@ import { rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Plugin } from '@opencode/plugin';
-import { record } from '../files.ts';
+import { isDirectory, record } from '../files.ts';
 import { toolPrefix } from '../mcp.ts';
 import { textIn, toTheirs } from './tools.ts';
 
@@ -101,8 +101,10 @@ export class Transcripts {
 
     /** Writes a session down as it is now, and returns the file. */
     async write(sessionID: string, messages: Messages): Promise<string> {
-        // `mkdtemp` makes a folder that is closed to others.
-        this.folder ??= mkdtempSync(path.join(tmpdir(), 'opencode-bridge-'));
+        // Whoever cleans up the temporary files can have taken it away.
+        if (!this.folder || !isDirectory(this.folder))
+            // `mkdtemp` makes a folder that is closed to others.
+            this.folder = mkdtempSync(path.join(tmpdir(), 'opencode-bridge-'));
         const file = path.join(this.folder, `${toolPrefix(sessionID)}.jsonl`);
         const lines = toLines(messages, { sessionID, cwd: this.cwd });
         // Another hook may be reading it.

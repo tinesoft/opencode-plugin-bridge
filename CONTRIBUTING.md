@@ -42,6 +42,7 @@ In `packages/opencode-plugin-bridge/src`:
 | `hooks/judge.ts`         | The model that decides for `prompt` and `agent` hooks                   |
 | `hooks/match.ts`         | Which calls a matcher or an `if` rule of a hook covers                  |
 | `hooks/tools.ts`         | Tool names and inputs, from opencode to each harness and back           |
+| `called.ts`              | Which tool a call means, whatever name the model gave it                |
 | `render.ts`              | Arguments and embedded shell                                            |
 | `files.ts`               | Safe reads: a store or a repository's file can be missing or hostile    |
 | `index.ts`, `cli.ts`     | The opencode plugin, and the `list` command. Both use only `discover()` |

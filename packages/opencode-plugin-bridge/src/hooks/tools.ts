@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { record } from '../files.ts';
@@ -43,9 +44,18 @@ export const agentName = (id: string): string =>
 const ownAgent = (name: unknown) =>
     Object.entries(AGENTS).find(([, theirs]) => theirs === name)?.[0] ?? name;
 
+/** opencode takes `~` as the home folder, and no other short form. */
+const expanded = (file: string) => file.replace(/^~(?=\/|$)/, () => homedir());
+const inHome = (field: string) => (input: Fields) =>
+    typeof input[field] === 'string'
+        ? { ...input, [field]: expanded(input[field]) }
+        : input;
 const absolute = (field: string) => (input: Fields, directory: string) =>
     typeof input[field] === 'string'
-        ? { ...input, [field]: path.resolve(directory, input[field]) }
+        ? {
+              ...input,
+              [field]: path.resolve(directory, expanded(input[field])),
+          }
         : input;
 
 /** Case doesn't count in either harness's `grep` with `-i`, and opencode has the opposite switch. */
@@ -123,7 +133,8 @@ const COPILOT: Record<string, Tool> = {
     read: {
         name: 'view',
         fields: {},
-        to: ({ offset, limit, ...input }) => {
+        to: ({ offset, limit, ...rest }) => {
+            const input = inHome('path')(rest);
             if (offset === undefined && limit === undefined) return input;
             const start = Number(offset ?? 1);
             const end = limit === undefined ? -1 : start + Number(limit) - 1;
@@ -141,16 +152,21 @@ const COPILOT: Record<string, Tool> = {
             };
         },
     },
-    write: { name: 'create', fields: { content: 'file_text' } },
+    write: {
+        name: 'create',
+        fields: { content: 'file_text' },
+        to: inHome('path'),
+    },
     edit: {
         name: 'edit',
         fields: { oldString: 'old_str', newString: 'new_str' },
+        to: inHome('path'),
     },
-    glob: { name: 'glob', fields: { path: 'paths' } },
+    glob: { name: 'glob', fields: { path: 'paths' }, to: inHome('paths') },
     grep: {
         name: 'grep',
         fields: { path: 'paths', include: 'glob', limit: 'head_limit' },
-        to: grepTo,
+        to: (input) => grepTo(inHome('paths')(input)),
         from: grepFrom,
     },
     webfetch: { name: 'web_fetch', fields: {} },
@@ -207,7 +223,7 @@ export function toTheirs(
     if (remote) return [{ name: remoteName(format, remote), input }];
     if (tool === 'patch' && format === 'claude')
         return readPatch(String(record(input).patchText))?.map((part) => {
-            const file_path = path.resolve(directory, part.file);
+            const file_path = path.resolve(directory, expanded(part.file));
             return {
                 name: part.name,
                 input:
@@ -223,7 +239,10 @@ export function toTheirs(
     const known = tableOf(format, tool);
     const theirs: TheirCall =
         tool === 'patch'
-            ? { name: 'apply_patch', input: record(input).patchText }
+            ? {
+                  name: 'apply_patch',
+                  input: withHome(record(input).patchText),
+              }
             : known
               ? {
                     name: known.name,
@@ -242,6 +261,16 @@ export function toTheirs(
         },
     ];
 }
+
+/** A patch with the files in the home folder as opencode finds them. */
+const withHome = (patch: unknown) =>
+    typeof patch === 'string'
+        ? patch.replace(
+              /^(\s*\*\*\* (?:(?:Add|Update|Delete) File|Move to): )(.*)$/gm,
+              (_, header: string, file: string) =>
+                  header + expanded(file.trim()),
+          )
+        : patch;
 
 function tableOf(format: HookFormat, tool: string): Tool | undefined {
     const table = format === 'claude' ? CLAUDE : COPILOT;
@@ -347,7 +376,7 @@ function changedPatch(
         parts.some(({ fixed }) => fixed)
     )
         throw new Untranslatable('its change does not fit into the patch');
-    const same = path.resolve(directory, part.file) === file_path;
+    const same = path.resolve(directory, expanded(part.file)) === file_path;
     parts[index] = {
         ...part,
         file: same ? part.file : file_path,

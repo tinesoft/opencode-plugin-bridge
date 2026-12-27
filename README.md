@@ -175,7 +175,11 @@ Good to know:
   it is mostly refused. The reason is in opencode's log.
 - A hook that allows a call has no objection, and no more: your `ask` and `deny` rules still count, and so do
   an agent's limits, also for an input that the hook changed. When a hook wants you to be asked, you are,
-  whatever your rules allow.
+  whatever your rules allow. The request shows what would run, with the changes of the hook.
+- `WebFetch` hooks also see the address of a `fetch` in code that the model runs with `execute`, and of each
+  redirect. They can refuse it there, not change it, and no hook runs after it.
+- An `if` rule that can't be compared with a command, because the bridge can't take that apart, counts as a
+  match: the hook runs once too often rather than not at all.
 - When a hook refuses your prompt, opencode shows only a server error.
 - Claude Code's `prompt` and `agent` hooks ask a model, at your cost: the one they name if exactly one of your
   own providers has it, else the one of your session. An `agent` hook can look things up under your rules, but
@@ -219,6 +223,8 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
   They end when you disable the plugin, except for a program that detaches itself from its process group. Set
   `"hooks": false` to run none.
 - **A repository can only restrict hooks.** It can turn them off or narrow the addresses they may use.
+- **The name of a project folder can become shell** in a Copilot CLI hook whose command holds
+  `${CLAUDE_PROJECT_DIR}`, as in Copilot CLI itself: in a folder named `a$(cmd)`, it runs `cmd`.
 - **A hook that must hold is best a rule of yours.** Where its own tool lets a call through when a hook fails,
   so does the bridge.
 - **A repository can still influence a server that you enabled.** Claude Code starts its plugins' servers in

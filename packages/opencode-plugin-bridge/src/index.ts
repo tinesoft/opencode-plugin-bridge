@@ -4,12 +4,13 @@ import { setTimeout } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { Plugin } from '@opencode/plugin';
 import { isDenied, isToolDenied, NOTHING, withLimits } from './agents.ts';
+import { actionsOf } from './called.ts';
 import { discover } from './discover.ts';
 import { destination } from './files.ts';
 import { asString } from './frontmatter.ts';
 import { ASK, HookHost } from './hooks/host.ts';
 import { VERIFIER, VERIFIER_LIMITS } from './hooks/judge.ts';
-import { toolPrefix, withoutTaken } from './mcp.ts';
+import { withoutTaken } from './mcp.ts';
 import { readOptions } from './options.ts';
 import { isDynamic, render, runShell, type Shell } from './render.ts';
 import type {
@@ -25,11 +26,6 @@ type Context = Plugin.Context;
 type SkillInfo = Parameters<
     Parameters<Parameters<Context['skill']['transform']>[0]>[0]['add']
 >[0];
-
-type ToolInfo = Pick<
-    Awaited<ReturnType<Context['tool']['list']>>[number],
-    'name' | 'options'
->;
 
 const POLL_MS = 1000;
 
@@ -353,28 +349,6 @@ async function limitAgents(
         }
     })();
     return { limit, follow, stop: () => stopping.abort() };
-}
-
-/**
- * What the rules can call a tool. The model can call it `opencode.session.create`, for which opencode
- * gives no information. A tool in a namespace can share its permission with others, such as `edit`.
- */
-async function actionsOf(
-    ctx: Context,
-    called: string,
-    info: ToolInfo | undefined,
-): Promise<string[]> {
-    const dotted = ({ name, options }: ToolInfo) =>
-        [options?.namespace, name].filter(Boolean).join('.');
-    const tool =
-        info ??
-        (await ctx.tool.list()).find(
-            (item) => item.id === toolPrefix(called) || dotted(item) === called,
-        );
-    if (!tool) return [toolPrefix(called)];
-    const id = toolPrefix(dotted(tool));
-    const { namespace, permission = id } = tool.options ?? {};
-    return namespace ? [permission, id] : [permission];
 }
 
 /** Where files really are, as opencode names those of the project. A link can lead out of a folder. */
