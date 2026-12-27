@@ -401,21 +401,12 @@ function finish(
     { hooks, skippedHooks, issues, unusable }: DeclaredHooks,
     base = '.',
 ): Loaded {
-    const parts: [name: string, field: string, ...files: string[]][] = [
-        [
-            'LSP servers',
-            'lspServers',
-            '.lsp.json',
-            'lsp.json',
-            '.github/lsp.json',
-        ],
-        ['output styles', 'outputStyles', 'output-styles'],
-        ['executables', 'bin', 'bin'],
-    ];
     return {
         name: target.name,
         skills: [...target.skills.values()],
+        skippedSkills: [],
         commands: [...target.commands.values()],
+        skippedCommands: [],
         agents: [...target.agents.values()].filter(
             (agent) => typeof agent !== 'string',
         ),
@@ -431,17 +422,7 @@ function finish(
             })),
         ],
         notCarriedOver: [
-            ...parts
-                .filter(
-                    ([, field, ...files]) =>
-                        manifest?.[field] !== undefined ||
-                        files.some(
-                            (file) =>
-                                existsSync(path.join(target.root, file)) ||
-                                existsSync(path.join(target.root, base, file)),
-                        ),
-                )
-                .map(([name]) => name),
+            ...otherParts(target.root, manifest, base),
             ...(base !== '.' &&
             isPortable(
                 readHooksFile(path.join(target.root, 'hooks.json'), true),
@@ -453,6 +434,36 @@ function finish(
         declared,
         ...(unusable ? { unusable } : {}),
     };
+}
+
+/** The parts of a plugin that the bridge carries over from no harness. */
+export function otherParts(
+    root: string,
+    manifest: Record<string, unknown> | undefined,
+    base = '.',
+): string[] {
+    const parts: [name: string, field: string, ...files: string[]][] = [
+        [
+            'LSP servers',
+            'lspServers',
+            '.lsp.json',
+            'lsp.json',
+            '.github/lsp.json',
+        ],
+        ['output styles', 'outputStyles', 'output-styles'],
+        ['executables', 'bin', 'bin'],
+    ];
+    return parts
+        .filter(
+            ([, field, ...files]) =>
+                manifest?.[field] !== undefined ||
+                files.some(
+                    (file) =>
+                        existsSync(path.join(root, file)) ||
+                        existsSync(path.join(root, base, file)),
+                ),
+        )
+        .map(([name]) => name);
 }
 
 /** The servers of an MCP file in its usual place. Undefined when there is no such file. */

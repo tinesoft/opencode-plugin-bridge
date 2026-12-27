@@ -7,7 +7,7 @@ Thank you for your interest in contributing!
 ## Development setup
 
 The project uses a **devcontainer** for a consistent environment, with Node 24, pnpm and the opencode,
-Claude Code and Copilot CLIs.
+Claude Code, Copilot and Codex CLIs.
 
 1. Clone the repository:
     ```sh
@@ -29,39 +29,42 @@ Worktrees that Claude Code creates get this from the `WorktreeCreate` hook in `.
 
 In `packages/opencode-plugin-bridge/src`:
 
-| Path                     | What                                                                    |
-| ------------------------ | ----------------------------------------------------------------------- |
-| `discover.ts`            | The one entry to discovery: every plugin to bridge, and why others not  |
-| `claude.ts`,`copilot.ts` | Find installed, enabled plugins in each harness's store                 |
-| `components.ts`          | Read a plugin's components, by each harness's rules                     |
-| `mcp.ts`, `policy.ts`    | Make MCP servers ready to start; Claude Code's allow and deny lists     |
-| `agents.ts`              | An agent's fields, and its tool limits as rules of opencode             |
-| `hooks/answers.ts`       | What a hook's output means, by each harness's rules, also when it fails |
-| `hooks/command.ts`       | Runs a `command` hook, with the variables of its harness                |
-| `hooks/declare.ts`       | The hooks a plugin declares, and what each CLI makes of a malformed one |
-| `hooks/engine.ts`        | Which hooks run at a moment, in what order, and what they answer        |
-| `hooks/hidden.ts`        | The bridge's own agents that work for hooks, and who may use them       |
-| `hooks/http.ts`          | Sends an `http` hook, to addresses that it may reach only               |
-| `hooks/judge.ts`         | Has a model decide for `prompt` and `agent` hooks                       |
-| `hooks/match.ts`         | Which calls a matcher or an `if` rule of a hook covers                  |
-| `hooks/mcp-tool.ts`      | Calls the tool of an `mcp_tool` hook, under the user's rules            |
-| `hooks/models.ts`        | The model for a `prompt` or `agent` hook: one that the user chose       |
-| `hooks/moments.ts`       | The moments of opencode at which hooks run, and what an answer does     |
-| `hooks/patch.ts`         | opencode's patches as the edits of Claude Code, and back                |
-| `hooks/payload.ts`       | The input of a hook, in the spelling of its event                       |
-| `hooks/processes.ts`     | Starts the commands of hooks, and ends all that they started            |
-| `hooks/settings.ts`      | What a harness's settings turn off or limit for hooks                   |
-| `hooks/shell-lines.ts`   | What a line of shell runs, as Claude Code tells for its `if` rules      |
-| `hooks/tools.ts`         | Tool names and inputs, from opencode to each harness and back           |
-| `hooks/transcripts.ts`   | A session as the transcript file that hooks of Claude Code read         |
-| `limits.ts`              | Adds the agents to opencode, and holds them to their tool limits        |
-| `called.ts`              | Which tool a call means, whatever name the model gave it                |
-| `render.ts`              | Arguments and embedded shell                                            |
-| `events.ts`, `time.ts`   | Following opencode's events, and waiting no longer than Node can        |
-| `files.ts`               | Safe reads: a store or a repository's file can be missing or hostile    |
-| `config.ts`              | Where opencode's config files are, and which list the bridge            |
-| `install.ts`             | The `install` command: has opencode add the bridge to a config          |
-| `index.ts`, `cli.ts`     | The opencode plugin, and the commands. Both discover by `discover()`    |
+| Path                                 | What                                                                           |
+| ------------------------------------ | ------------------------------------------------------------------------------ |
+| `discover.ts`                        | The one entry to discovery: every plugin to bridge, and why others not         |
+| `claude.ts`,`copilot.ts`, `codex.ts` | Find installed, enabled plugins in each harness's store                        |
+| `codex-config.ts`                    | The few settings the bridge uses of Codex CLI's config, which can hold secrets |
+| `codex-plugin.ts`                    | Read a plugin's components by Codex CLI's rules                                |
+| `codex-policy.ts`                    | Which marketplaces Codex CLI's managed requirements allow                      |
+| `components.ts`                      | Read a plugin's components, by Claude Code's and Copilot CLI's rules           |
+| `mcp.ts`, `policy.ts`                | Make MCP servers ready to start; Claude Code's allow and deny lists            |
+| `agents.ts`                          | An agent's fields, and its tool limits as rules of opencode                    |
+| `hooks/answers.ts`                   | What a hook's output means, by each harness's rules, also when it fails        |
+| `hooks/command.ts`                   | Runs a `command` hook, with the variables of its harness                       |
+| `hooks/declare.ts`                   | The hooks a plugin declares, and what each CLI makes of a malformed one        |
+| `hooks/engine.ts`                    | Which hooks run at a moment, in what order, and what they answer               |
+| `hooks/hidden.ts`                    | The bridge's own agents that work for hooks, and who may use them              |
+| `hooks/http.ts`                      | Sends an `http` hook, to addresses that it may reach only                      |
+| `hooks/judge.ts`                     | Has a model decide for `prompt` and `agent` hooks                              |
+| `hooks/match.ts`                     | Which calls a matcher or an `if` rule of a hook covers                         |
+| `hooks/mcp-tool.ts`                  | Calls the tool of an `mcp_tool` hook, under the user's rules                   |
+| `hooks/models.ts`                    | The model for a `prompt` or `agent` hook: one that the user chose              |
+| `hooks/moments.ts`                   | The moments of opencode at which hooks run, and what an answer does            |
+| `hooks/patch.ts`                     | opencode's patches as the edits of Claude Code, and back                       |
+| `hooks/payload.ts`                   | The input of a hook, in the spelling of its event                              |
+| `hooks/processes.ts`                 | Starts the commands of hooks, and ends all that they started                   |
+| `hooks/settings.ts`                  | What a harness's settings turn off or limit for hooks                          |
+| `hooks/shell-lines.ts`               | What a line of shell runs, as Claude Code tells for its `if` rules             |
+| `hooks/tools.ts`                     | Tool names and inputs, from opencode to each harness and back                  |
+| `hooks/transcripts.ts`               | A session as the transcript file that hooks of Claude Code read                |
+| `limits.ts`                          | Adds the agents to opencode, and holds them to their tool limits               |
+| `called.ts`                          | Which tool a call means, whatever name the model gave it                       |
+| `render.ts`                          | Arguments and embedded shell                                                   |
+| `events.ts`, `time.ts`               | Following opencode's events, and waiting no longer than Node can               |
+| `files.ts`                           | Safe reads: a store or a repository's file can be missing or hostile           |
+| `config.ts`                          | Where opencode's config files are, and which list the bridge                   |
+| `install.ts`                         | The `install` command: has opencode add the bridge to a config                 |
+| `index.ts`, `cli.ts`                 | The opencode plugin, and the commands. Both discover by `discover()`           |
 
 Elsewhere: decisions in `docs/adr`, the domain vocabulary in `GLOSSARY.md`, and release, packaging and
 history checks in `tools/scripts`.
@@ -163,7 +166,7 @@ bumps the patch.
 
 ```sh
 pnpm test          # unit tests, on a fake home
-pnpm e2e           # the real opencode, Claude Code and Copilot CLIs
+pnpm e2e           # the real opencode, Claude Code, Copilot and Codex CLIs
 pnpm compare       # server lists and `if` rules of hooks against the real Claude Code, about 220 sessions
 pnpm lint
 pnpm typecheck

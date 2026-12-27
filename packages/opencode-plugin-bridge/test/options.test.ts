@@ -10,3 +10,13 @@ it('accepts secrets by plugin key, and rejects any other shape', () => {
         );
     expect(() => readOptions({ mcp: 'false' })).toThrow(/option "mcp"/);
 });
+
+it('has a switch for each harness', () => {
+    expect(readOptions({})).toMatchObject({
+        claude: true,
+        copilot: true,
+        codex: true,
+    });
+    expect(readOptions({ codex: false }).codex).toBe(false);
+    expect(() => readOptions({ codex: 'no' })).toThrow(/option "codex"/);
+});

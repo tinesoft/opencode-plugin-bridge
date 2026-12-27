@@ -45,9 +45,12 @@ const MAX_SETTINGS = 1_000_000;
 export function readRepositorySettings(
     file: string,
 ): Record<string, unknown> | undefined {
-    return (stat(file)?.size ?? 0) > MAX_SETTINGS
-        ? undefined
-        : readObject(file);
+    return isOversized(file) ? undefined : readObject(file);
+}
+
+/** True for a settings file of a repository that is too large to go through. */
+export function isOversized(file: string): boolean {
+    return (stat(file)?.size ?? 0) > MAX_SETTINGS;
 }
 
 /** Merges what each folder of a project enables. An off switch in any of them counts. */

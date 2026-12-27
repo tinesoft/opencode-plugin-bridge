@@ -13,6 +13,7 @@ for (const name of [
     'CLAUDE_CONFIG_DIR',
     'CLAUDE_CODE_PLUGIN_CACHE_DIR',
     'COPILOT_HOME',
+    'CODEX_HOME',
 ])
     delete env[name];
 // npm is a .cmd on Windows, which only a shell can start. Every argument is a fixed word or quoted.
@@ -55,7 +56,11 @@ try {
     if (id !== 'opencode-plugin-bridge')
         throw new Error(`unexpected plugin id: ${id}`);
     const output = npm('exec', '--', 'opencode-plugin-bridge', 'list');
-    if (!output.includes('No Claude Code or Copilot CLI plugins found.'))
+    if (
+        !output.includes(
+            'No Claude Code, Copilot CLI or Codex CLI plugins found.',
+        )
+    )
         throw new Error(`unexpected list output: ${output}`);
     console.log(`smoke:npm: ${tarball} installs and runs`);
 } finally {

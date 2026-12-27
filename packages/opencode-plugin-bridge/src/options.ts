@@ -5,6 +5,8 @@ export interface Options {
     claude: boolean;
     /** Load Copilot CLI plugins. */
     copilot: boolean;
+    /** Load Codex CLI plugins. */
+    codex: boolean;
     skills: boolean;
     commands: boolean;
     agents: boolean;
@@ -14,7 +16,7 @@ export interface Options {
     hooks: boolean;
     /** Run the shell commands a skill or command embeds, when the user starts it. */
     shell: boolean;
-    /** Plugins to leave out: `name`, `name@marketplace`, or either after `claude:` or `copilot:`. */
+    /** Plugins to leave out: `name`, `name@marketplace`, or either after `claude:`, `copilot:` or `codex:`. */
     disable: string[];
     /** Sensitive `userConfig` values, by plugin key and name (docs/adr/0004). */
     userConfig: Record<string, Record<string, unknown>>;
@@ -23,6 +25,7 @@ export interface Options {
 export const DEFAULTS: Options = {
     claude: true,
     copilot: true,
+    codex: true,
     skills: true,
     commands: true,
     agents: true,
@@ -60,6 +63,7 @@ export function readOptions(value: unknown): Options {
         } else if (
             key === 'claude' ||
             key === 'copilot' ||
+            key === 'codex' ||
             key === 'skills' ||
             key === 'commands' ||
             key === 'agents' ||

@@ -54,7 +54,7 @@ jobs:
         run: pnpm nx run-many -t build && pnpm smoke:npm
         shell: bash
 
-      # Drives the real opencode, Claude Code and Copilot CLIs, signed in to nothing.
+      # Drives the real opencode, Claude Code, Copilot and Codex CLIs, signed in to nothing.
       - name: End-to-end tests
         if: runner.os != 'Windows'
         run: pnpm e2e

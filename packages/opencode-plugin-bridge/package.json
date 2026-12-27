@@ -1,13 +1,15 @@
 {
   "name": "opencode-plugin-bridge",
   "version": "0.0.0",
-  "description": "Use your installed Claude Code and Copilot CLI plugins in opencode: skills 🧠, commands ⚡, agents 🤖, MCP servers 🔌 and hooks 🪝, with nothing to install twice.",
+  "description": "Use your installed Claude Code, Copilot CLI and Codex CLI plugins in opencode: skills 🧠, commands ⚡, agents 🤖, MCP servers 🔌 and hooks 🪝, with nothing to install twice.",
   "keywords": [
     "opencode",
     "opencode-plugin",
     "claude-code",
     "copilot",
     "copilot-cli",
+    "codex",
+    "codex-cli",
     "skills",
     "agent-skills",
     "plugins"
@@ -47,12 +49,14 @@
   "dependencies": {
     "@clack/prompts": "^1.9.0",
     "jsonc-parser": "^3.3.1",
+    "smol-toml": "^1.9.1",
     "yaml": "^2.9.1",
     "yargs": "^18.2.1"
   },
   "devDependencies": {
     "@anthropic-ai/claude-code": "2.1.358",
     "@github/copilot": "1.0.129",
+    "@openai/codex": "0.180.0",
     "@opencode/cli": "2.6.7",
     "@opencode/plugin": "2.6.7",
     "@types/yargs": "^17.0.35"

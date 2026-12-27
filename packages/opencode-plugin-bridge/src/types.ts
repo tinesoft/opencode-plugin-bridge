@@ -1,5 +1,5 @@
 /** The tool a plugin was installed with. */
-export type Harness = 'claude' | 'copilot';
+export type Harness = 'claude' | 'copilot' | 'codex';
 
 export interface SkillDef {
     /** What opencode calls it: `<plugin>:<skill>`. */
@@ -13,6 +13,8 @@ export interface SkillDef {
     modelInvocable: boolean;
     /** False when only the model may start it (`user-invocable: false`). */
     userInvocable: boolean;
+    /** Set for one that Codex CLI made of a command. */
+    fromCommand?: boolean;
 }
 
 export interface CommandDef {
@@ -101,7 +103,7 @@ export interface HookDef {
     directory: string;
 }
 
-/** An MCP server, agent or hook the bridge found and left out, and why. */
+/** A part of a plugin the bridge found and left out, and why. */
 export interface SkippedComponent {
     id: string;
     reason: string;
@@ -112,7 +114,10 @@ export interface Components {
     /** The plugin's own name, which prefixes every component. */
     name: string;
     skills: SkillDef[];
+    skippedSkills: SkippedComponent[];
     commands: CommandDef[];
+    /** Those that Codex CLI made no skill of. */
+    skippedCommands: SkippedComponent[];
     agents: AgentDef[];
     skippedAgents: SkippedComponent[];
     hooks: HookDef[];
@@ -148,7 +153,7 @@ export interface BridgedPlugin extends Components {
     userConfig: Record<string, unknown>;
     /** The sensitive ones, as the user gave them to the bridge. Never print them. */
     secrets: Record<string, unknown>;
-    /** For its hooks. Copilot CLI has no such settings. */
+    /** For its hooks. Only Claude Code has such settings. */
     httpLimits?: HttpLimits;
     mcpServers: McpServerDef[];
     skippedServers: SkippedComponent[];

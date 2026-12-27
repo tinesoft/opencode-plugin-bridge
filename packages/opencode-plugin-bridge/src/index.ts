@@ -218,7 +218,10 @@ function toSkill(
         ...(skill.description ? { description: skill.description } : {}),
         ...(skill.modelInvocable ? {} : { autoinvoke: false }),
         path: skill.path as SkillInfo['path'],
-        content: substitute(skill.body, owner, projectDir, skill.path),
+        content:
+            owner.harness === 'codex'
+                ? skill.body
+                : substitute(skill.body, owner, projectDir, skill.path),
     };
 }
 
@@ -233,7 +236,8 @@ async function start(
 ): Promise<{ text: string; attach: boolean }> {
     const isSkill = 'modelInvocable' in item;
     const names = argumentNames(item.frontmatter.arguments);
-    if (isSkill && !isDynamic(item.body, names))
+    // Codex CLI hands over a skill as it is written, next to the prompt.
+    if (isSkill && (owner.harness === 'codex' || !isDynamic(item.body, names)))
         return {
             text: input.trim() || `Use the ${item.id} skill.`,
             attach: true,

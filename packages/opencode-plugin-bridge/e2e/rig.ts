@@ -15,10 +15,12 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 export const PACKAGE = path.resolve(fileURLToPath(import.meta.url), '../..');
+/** The CLIs of the harnesses. */
+type Cli = 'claude' | 'copilot' | 'codex';
 const BIN = path.join(PACKAGE, 'node_modules', '.bin');
 const isWindows = process.platform === 'win32';
 /** Windows can't start the launchers in `.bin` without a shell. */
-const binary = (name: 'claude' | 'copilot') =>
+const binary = (name: Cli) =>
     isWindows && name === 'claude'
         ? path.join(
               PACKAGE,
@@ -44,10 +46,19 @@ interface AcpMessage {
     params?: { update?: { availableCommands?: { name: string }[] } };
 }
 
+interface ResponseItem {
+    type: string;
+    role?: string;
+    content?: unknown;
+    output?: unknown;
+}
+
 export interface ModelRequest {
     model: string;
     /** Only in Anthropic's format. */
     system?: unknown;
+    /** Only in the format of OpenAI's Responses API, which Codex CLI uses. `messages` has the same then. */
+    input?: ResponseItem[];
     messages: { role: string; content: unknown }[];
     tools?: { name?: string; function?: { name: string } }[];
 }
@@ -73,7 +84,7 @@ function requestedCall(text: string) {
 export const toolNames = ({ tools = [] }: ModelRequest) =>
     tools.map((tool) => String(tool.name ?? tool.function?.name));
 
-/** An OpenAI-compatible model that records requests. `use()` makes it call a tool, `CALL <id>` the skill
+/** A model that records requests, in the formats of OpenAI and Anthropic. `use()` makes it call a tool, `CALL <id>` the skill
  * tool, and `RUN <code>` the execute tool, through which opencode offers MCP tools. */
 class StubModel {
     readonly requests: ModelRequest[] = [];
@@ -84,12 +95,27 @@ class StubModel {
         let body = '';
         request.on('data', (chunk) => (body += chunk));
         request.on('end', () => {
+            // Codex CLI also asks which models there are.
+            if (request.method === 'GET')
+                return void response.end('{"object":"list","data":[]}');
             const parsed = JSON.parse(body) as ModelRequest;
+            const isCodex = request.url?.startsWith('/v1/responses');
+            if (isCodex) parsed.messages = (parsed.input ?? []).map(toMessage);
             this.requests.push(parsed);
             const step = this.script?.(parsed);
+            if (isCodex)
+                return void this.follow(
+                    response,
+                    step ?? answerCodex(parsed),
+                    sendCodex,
+                );
             if (step !== undefined) {
                 const isClaude = request.url?.startsWith('/v1/messages');
-                return void this.follow(response, step, Boolean(isClaude));
+                return void this.follow(
+                    response,
+                    step,
+                    isClaude ? sendClaude : undefined,
+                );
             }
             if (request.url?.startsWith('/v1/messages'))
                 return void answerClaude(response, parsed);
@@ -138,7 +164,7 @@ class StubModel {
     private follow(
         response: ServerResponse,
         step: Step,
-        isClaude: boolean,
+        send?: typeof sendClaude,
     ): void {
         if (step === 'HANG') return;
         if (typeof step === 'object' && 'status' in step) {
@@ -158,7 +184,7 @@ class StubModel {
         );
         const text = typeof step === 'string' ? step : '';
         response.writeHead(200, { 'content-type': 'text/event-stream' });
-        if (isClaude) return sendClaude(response, text, calls);
+        if (send) return send(response, text, calls);
         const chunk = (choice: object) =>
             `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, ...choice }] })}\n\n`;
         const delta = calls.length
@@ -210,6 +236,58 @@ function answerClaude(
         : requestedCall(text);
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     sendClaude(response, 'done', call ? [{ ...call, id: 'call_1' }] : []);
+}
+
+const toMessage = ({ type, role, content, output }: ResponseItem) => ({
+    role: role ?? (type.endsWith('_output') ? 'tool' : 'assistant'),
+    content: content ?? output,
+});
+
+/** Calls the tool that the prompt asks for, once. */
+function answerCodex({ messages }: ModelRequest): Step {
+    const last = messages.at(-1);
+    const call =
+        last?.role === 'user'
+            ? requestedCall(JSON.stringify(last.content))
+            : undefined;
+    return call
+        ? [{ tool: call.name, input: JSON.parse(call.input) as object }]
+        : 'done';
+}
+
+function sendCodex(
+    response: ServerResponse,
+    text: string,
+    calls: { id: string; name: string; input: string }[],
+): void {
+    const send = (type: string, data: object) =>
+        response.write(
+            `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`,
+        );
+    const items = calls.length
+        ? calls.map(({ id, name, input }) => ({
+              type: 'function_call',
+              id: `item_${id}`,
+              call_id: id,
+              name,
+              arguments: input,
+          }))
+        : [
+              {
+                  type: 'message',
+                  id: 'item_1',
+                  role: 'assistant',
+                  content: [{ type: 'output_text', text, annotations: [] }],
+              },
+          ];
+    send('response.created', { response: { id: 'r' } });
+    for (const [output_index, item] of items.entries()) {
+        send('response.output_item.added', { output_index, item });
+        send('response.output_item.done', { output_index, item });
+    }
+    const usage = { input_tokens: 1, output_tokens: 1, total_tokens: 2 };
+    send('response.completed', { response: { id: 'r', usage } });
+    response.end();
 }
 
 function sendClaude(
@@ -358,7 +436,7 @@ export default {
         return path.join(this.root, 'extra');
     }
 
-    async cli(name: 'claude' | 'copilot', ...args: string[]): Promise<string> {
+    async cli(name: Cli, ...args: string[]): Promise<string> {
         const { stdout } = await run(binary(name), args, {
             cwd: this.project,
             env: this.env,
@@ -492,6 +570,49 @@ export default {
             ({ stdout }) => stdout,
             (error: { stdout?: string }) => String(error.stdout),
         );
+    }
+
+    /** The ids of the skills that Codex CLI offers its model in the project. Needs no model. */
+    async codexSkills(): Promise<string[]> {
+        const input = JSON.parse(
+            await this.cli('codex', 'debug', 'prompt-input'),
+        ) as ResponseItem[];
+        const texts = input.flatMap(({ content }) =>
+            Array.isArray(content)
+                ? content.map(({ text }: { text?: string }) => text ?? '')
+                : [],
+        );
+        // The description can be missing: Codex CLI has a budget for this list.
+        return [
+            ...texts.join('\n').matchAll(/^- ([^:\n]+:[^:\n]+): .*\(file: /gm),
+        ]
+            .map(([, id = '']) => id)
+            .sort();
+    }
+
+    /** Runs one prompt in a real Codex CLI session with the stub as its model, and returns its requests. */
+    async codexPrompt(
+        prompt: string,
+        ...flags: string[]
+    ): Promise<ModelRequest[]> {
+        const before = this.model.requests.length;
+        const provider = `{name="stub",base_url="${this.modelUrl}",wire_api="responses"}`;
+        const child = run(
+            binary('codex'),
+            [
+                'exec',
+                '--skip-git-repo-check',
+                ...['-s', 'danger-full-access'],
+                ...['-c', 'model="stub"', '-c', 'model_provider="stub"'],
+                ...['-c', `model_providers.stub=${provider}`],
+                ...flags,
+                prompt,
+            ],
+            { cwd: this.project, env: { ...this.env, STARTED_BY: 'codex' } },
+        );
+        child.child.stdin?.end();
+        await child;
+        return this.model.requests.slice(before);
     }
 
     /** Copilot CLI with the stub as its model, which needs no sign-in. */

@@ -71,6 +71,22 @@ export class FakeHome {
         ).write('home/.copilot/settings.json', settings);
     }
 
+    /** Writes the user's config of Codex CLI. */
+    codex(config: string): this {
+        return this.write('home/.codex/config.toml', config);
+    }
+
+    /** Puts `name@m` in Codex CLI's cache, with one skill. Returns its folder, for more files. */
+    codexPlugin(name: string, version = '1.0.0', skill = 's'): string {
+        const folder = `home/.codex/plugins/cache/m/${name}/${version}`;
+        this.write(`${folder}/.codex-plugin/plugin.json`, { name });
+        this.skill(
+            `${folder}/skills/${skill}`,
+            `name: ${skill}\ndescription: d`,
+        );
+        return folder;
+    }
+
     discover(options: Partial<Options> = {}) {
         return discover(
             [this.project],

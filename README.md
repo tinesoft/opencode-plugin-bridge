@@ -2,7 +2,7 @@
 
 # opencode-plugin-bridge
 
-**Your Claude Code and Copilot CLI plugins, in opencode.**
+**Your Claude Code, Copilot CLI and Codex CLI plugins, in opencode.**
 
 [![CI](https://github.com/tinesoft/opencode-plugin-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/tinesoft/opencode-plugin-bridge/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/opencode-plugin-bridge.svg)](https://www.npmjs.com/package/opencode-plugin-bridge)
@@ -10,9 +10,9 @@
 
 </div>
 
-Use the plugins you installed with Claude Code and GitHub Copilot CLI in
+Use the plugins you installed with Claude Code, GitHub Copilot CLI and OpenAI's Codex CLI in
 [opencode](https://opencode.ai) v2. Their skills, commands, agents and MCP servers show up as if they were opencode's own,
-and their hooks run.
+and their hooks run. From Codex CLI, only skills and converted commands come over [so far](#what-is-supported).
 
 ```json
 { "plugins": ["opencode-plugin-bridge"] }
@@ -25,9 +25,9 @@ see [Install](#install).
 
 ## Features
 
-- ♻️ **Nothing to install twice.** The bridge reads plugins where Claude Code and Copilot CLI keep them.
+- ♻️ **Nothing to install twice.** The bridge reads plugins where Claude Code, Copilot CLI and Codex CLI keep them.
   It copies nothing and never writes to their folders.
-- 🔄 **Same switches.** A plugin you disable in Claude Code or Copilot CLI is off in opencode too,
+- 🔄 **Same switches.** A plugin you disable in its own CLI is off in opencode too,
   within seconds and without a restart.
 - 🧠 **Native skills and commands.** The model loads skills with opencode's `skill` tool. You start them with
   `@` or `/`.
@@ -64,9 +64,9 @@ a project's root to have it only there:
 In a project, `.opencode/opencode.json` works too. When both your own config and the project's list the
 bridge, the options of the project's entry count.
 
-Tested on Linux and macOS with opencode 2.6.7, Claude Code 2.1.358 and Copilot CLI 1.0.129. On Windows, only
-the unit tests and a check of file rules against Claude Code run so far, not opencode itself. opencode 1 is not
-supported.
+Tested on Linux and macOS with opencode 2.6.7, Claude Code 2.1.358 and Copilot CLI 1.0.129, and on Linux with Codex CLI
+0.180.0. On Windows, only the unit tests and a check of file rules against Claude Code run so far, not opencode itself.
+opencode 1 is not supported.
 
 ---
 
@@ -121,18 +121,19 @@ Add `--json` for scripts, or a directory to look at another project.
 }
 ```
 
-| Option       | Default | What it does                                                                              |
-| ------------ | ------- | ----------------------------------------------------------------------------------------- |
-| `claude`     | `true`  | Load Claude Code plugins                                                                  |
-| `copilot`    | `true`  | Load Copilot CLI plugins                                                                  |
-| `skills`     | `true`  | Load skills                                                                               |
-| `commands`   | `true`  | Load the plugins' commands. Skills keep their `/` form                                    |
-| `agents`     | `true`  | Load the plugins' agents                                                                  |
-| `mcp`        | `true`  | Start the plugins' MCP servers                                                            |
-| `hooks`      | `true`  | Run the plugins' hooks                                                                    |
-| `shell`      | `true`  | Run the shell commands a Claude Code skill or command embeds (see [Security](#security))  |
-| `disable`    | `[]`    | Plugins to leave out: `name`, `name@marketplace`, or either after `claude:` or `copilot:` |
-| `userConfig` | `{}`    | Sensitive plugin options, such as tokens (see below)                                      |
+| Option       | Default | What it does                                                                                        |
+| ------------ | ------- | --------------------------------------------------------------------------------------------------- |
+| `claude`     | `true`  | Load Claude Code plugins                                                                            |
+| `copilot`    | `true`  | Load Copilot CLI plugins                                                                            |
+| `codex`      | `true`  | Load Codex CLI plugins                                                                              |
+| `skills`     | `true`  | Load skills                                                                                         |
+| `commands`   | `true`  | Load the plugins' commands, also those Codex CLI made skills of. Skills keep their `/` form         |
+| `agents`     | `true`  | Load the plugins' agents                                                                            |
+| `mcp`        | `true`  | Start the plugins' MCP servers                                                                      |
+| `hooks`      | `true`  | Run the plugins' hooks                                                                              |
+| `shell`      | `true`  | Run the shell commands a Claude Code skill or command embeds (see [Security](#security))            |
+| `disable`    | `[]`    | Plugins to leave out: `name`, `name@marketplace`, or either after `claude:`, `copilot:` or `codex:` |
+| `userConfig` | `{}`    | Sensitive plugin options, such as tokens (see below)                                                |
 
 An unknown option or a wrong type is an error, so a misspelt switch never leaves something on.
 
@@ -184,23 +185,26 @@ names such agents of yours.
 
 ## What is supported
 
-|                                                      | Claude Code                                    | Copilot CLI                                        |
-| ---------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------- |
-| Skills                                               | Yes, named after their folder                  | Yes, named by their `name` field                   |
-| Commands                                             | Yes, subfolders included                       | Yes                                                |
-| `$ARGUMENTS`, `$ARGUMENTS[N]`, `$N`, `$name`         | With `/`                                       | With `/`                                           |
-| Embedded shell, `` !`command` ``                     | With `/`                                       | No, stays as text                                  |
-| `${CLAUDE_PLUGIN_ROOT}` and the other path variables | Yes                                            | Yes, though Copilot CLI itself leaves them as text |
-| `${user_config.KEY}`                                 | Yes, except sensitive values                   | No                                                 |
-| `disable-model-invocation`                           | Yes                                            | Yes                                                |
-| `user-invocable: false`                              | No `/` form. opencode still offers it with `@` | Same                                               |
-| Local MCP servers                                    | Yes                                            | Yes                                                |
-| Remote MCP servers                                   | HTTP only                                      | HTTP only                                          |
-| Agents                                               | Yes, subfolders included                       | Yes, named after their file                        |
-| An agent's `tools` and `disallowedTools`             | Yes                                            | Yes, though Copilot CLI ignores `disallowedTools`  |
-| Hooks                                                | Yes, of every type                             | Yes, except `prompt`                               |
-| Hooks in the frontmatter of a skill or an agent      | Not yet                                        | Not yet                                            |
-| Portable hooks of Agent Plugins 1.1                  | Not yet                                        | Not yet                                            |
+|                                                      | Claude Code                                    | Copilot CLI                                        | Codex CLI                           |
+| ---------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------- | ----------------------------------- |
+| Skills                                               | Yes, named after their folder                  | Yes, named by their `name` field                   | Yes, named by their `name` field    |
+| Commands                                             | Yes, subfolders included                       | Yes                                                | Those that Codex CLI made skills of |
+| `$ARGUMENTS`, `$ARGUMENTS[N]`, `$N`, `$name`         | With `/`                                       | With `/`                                           | No, stays as text                   |
+| Embedded shell, `` !`command` ``                     | With `/`                                       | No, stays as text                                  | No, stays as text                   |
+| `${CLAUDE_PLUGIN_ROOT}` and the other path variables | Yes                                            | Yes, though Copilot CLI itself leaves them as text | No, stays as text                   |
+| `${user_config.KEY}`                                 | Yes, except sensitive values                   | No                                                 | No                                  |
+| `disable-model-invocation`                           | Yes                                            | Yes                                                | Ignored, as in Codex CLI            |
+| `user-invocable: false`                              | No `/` form. opencode still offers it with `@` | Same                                               | Ignored, as in Codex CLI            |
+| Local MCP servers                                    | Yes                                            | Yes                                                | Not yet                             |
+| Remote MCP servers                                   | HTTP only                                      | HTTP only                                          | Not yet                             |
+| Agents                                               | Yes, subfolders included                       | Yes, named after their file                        | No, as in Codex CLI                 |
+| An agent's `tools` and `disallowedTools`             | Yes                                            | Yes, though Copilot CLI ignores `disallowedTools`  | No                                  |
+| Hooks                                                | Yes, of every type                             | Yes, except `prompt`                               | Not yet                             |
+| Hooks in the frontmatter of a skill or an agent      | Not yet                                        | Not yet                                            | Not yet                             |
+| Portable hooks of Agent Plugins 1.1                  | Not yet                                        | Not yet                                            | Not yet                             |
+
+The MCP servers and hooks of Codex CLI plugins are planned. Until then `list` names them as not carried over, and so it
+does with their apps and agents.
 
 ### Good to know
 
@@ -211,6 +215,12 @@ names such agents of yours.
 - `opencode run` sends `/name` and `@name` as plain text. The model can still load the skill itself.
 - `allowed-tools`, `model` and similar frontmatter is ignored, and skills that name Claude Code's tools
   are not rewritten.
+- The model gets the text of a Codex CLI skill as it is written, as in Codex CLI. What you type after its name goes
+  along as your prompt.
+- Codex CLI makes skills of a plugin's commands when it installs the plugin, named `plugin:source-command-name`. It
+  leaves out those that use arguments, embedded shell or `@file`. `list` names each, with the reason.
+- Codex CLI ignores `disable-model-invocation` and `user-invocable`, so they don't count for its plugins. A
+  skill's `agents/openai.yaml` does.
 - Embedded shell with `shell: powershell` runs in `pwsh`, or in Windows' own `powershell` without it.
 
 </details>
@@ -285,7 +295,11 @@ names such agents of yours.
 <details>
 <summary><strong>Which plugins are read</strong></summary>
 
-- A plugin installed in both tools is loaded once, from Claude Code.
+- A plugin installed in several tools is loaded once: from Claude Code, else from Copilot CLI, else from Codex CLI.
+- A Codex CLI plugin is loaded when your `~/.codex/config.toml` lists it and doesn't turn it off. Skills you turned off
+  there are off too. `/etc/codex` counts as well, not policy delivered by MDM or a server.
+- Plugins from OpenAI's own marketplace are untested, since it may need a sign-in. Those of other
+  marketplaces are read, whether made for Codex CLI, for Claude Code or as an Agent Plugins package.
 - A Claude Code plugin installed for one project (scope `project` or `local`) is loaded in that project and
   its Git worktrees, not in another clone.
 - Plugins synced from claude.ai, session-only plugins (`--plugin-dir`) and VS Code's own agent plugins
@@ -300,10 +314,13 @@ names such agents of yours.
 
 A plugin is third-party text and code. The bridge loads what **you** installed and enabled:
 
-- **A repository can turn a plugin off, never on.** Its `.claude/settings.json` or
-  `.github/copilot/settings.json` cannot activate something you did not install or have disabled.
-  Copilot CLI plugins follow both files, as in Copilot CLI. It obeys them only in a folder you trust; the
-  bridge always obeys an off switch, except in a repository's settings file over 1 MB, which it ignores.
+- **A repository can turn a plugin off, never on.** Its `.claude/settings.json`,
+  `.github/copilot/settings.json` or `.codex/config.toml` cannot activate something you did not install or have disabled.
+  Copilot CLI plugins follow the first two, as in Copilot CLI. It and Codex CLI obey such files only in a folder you
+  trust; the bridge always obeys an off switch, except in a repository's settings file over 1 MB, which it ignores.
+- **Codex CLI's config can hold secrets.** The bridge reads it, since only it says which plugins are on. It uses the
+  settings for plugins, marketplaces and skills, and never shows or logs anything else of it. It never opens
+  `auth.json`, which holds your sign-in.
 - **Claude Code can enable a plugin for a folder by itself.** If you run it in a repository whose settings
   enable a plugin that you installed only for another project, it can record the plugin as installed there
   too, and the bridge follows. A plugin that you disabled for your user stays off everywhere.

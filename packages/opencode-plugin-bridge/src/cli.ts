@@ -196,6 +196,10 @@ function describe(
                 );
             for (const note of notes) lines.push(`    ! agent ${id}: ${note}`);
         }
+        for (const { id, reason } of plugin.skippedSkills)
+            lines.push(`    - skill ${id}: ${reason}`);
+        for (const { id, reason } of plugin.skippedCommands)
+            lines.push(`    - command ${id}: ${reason}`);
         for (const { id, reason } of plugin.skippedAgents)
             lines.push(`    - agent ${id}: ${reason}`);
         for (const { id, reason } of plugin.skippedServers)
@@ -208,7 +212,10 @@ function describe(
         lines.push(`- ${key} (${harness}): ${reason}`);
     for (const { id, reason } of yours)
         lines.push(`! your own agent ${id} ${reason}`);
-    return lines.join('\n') || 'No Claude Code or Copilot CLI plugins found.';
+    return (
+        lines.join('\n') ||
+        'No Claude Code, Copilot CLI or Codex CLI plugins found.'
+    );
 }
 
 /** Their events and types, once each. What they run can hold a secret. */
@@ -342,7 +349,7 @@ try {
         // The rest of what the command prints is in English too.
         .locale('en')
         .usage(
-            '$0 <command>\n\nUse your Claude Code and Copilot CLI plugins in opencode.',
+            '$0 <command>\n\nUse your Claude Code, Copilot CLI and Codex CLI plugins in opencode.',
         )
         .command('$0', false, {}, () => {
             cli.showHelp('log');

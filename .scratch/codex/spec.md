@@ -26,7 +26,7 @@ Every component
 8. As an opencode user, I want to leave out one plugin of Codex CLI only, so that another harness's copy can load.
 9. As a security-conscious user, I want a repository's Codex config to be unable to turn a plugin on, so that opening it runs no third-party code.
 10. As a team member, I want a repository's Codex config to be able to turn a plugin off, so that a project can opt out.
-11. As an administrator, I want Codex CLI's managed settings to win, so that a blocked plugin stays blocked.
+11. As an administrator, I want Codex CLI's managed settings to count as they do there, so that a blocked plugin stays blocked.
 12. As a security-conscious user, I want nothing else of my Codex config to be shown or logged, so that a token in it stays private.
 13. As a security-conscious user, I want the bridge never to open Codex CLI's sign-in, so that it can't leak.
 14. As a Codex CLI user, I want the bridge never to write to its store, so that it can't break Codex CLI.
@@ -63,17 +63,23 @@ Discovery
 - A plugin is on when the user's config has an entry for its key that isn't `enabled = false`. An entry without `enabled` counts as on. Without an entry it is off, even if its files are in the cache.
 - A plugin's files are in the cache, by marketplace, name and version. A version called `local` wins, then the highest one. Plugins of a local marketplace are copied there too, so Codex CLI has no live plugins.
 - A repository's `.codex/config.toml` can turn a plugin off, never on (ADR 0002). Codex CLI obeys that file only in a project the user trusts; here the off switch always counts, as for the other harnesses. The limit on the size of a repository's settings files holds.
-- Codex CLI's managed settings count, both the system-wide config and the requirements. They can turn off and restrict.
+- Every folder from the project's root down to the one that is open can have such a config, as in Codex CLI.
+- `[plugins._default]` and `[features] plugins` count too: the first for entries without `enabled`, the second for all plugins.
+- Codex CLI's managed settings count, and only turn off and restrict. `/etc/codex/config.toml` gives defaults, which the user's config beats. `managed_config.toml` and `requirements.toml` there beat the user's. A plugin that only the system's or the managed config lists is on in Codex CLI and off here, until the maintainer decides: the user's config must have an entry. The requirements can limit the marketplaces to some sources.
 - When a user's or managed config is broken, nothing is loaded from Codex CLI.
 - When several harnesses have a plugin, the order is Claude Code, Copilot CLI, Codex CLI. The reason in `list` names the harness whose copy is loaded.
-- The config is read with `smol-toml`, a new runtime dependency. Only the settings for plugins, marketplaces, skills and hooks are used. Nothing else of it is printed or logged, not even in a parser's error message (ADR 0008).
+- The config is read with `smol-toml`, a new runtime dependency. Only the settings for plugins, marketplaces, skills and hooks, and the switch for plugins as a whole, are used. Nothing else of it is printed or logged, not even in a parser's error message (ADR 0008).
 
 Skills and commands
 
 - A skill's id uses the `name` in its frontmatter, as in Codex CLI, not the name of its folder.
-- Commands appear only as the skills Codex CLI converted them to, under its names: `plugin:source-command-list`. The bridge converts nothing itself. `list` names a command that Codex CLI left out. It does so for one that uses arguments, embedded shell or `@file`.
-- Skills the user turned off in the config are off.
-- Agents and apps aren't carried over, and `list` says so. That Codex CLI doesn't load a plugin's agents is to be confirmed end to end.
+- Commands appear only as the skills Codex CLI converted them to, under its names: `plugin:source-command-list`. The bridge converts nothing itself. `list` names a command that Codex CLI left out. It does so for one that uses arguments, embedded shell or `@file`, has no description or too long a name or text, is a README, or shares its name with another.
+- Skills the user turned off in the config are off: by `name = "plugin:skill"` or by the path of the SKILL.md. The last entry that fits counts. A repository's entries don't, as in Codex CLI.
+- Codex CLI changes nothing in a skill's text (seen in the real CLI): path variables, `$ARGUMENTS`, `$1`, embedded shell and `@file` reach the model as they are written. A skill typed with `$plugin:skill` comes in a message of its own, and what is typed after it stays in the user's prompt. The bridge does the same: it fills in nothing, and attaches the skill beside the typed text. This differs from Copilot CLI's plugins, whose path variables the bridge fills in.
+- Codex CLI ignores `disable-model-invocation` and `user-invocable`, so the bridge does for its plugins. `policy` in a skill's `agents/openai.yaml` counts: `allow_implicit_invocation: false` keeps the skill from the model, and `products` without `codex` leaves it out.
+- An Agent Plugins package has only the skills right below `skills/`, and no commands.
+- A converted command is a skill and a command: the option `skills` or `commands` turns it off.
+- Agents and apps aren't carried over, and `list` says so. Codex CLI doesn't load a plugin's agents: confirmed end to end.
 
 MCP servers
 

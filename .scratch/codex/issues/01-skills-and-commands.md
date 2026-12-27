@@ -4,23 +4,23 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A skill of a plugin installed with the real Codex CLI loads in opencode, end to end
-- [ ] The bridge's skill names equal those that Codex CLI offers its model, for a Codex plugin, a Claude Code plugin and an Agent Plugins package
-- [ ] Converted commands appear under Codex CLI's names, and `list` names each command that it left out, with the reason
-- [ ] An entry that is off, or missing, leaves the plugin out; one without `enabled` counts as on
-- [ ] The version in use is the one Codex CLI uses: `local` first, then the highest
-- [ ] Disabling a plugin or a single skill in Codex CLI takes effect without a restart
-- [ ] A repository's config can turn a plugin off, in a project that Codex CLI doesn't trust too, and can't turn one on (ADR 0002)
-- [ ] Managed settings that turn off or restrict a plugin count
-- [ ] A broken config loads nothing from Codex CLI, with a reason that quotes nothing of the file
-- [ ] No other content of the config appears in `list`, in logs or in errors, and `auth.json` is never opened (ADR 0008)
-- [ ] A plugin in several harnesses loads once, in the order Claude Code, Copilot CLI, Codex CLI, and the reason names the harness that has it
-- [ ] `codex: false` and `disable: ["codex:name"]` work
-- [ ] It is confirmed end to end that Codex CLI doesn't load a plugin's agents. `list` names agents and apps as not carried over, and MCP servers and hooks until their tickets land
-- [ ] Codex CLI is pinned as a dev dependency, and CI installs it
-- [ ] The README and the package's description and keywords name Codex CLI, with what isn't there yet and that plugins from OpenAI's own marketplace are untested
+- [x] A skill of a plugin installed with the real Codex CLI loads in opencode, end to end
+- [x] The bridge's skill names equal those that Codex CLI offers its model, for a Codex plugin, a Claude Code plugin and an Agent Plugins package
+- [x] Converted commands appear under Codex CLI's names, and `list` names each command that it left out, with the reason
+- [x] An entry that is off, or missing, leaves the plugin out; one without `enabled` counts as on
+- [x] The version in use is the one Codex CLI uses: `local` first, then the highest
+- [x] Disabling a plugin or a single skill in Codex CLI takes effect without a restart
+- [x] A repository's config can turn a plugin off, in a project that Codex CLI doesn't trust too, and can't turn one on (ADR 0002)
+- [x] Managed settings that turn off or restrict a plugin count
+- [x] A broken config loads nothing from Codex CLI, with a reason that quotes nothing of the file
+- [x] No other content of the config appears in `list`, in logs or in errors, and `auth.json` is never opened (ADR 0008)
+- [x] A plugin in several harnesses loads once, in the order Claude Code, Copilot CLI, Codex CLI, and the reason names the harness that has it
+- [x] `codex: false` and `disable: ["codex:name"]` work
+- [x] It is confirmed end to end that Codex CLI doesn't load a plugin's agents. `list` names agents and apps as not carried over, and MCP servers and hooks until their tickets land
+- [x] Codex CLI is pinned as a dev dependency, and CI installs it
+- [x] The README and the package's description and keywords name Codex CLI, with what isn't there yet and that plugins from OpenAI's own marketplace are untested
 
 ## Comments
 
@@ -37,4 +37,30 @@ Codex CLI 0.180.0, observed on a throwaway home:
 
 Source: a command is left out when its text holds `$ARGUMENTS`, `$1` and the like, `{{…}}`, embedded shell or a word that starts with `@`, when it has no description, or when its name gets too long.
 
-To find out first, in the real CLI: whether it changes a skill's text at all, such as path variables, and what it does with arguments typed after a skill. Follow what it does, and write that into the spec. Note that for Copilot CLI the bridge fills in path variables although that CLI doesn't.
+Found out in the real CLI: it changes nothing in a skill's text, and what is typed after a skill stays in the prompt. The spec says so now, and `e2e/codex.e2e.ts` pins it.
+
+### What was built
+
+- `codex.ts` finds the plugins, `codex-config.ts` reads a config, `codex-plugin.ts` a plugin and `codex-policy.ts` the managed limit on marketplaces.
+- `CodexConfig` is the only thing that leaves `readCodexConfig()`. Tickets 02 and 03 add the settings they need there, and to its check of types: a config that Codex CLI refuses has to count as broken. `plugins` has each entry whole, so also its `mcp_servers`.
+- `loadCodexPlugin()` tells an Agent Plugins package by `isStandard`. `mcpServers` and `hooks` are empty so far, and named in `notCarriedOver`: remove them there when they come.
+- `Rig.codexSkills()` gives the ids that Codex CLI offers its model, `Rig.codexPrompt()` runs a session on the stub model, which knows the Responses API with function calls. It has no namespaces of tools and no `custom_tool_call` yet, which Codex CLI uses for MCP tools and `apply_patch`.
+- `dataDir` is `plugins/data/<plugin>-<marketplace>`, or `plugins/data/agent-plugins/<sha256 of marketplace, NUL, plugin>` for an Agent Plugins package. Source only: nothing uses it before tickets 02 and 03, which have to check it.
+
+### Decisions
+
+- **Open, for the maintainer:** should a plugin load that only `/etc/codex/config.toml` or `managed_config.toml` lists? Codex CLI turns it on, also when `managed_config.toml` turns on one that the user turned off. The bridge doesn't: the safer way, by ADR 0002. `list` says to enable it in Codex CLI. The rule is the set `listed` in `discoverCodex()`.
+- `/etc/codex/config.toml` holds defaults that the user's config beats. `managed_config.toml` and `requirements.toml` beat the user's. The spec said that all of them win, and is corrected.
+- Where a managed file is odd, the bridge loads less than Codex CLI: it counts `enabled = false` for a plugin in the requirements, which Codex CLI ignores, and takes a wrong type in the system's config for broken, also when the user's config overrides it.
+- A skill that a link brings in from outside the plugin is left out, as for the other harnesses, though Codex CLI follows links. `list --json` names it.
+- A repository's config with a wrong type for a switch counts as off. One that is no TOML, or over 1 MB, is ignored, as for the other harnesses. Codex CLI itself refuses to start with either in a trusted project.
+- `disable-model-invocation` is ignored, as in Codex CLI. A plugin that Claude Code users only start by hand can so be loaded by the model.
+- For a source of a marketplace that Git and a URL parser could read differently, the managed limit on hosts allows nothing. Codex CLI allows some of those.
+
+### Known limits
+
+- **No end-to-end test covers managed settings.** Codex CLI reads them only from `/etc/codex`, which takes an administrator. They were compared once by hand, in 42 cases, with a copy of the 0.180.0 binary in which only those paths were changed. The bridge had the same plugins on, except where the decisions above say that it loads less. Unit tests pin the rules. Windows' folder rests on the source.
+- That `auth.json` is never opened rests on the code, which doesn't name it. No test can see a read.
+- `[skills] include_instructions = false`, which hides every skill from Codex CLI's model, isn't followed.
+- Of two skills of a plugin with one name, the first is loaded and `list` names the other. Codex CLI offers both.
+- The reason for a left-out command comes from the rules in the source. That there is no converted skill is what counts.

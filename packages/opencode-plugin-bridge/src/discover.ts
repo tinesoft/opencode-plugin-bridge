@@ -1,10 +1,17 @@
 import { homedir } from 'node:os';
 import { withLimits } from './agents.ts';
 import { discoverClaude } from './claude.ts';
+import { discoverCodex } from './codex.ts';
 import { discoverCopilot } from './copilot.ts';
 import { withoutTaken } from './mcp.ts';
 import { DEFAULTS, type Options } from './options.ts';
 import type { BridgedPlugin, Discovery, Harness, Machine } from './types.ts';
+
+const NAMES: Record<Harness, string> = {
+    claude: 'Claude Code',
+    copilot: 'Copilot CLI',
+    codex: 'Codex CLI',
+};
 
 export function thisMachine(): Machine {
     return { home: homedir(), env: process.env, platform: process.platform };
@@ -22,6 +29,7 @@ export function discover(
             ...discoverClaude(machine, projectDirs, options),
         },
         { on: options.copilot, ...discoverCopilot(machine, projectDirs) },
+        { on: options.codex, ...discoverCodex(machine, projectDirs) },
     ];
     const found = all.filter(({ on }) => on);
     const result: Discovery = {
@@ -31,7 +39,7 @@ export function discover(
         skipped: found.flatMap((item) => item.skipped),
         watched: [...new Set(all.flatMap((item) => item.watched))],
     };
-    // Claude Code comes first, so its copy of a plugin installed in both is the one that stays.
+    // The first harness that has a plugin of a name keeps it: Claude Code, Copilot CLI, Codex CLI.
     const owner = new Map<string, Harness>();
     for (const plugin of found.flatMap((item) => item.plugins)) {
         const { harness, key, name } = plugin;
@@ -42,8 +50,9 @@ export function discover(
             result.off.push(plugin);
             continue;
         }
-        if ((owner.get(name) ?? harness) !== harness) {
-            skip('already loaded from Claude Code');
+        const first = owner.get(name) ?? harness;
+        if (first !== harness) {
+            skip(`already loaded from ${NAMES[first]}`);
             result.off.push(plugin);
             continue;
         }
@@ -51,8 +60,15 @@ export function discover(
         if (!options.agents) result.off.push(plugin);
         result.plugins.push({
             ...plugin,
-            skills: options.skills ? plugin.skills : [],
+            // One that was made of a command is both: either switch turns it off.
+            skills: options.skills
+                ? plugin.skills.filter(
+                      ({ fromCommand }) => options.commands || !fromCommand,
+                  )
+                : [],
+            skippedSkills: options.skills ? plugin.skippedSkills : [],
             commands: options.commands ? plugin.commands : [],
+            skippedCommands: options.commands ? plugin.skippedCommands : [],
             agents: options.agents ? plugin.agents : [],
             skippedAgents: options.agents ? plugin.skippedAgents : [],
             mcpServers: options.mcp ? plugin.mcpServers : [],
@@ -68,7 +84,9 @@ export function discover(
     result.off = result.off.map((plugin) => ({
         ...plugin,
         skills: [],
+        skippedSkills: [],
         commands: [],
+        skippedCommands: [],
         mcpServers: [],
         skippedServers: [],
         hooks: [],
