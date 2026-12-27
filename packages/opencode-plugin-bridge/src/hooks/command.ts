@@ -1,0 +1,238 @@
+import { accessSync, constants, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { isFile } from '../files.ts';
+import { asString } from '../frontmatter.ts';
+import type { BridgedPlugin, HookDef } from '../types.ts';
+import { claudeAnswer, copilotAnswer, type Answer } from './answers.ts';
+import type { Launch, Processes } from './processes.ts';
+
+export interface Surroundings {
+    env: Record<string, string | undefined>;
+    projectDir: string;
+    sessionID: string;
+    timeoutMs?: number;
+    signal: AbortSignal;
+}
+
+/** Claude Code waits this long for what a hook left running, when that still holds its output. */
+const GRACE_MS = 600;
+
+class Unstartable extends Error {}
+
+/** Runs a `command` hook as its harness does, and reads its answer. */
+export async function runCommand(
+    processes: Processes,
+    owner: BridgedPlugin,
+    hook: HookDef,
+    input: object,
+    surroundings: Surroundings,
+): Promise<Answer> {
+    const isClaude = hook.format === 'claude';
+    const about = { label: labelOf(hook), key: owner.key };
+    const read = isClaude ? claudeAnswer : copilotAnswer;
+    let launch: Pick<Launch, 'file' | 'args' | 'cwd' | 'env'>;
+    try {
+        launch = isClaude
+            ? claudeLaunch(owner, hook, surroundings)
+            : copilotLaunch(owner, hook, surroundings);
+    } catch (error) {
+        if (!(error instanceof Unstartable)) throw error;
+        return read(hook, about, { error: error.message });
+    }
+    const { timeoutMs, signal } = surroundings;
+    const ending = await processes.run(ownerOf(owner), {
+        ...launch,
+        input: JSON.stringify(input),
+        signal,
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        ...(isClaude ? { graceMs: GRACE_MS } : {}),
+    });
+    // Its plugin was turned off meanwhile, so it has no say any more.
+    return signal.aborted ? {} : read(hook, about, ending);
+}
+
+/** The same key can be in both stores. */
+export const ownerOf = ({ harness, key }: BridgedPlugin) => `${harness}:${key}`;
+
+const texts = (value: unknown) =>
+    Array.isArray(value) ? value.map(String) : undefined;
+
+/** The command as its plugin wrote it, so without the values that are filled in. */
+export function labelOf({ handler }: HookDef): string {
+    const { command, bash, exec, args } = handler;
+    return [exec ?? command ?? bash ?? '', ...(texts(args) ?? [])].join(' ');
+}
+
+/** The user's settings for a plugin, sensitive ones included. */
+const configOf = ({ userConfig, secrets }: BridgedPlugin) => ({
+    ...userConfig,
+    ...secrets,
+});
+
+function claudeLaunch(
+    owner: BridgedPlugin,
+    { handler }: HookDef,
+    { env, projectDir, sessionID }: Surroundings,
+) {
+    const command = String(handler.command);
+    const args = texts(handler.args);
+    const config = configOf(owner);
+    const own = {
+        CLAUDE_PROJECT_DIR: projectDir,
+        CLAUDE_PLUGIN_ROOT: owner.root,
+        CLAUDE_PLUGIN_DATA: owner.dataDir,
+    };
+    const common = {
+        cwd: projectDir,
+        env: {
+            ...env,
+            ...own,
+            CLAUDECODE: '1',
+            CLAUDE_CODE_SESSION_ID: sessionID,
+            ...Object.fromEntries(
+                Object.entries(config)
+                    .filter(([, value]) => value !== undefined)
+                    .map(([name, value]) => [
+                        `CLAUDE_PLUGIN_OPTION_${name.toUpperCase()}`,
+                        String(value),
+                    ]),
+            ),
+        },
+    };
+    if (args) {
+        const fill = (text: string) =>
+            text.replace(
+                /\$\{(?:user_config\.(\w+)|(\w+))\}/g,
+                (whole, option: string | undefined, name: string) => {
+                    if (option === undefined)
+                        return Object.hasOwn(own, name)
+                            ? own[name as keyof typeof own]
+                            : whole;
+                    const value = asString(config[option]);
+                    if (value === undefined)
+                        throw new Unstartable(
+                            `the plugin's option "${option}" has no value`,
+                        );
+                    return value;
+                },
+            );
+        return { ...common, file: fill(command), args: args.map(fill) };
+    }
+    if (command.includes('${user_config.'))
+        // The value would be read by the shell.
+        throw new Unstartable('it has ${user_config.*} in a shell command');
+    if (handler.shell === 'powershell')
+        return { ...common, ...powershell(command) };
+    return {
+        ...common,
+        file: process.platform === 'win32' ? 'bash' : '/bin/sh',
+        args: ['-c', command],
+    };
+}
+
+const powershell = (command: string) => ({
+    file: 'pwsh',
+    args: ['-NoProfile', '-NonInteractive', '-Command', command],
+});
+
+function copilotLaunch(
+    owner: BridgedPlugin,
+    { handler, directory }: HookDef,
+    { env, projectDir }: Surroundings,
+) {
+    const plugin: Record<string, string> = Object.fromEntries(
+        ['', 'CLAUDE_', 'COPILOT_'].flatMap((prefix) => [
+            [`${prefix}PLUGIN_ROOT`, owner.root],
+            [`${prefix}PLUGIN_DATA`, owner.dataDir],
+        ]),
+    );
+    const own: Record<string, string> = {
+        ...plugin,
+        CLAUDE_PROJECT_DIR: projectDir,
+        COPILOT_PROJECT_DIR: projectDir,
+    };
+    // In the text itself, so also between single quotes.
+    const fill = (text: string, values = own) =>
+        text.replace(/\$\{(\w+)\}/g, (whole, name: string) =>
+            Object.hasOwn(values, name) ? (values[name] ?? whole) : whole,
+        );
+    const cwd =
+        handler.cwd === undefined
+            ? owner.root
+            : path.resolve(projectDir, fill(String(handler.cwd)));
+    const extra = Object.entries((handler.env ?? {}) as Record<string, string>);
+    // Without `PLUGIN_DATA`: that is a variable of Agent Plugins' own format.
+    const variables = Object.fromEntries(
+        Object.entries(own).filter(([name]) => name !== 'PLUGIN_DATA'),
+    );
+    const common = {
+        cwd,
+        env: {
+            ...env,
+            ...variables,
+            COPILOT_HOOK_DIR: directory,
+            COPILOT_HOOK_DEPTH: '1',
+            COPILOT_CLI: '1',
+            ...Object.fromEntries(
+                extra.map(([name, value]) => [name, fill(value, plugin)]),
+            ),
+        },
+    };
+    if (handler.exec !== undefined) {
+        const file = fill(String(handler.exec));
+        const args = (texts(handler.args) ?? []).map((item) => fill(item));
+        const [first, ...more] = [...interpreterOf(file, cwd), file, ...args];
+        return { ...common, file: first ?? file, args: more };
+    }
+    const here = { linux: 'linux', darwin: 'osx', win32: 'windows' }[
+        process.platform as string
+    ];
+    const command = (here && handler[here]) ?? handler.bash ?? handler.command;
+    if (command === undefined) {
+        if (handler.powershell === undefined)
+            throw new Unstartable('it has no command for this system');
+        return { ...common, ...powershell(fill(String(handler.powershell))) };
+    }
+    return {
+        ...common,
+        file: process.platform === 'win32' ? 'bash' : '/bin/bash',
+        args: ['-c', throughInterpreter(fill(String(command)), cwd)],
+    };
+}
+
+/**
+ * Copilot CLI makes a script that isn't executable so. The bridge doesn't change a store: it starts the
+ * program that the script's first line names.
+ */
+function interpreterOf(file: string, cwd: string): string[] {
+    const target = path.resolve(cwd, file);
+    if (!/[\\/]/.test(file) || process.platform === 'win32' || !isFile(target))
+        return [];
+    try {
+        accessSync(target, constants.X_OK);
+        return [];
+    } catch {
+        let line: string | undefined;
+        try {
+            [line] = readFileSync(target, 'latin1').split(/\r?\n/, 1);
+        } catch {
+            return [];
+        }
+        const [, program = '/bin/sh', rest] =
+            /^#!\s*(\S+)[ \t]*(.*?)\s*$/.exec(line ?? '') ?? [];
+        return rest ? [program, rest] : [program];
+    }
+}
+
+/** The same for the script that a shell command begins with. */
+function throughInterpreter(command: string, cwd: string): string {
+    const [, quoted, single, plain] =
+        /^\s*(?:"([^"$`\\]+)"|'([^']+)'|([^\s"'$`\\;&|<>()]+))/.exec(command) ??
+        [];
+    const program = quoted ?? single ?? plain;
+    const interpreter = program ? interpreterOf(program, cwd) : [];
+    return [
+        ...interpreter.map((item) => `'${item.replaceAll("'", `'\\''`)}'`),
+        command.trimStart(),
+    ].join(' ');
+}

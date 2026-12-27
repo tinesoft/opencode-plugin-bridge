@@ -8,7 +8,7 @@ import { isFile, readObject, record } from './files.ts';
 import { isRecord } from './frontmatter.ts';
 import { withoutTaken } from './mcp.ts';
 import { readOptions, type Options } from './options.ts';
-import type { Discovery, SkippedComponent } from './types.ts';
+import type { Discovery, HookDef, SkippedComponent } from './types.ts';
 
 const HELP = `Shows which Claude Code and Copilot CLI plugins opencode can use, and why others are left out.
 
@@ -150,7 +150,7 @@ function describe(
     const lines: string[] = [];
     for (const plugin of plugins) {
         lines.push(
-            `+ ${plugin.key} (${plugin.harness}): ${count(plugin.skills.length, 'skill')}, ${count(plugin.commands.length, 'command')}, ${count(plugin.agents.length, 'agent')}, ${count(plugin.mcpServers.length, 'MCP server')}`,
+            `+ ${plugin.key} (${plugin.harness}): ${count(plugin.skills.length, 'skill')}, ${count(plugin.commands.length, 'command')}, ${count(plugin.agents.length, 'agent')}, ${count(plugin.mcpServers.length, 'MCP server')}, ${count(plugin.hooks.length, 'hook')}`,
             `    from ${plugin.root}`,
         );
         const ids = [
@@ -160,6 +160,8 @@ function describe(
             ...plugin.mcpServers,
         ].map(({ id }) => id);
         if (ids.length) lines.push(`    ${ids.join(', ')}`);
+        if (plugin.hooks.length)
+            lines.push(`    hooks on ${hookNames(plugin.hooks).join(', ')}`);
         if (plugin.notCarriedOver.length)
             lines.push(
                 `    not carried over: ${plugin.notCarriedOver.join(', ')}`,
@@ -175,6 +177,8 @@ function describe(
             lines.push(`    - agent ${id}: ${reason}`);
         for (const { id, reason } of plugin.skippedServers)
             lines.push(`    - MCP server ${id}: ${reason}`);
+        for (const { id, reason } of plugin.skippedHooks)
+            lines.push(`    - hook ${id}: ${reason}`);
         for (const issue of plugin.issues) lines.push(`    ! ${issue}`);
     }
     for (const { key, harness, reason } of skipped)
@@ -183,6 +187,15 @@ function describe(
         lines.push(`! your own agent ${id} ${reason}`);
     return lines.join('\n') || 'No Claude Code or Copilot CLI plugins found.';
 }
+
+/** Their events and types, once each. What they run can hold a secret. */
+const hookNames = (hooks: HookDef[]) => [
+    ...new Set(
+        hooks.map(({ event, type }) =>
+            type === 'command' ? event : `${event} (${type})`,
+        ),
+    ),
+];
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
@@ -225,7 +238,9 @@ function main(args: string[]): number {
             })),
             // A server's configuration can hold secrets.
             mcpServers: plugin.mcpServers.map(({ id }) => ({ id })),
+            hooks: plugin.hooks.map(({ event, type }) => ({ event, type })),
             userConfig: undefined,
+            secrets: undefined,
         }));
         console.log(
             JSON.stringify(

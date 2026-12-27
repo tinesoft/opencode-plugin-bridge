@@ -1,0 +1,244 @@
+import { homedir } from 'node:os';
+import { record } from '../files.ts';
+import type { BridgedPlugin, HookDef, HookType } from '../types.ts';
+import type { Answer } from './answers.ts';
+import { labelOf, ownerOf, runCommand, type Surroundings } from './command.ts';
+import { matchesRule, matchesSubject, type Subject } from './match.ts';
+import { Processes } from './processes.ts';
+import type { TheirCall } from './tools.ts';
+
+/** A moment at which hooks can run. */
+export interface Moment {
+    /** Its event, in Claude Code's words. */
+    name: string;
+    sessionID: string;
+    /** What matchers are compared with. Without it they don't count. */
+    subject?: Subject;
+    /** The tool call it is about. */
+    call?: TheirCall;
+    /** Types of hook that don't run this time. */
+    without?: HookType[];
+    /** Ends the hooks early, such as when opencode ends. */
+    signal?: AbortSignal;
+}
+
+export interface Outcome extends Answer {
+    hook: HookDef;
+    owner: BridgedPlugin;
+    /** What to call the hook towards the model. */
+    label: string;
+}
+
+/** The part of a hook's input that depends on its harness. */
+export type Payload = (hook: HookDef) => object | Promise<object>;
+
+export type Runner = (
+    owner: BridgedPlugin,
+    hook: HookDef,
+    input: object,
+    surroundings: Surroundings & { moment: Moment },
+) => Promise<Answer>;
+
+/** Seconds, per type and event, when a hook says nothing itself. */
+function timeoutOf({ format, moment, type, handler }: HookDef): number {
+    const own = handler.timeoutSec ?? handler.timeout;
+    if (typeof own === 'number') return own;
+    if (format !== 'claude') return 30;
+    if (type === 'prompt') return 30;
+    if (type === 'agent') return 60;
+    return moment === 'UserPromptSubmit' || moment === 'Interrupt' ? 30 : 600;
+}
+
+/** Claude Code runs the same hook of a plugin once, however often it is declared. */
+const identity = ({ type, handler }: HookDef) => {
+    const {
+        command,
+        args,
+        url,
+        prompt,
+        server,
+        tool,
+        input,
+        if: rule,
+    } = handler;
+    return JSON.stringify([
+        ...[type, command, args, url, prompt, server, tool, input, rule],
+    ]);
+};
+
+/** Finds the hooks of a moment and runs them, in the order and with the time their harness gives them. */
+export class Engine {
+    readonly processes = new Processes();
+    private readonly running = new Map<string, AbortController>();
+    private readonly runners: Partial<Record<HookType, Runner>>;
+
+    constructor(
+        private readonly plugins: () => BridgedPlugin[],
+        private readonly projectDir: string,
+        private readonly env: Record<string, string | undefined>,
+        /** Tells the user what went wrong. It must not print a secret. */
+        private readonly warn: (text: string) => void,
+        runners: Partial<Record<HookType, Runner>> = {},
+    ) {
+        this.runners = {
+            command: (owner, hook, input, surroundings) =>
+                runCommand(this.processes, owner, hook, input, surroundings),
+            ...runners,
+        };
+    }
+
+    /** The hooks that a moment starts, by plugin, in the order that they have there. */
+    matching(
+        harness: BridgedPlugin['harness'],
+        moment: Moment,
+    ): { owner: BridgedPlugin; hook: HookDef }[] {
+        const { name, subject, call, without = [] } = moment;
+        const places = { directory: this.projectDir, home: homedir() };
+        return this.plugins()
+            .filter((owner) => owner.harness === harness)
+            .flatMap((owner) => {
+                const seen = new Set<string>();
+                return owner.hooks
+                    .filter((hook) => {
+                        const { format, matcher, handler } = hook;
+                        const rule = handler.if;
+                        const seenAs =
+                            format === 'pascal' || !subject
+                                ? subject
+                                : format === 'camel'
+                                  ? { name: subject.alias ?? subject.name }
+                                  : subject;
+                        const matches =
+                            hook.moment === name &&
+                            !without.includes(hook.type) &&
+                            (!seenAs ||
+                                matchesSubject(format, matcher, seenAs)) &&
+                            // Without a tool, such a hook never runs.
+                            (harness !== 'claude' ||
+                                rule === undefined ||
+                                rule === '' ||
+                                (call !== undefined &&
+                                    matchesRule(
+                                        String(rule),
+                                        { ...call, input: record(call.input) },
+                                        places,
+                                    )));
+                        if (!matches || harness !== 'claude') return matches;
+                        const id = identity(hook);
+                        return !seen.has(id) && Boolean(seen.add(id));
+                    })
+                    .map((hook) => ({ owner, hook }));
+            });
+    }
+
+    /**
+     * Runs hooks of Claude Code, all at once. The outcomes come in the order in which the hooks ended,
+     * without those of hooks that go on by themselves: `later` gets these.
+     */
+    async claude(
+        moment: Moment,
+        payload: Payload,
+        later: (outcome: Outcome) => void = () => undefined,
+    ): Promise<Outcome[]> {
+        const found = this.matching('claude', moment);
+        const outcomes: Outcome[] = [];
+        await Promise.all(
+            found.map(async ({ owner, hook }) => {
+                const { async, asyncRewake } = hook.handler;
+                const running = this.run(owner, hook, moment, payload);
+                if (hook.type === 'command' && (async || asyncRewake))
+                    void running.then(later);
+                else outcomes.push(await running);
+            }),
+        );
+        return outcomes;
+    }
+
+    /** Runs hooks of Copilot CLI one after the other. `next` can end that, and changes their input. */
+    async copilot(
+        moment: () => Moment,
+        payload: Payload,
+        next: (outcome: Outcome) => boolean = () => true,
+    ): Promise<void> {
+        for (const { owner, hook } of this.matching('copilot', moment())) {
+            // Its plugin was turned off while an earlier one ran.
+            if (
+                !this.plugins().some((item) => ownerOf(item) === ownerOf(owner))
+            )
+                continue;
+            if (!next(await this.run(owner, hook, moment(), payload))) return;
+        }
+    }
+
+    /** Ends what plugins that are no longer on have running. */
+    keepOnly(plugins: BridgedPlugin[]): void {
+        const kept = new Set(plugins.map(ownerOf));
+        for (const [owner, controller] of this.running)
+            if (!kept.has(owner)) {
+                controller.abort();
+                this.running.delete(owner);
+                this.processes.stop(owner);
+            }
+    }
+
+    stop(): void {
+        this.keepOnly([]);
+        this.processes.stop();
+    }
+
+    /** Runs one hook. It never throws: a hook that can't run has a failure as its answer. */
+    async run(
+        owner: BridgedPlugin,
+        hook: HookDef,
+        moment: Moment,
+        payload: Payload,
+    ): Promise<Outcome> {
+        const id = ownerOf(owner);
+        const controller = this.running.get(id) ?? new AbortController();
+        this.running.set(id, controller);
+        const run = this.runners[hook.type];
+        const label = labelOf(hook);
+        // An `async` one may take as long as it likes.
+        const isFree = hook.format === 'claude' && hook.handler.async === true;
+        let answer: Answer;
+        try {
+            answer = run
+                ? await run(owner, hook, await payload(hook), {
+                      env: this.env,
+                      projectDir: this.projectDir,
+                      sessionID: moment.sessionID,
+                      signal: moment.signal
+                          ? AbortSignal.any([controller.signal, moment.signal])
+                          : controller.signal,
+                      ...(isFree ? {} : { timeoutMs: timeoutOf(hook) * 1000 }),
+                      moment,
+                  })
+                : { failure: 'the bridge cannot run this type' };
+        } catch (error) {
+            answer = {
+                failure: error instanceof Error ? error.message : String(error),
+            };
+        }
+        if (answer.failure !== undefined && !controller.signal.aborted)
+            this.warn(
+                `the ${hook.event} hook of ${owner.key} failed: ${withoutSecrets(owner, answer.failure)}`,
+            );
+        return { ...answer, hook, owner, label };
+    }
+}
+
+/** A text without the plugin's sensitive values, which a hook can have printed. */
+export function withoutSecrets(
+    { secrets }: Pick<BridgedPlugin, 'secrets'>,
+    text: string,
+): string {
+    const values = Object.values(secrets)
+        .map(String)
+        .filter(Boolean)
+        // A longer one first: it can hold another.
+        .sort((a, b) => b.length - a.length);
+    return values.reduce(
+        (result, value) => result.replaceAll(value, '***'),
+        text,
+    );
+}

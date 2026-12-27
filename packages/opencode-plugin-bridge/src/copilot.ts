@@ -10,6 +10,7 @@ import {
     record,
 } from './files.ts';
 import { isRecord } from './frontmatter.ts';
+import { turnsHooksOff, withoutHooks } from './hooks/settings.ts';
 import { localSource, openMarketplace } from './marketplace.ts';
 import { resolveServers } from './mcp.ts';
 import type { Discovery, Machine } from './types.ts';
@@ -51,6 +52,7 @@ export function discoverCopilot(
     const { installedPlugins } = read(path.join(store, 'config.json'));
     const mentioned = new Set<string>();
     const serversOff = [settings.disabledMcpServers];
+    let hooksOff = turnsHooksOff(settings);
     const repo = mergeEnabled(
         projectDirs.map((directory) => {
             const own: Record<string, unknown> = {};
@@ -65,6 +67,7 @@ export function discoverCopilot(
                     for (const key of Object.keys(record(found.enabledPlugins)))
                         mentioned.add(key);
                 serversOff.push(found.disabledMcpServers);
+                hooksOff ||= turnsHooksOff(found);
             }
             return own;
         }),
@@ -102,6 +105,7 @@ export function discoverCopilot(
             name,
             entry,
             boundary,
+            env,
         );
         const plugin = {
             harness: 'copilot' as const,
@@ -110,6 +114,7 @@ export function discoverCopilot(
             root,
             dataDir: path.join(store, 'plugin-data', ...data),
             userConfig: {},
+            secrets: {},
         };
         if (broken || !enabledHere) {
             result.off.push({ ...plugin, mcpServers: [], skippedServers: [] });
@@ -117,6 +122,12 @@ export function discoverCopilot(
         }
         result.plugins.push({
             ...plugin,
+            ...(hooksOff
+                ? withoutHooks(
+                      plugin,
+                      'turned off by disableAllHooks in the settings',
+                  )
+                : {}),
             ...resolveServers(plugin, declared, {
                 env,
                 projectDir: projectDirs.at(-1) ?? '',

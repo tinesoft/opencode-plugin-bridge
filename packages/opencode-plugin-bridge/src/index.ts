@@ -7,6 +7,7 @@ import { isDenied, isToolDenied, NOTHING, withLimits } from './agents.ts';
 import { discover } from './discover.ts';
 import { destination } from './files.ts';
 import { asString } from './frontmatter.ts';
+import { ASK, HookHost } from './hooks/host.ts';
 import { toolPrefix, withoutTaken } from './mcp.ts';
 import { readOptions } from './options.ts';
 import { isDynamic, render, runShell, type Shell } from './render.ts';
@@ -125,6 +126,10 @@ const plugin: Plugin.Plugin = {
                     editor.set(id, config);
         });
         await agents.follow();
+        // After the limits of agents: opencode runs hooks in this order, and no hook of a plugin may come
+        // before what refuses a call.
+        const hooks = new HookHost(ctx, () => current.plugins);
+        await hooks.register();
 
         // watchFile polls, which also covers a file that doesn't exist yet and one that is replaced
         // rather than written to, on every platform.
@@ -139,6 +144,7 @@ const plugin: Plugin.Plugin = {
                 ...former,
             ]);
             current = next;
+            hooks.follow();
             // At once: reloading the servers waits for the slowest of them.
             agents.limit();
             await Promise.all([
@@ -165,9 +171,10 @@ const plugin: Plugin.Plugin = {
             watched = new Set(files);
         };
         follow(current.watched);
-        return () => {
+        return async () => {
             follow([]);
             agents.stop();
+            await hooks.stop();
         };
     },
 };
@@ -269,6 +276,8 @@ async function limitAgents(
         const rules = await limitsOf(agent);
         if (!agent || !rules) return;
         const { action, resources, metadata } = event;
+        // The question whether a hook may have its way, about a call that is held to the limits itself.
+        if (action === ASK) return;
         // A command that opencode can't take apart is compared as a whole: `git x; if` is a `git *`.
         const unclear = action === 'shell' && metadata?.reason !== undefined;
         const refused =
@@ -307,6 +316,8 @@ async function limitAgents(
                     info.permissions.push(
                         { action: 'question', resource: '*', effect: 'deny' },
                         ...agent.limits,
+                        // For a hook that wants the user to be asked. It allows no tool.
+                        { action: ASK, resource: '*', effect: 'allow' },
                     );
                 });
             }

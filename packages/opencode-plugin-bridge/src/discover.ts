@@ -57,6 +57,8 @@ export function discover(
             skippedAgents: options.agents ? plugin.skippedAgents : [],
             mcpServers: options.mcp ? plugin.mcpServers : [],
             skippedServers: options.mcp ? plugin.skippedServers : [],
+            hooks: options.hooks ? plugin.hooks : [],
+            skippedHooks: options.hooks ? plugin.skippedHooks : [],
         });
     }
     result.off.push(
@@ -69,6 +71,9 @@ export function discover(
         commands: [],
         mcpServers: [],
         skippedServers: [],
+        hooks: [],
+        skippedHooks: [],
+        secrets: {},
     }));
     result.plugins = withLimits(withoutTaken(result.plugins));
     return result;

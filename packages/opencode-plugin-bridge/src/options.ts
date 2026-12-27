@@ -10,6 +10,8 @@ export interface Options {
     agents: boolean;
     /** Start the plugins' MCP servers. */
     mcp: boolean;
+    /** Run the plugins' hooks. */
+    hooks: boolean;
     /** Run the shell commands a skill or command embeds, when the user starts it. */
     shell: boolean;
     /** Plugins to leave out: `name`, `name@marketplace`, or either after `claude:` or `copilot:`. */
@@ -25,6 +27,7 @@ export const DEFAULTS: Options = {
     commands: true,
     agents: true,
     mcp: true,
+    hooks: true,
     shell: true,
     disable: [],
     userConfig: {},
@@ -61,6 +64,7 @@ export function readOptions(value: unknown): Options {
             key === 'commands' ||
             key === 'agents' ||
             key === 'mcp' ||
+            key === 'hooks' ||
             key === 'shell'
         ) {
             if (typeof item !== 'boolean')

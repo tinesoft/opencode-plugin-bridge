@@ -79,13 +79,35 @@ export interface AgentDef {
     notes: string[];
 }
 
-/** An MCP server or agent the bridge found and left out, and why. */
+export type HookType = 'command' | 'http' | 'mcp_tool' | 'prompt' | 'agent';
+
+/**
+ * How a hook is spoken to: Claude Code's way, or one of Copilot CLI's two. Which of those depends on how
+ * the event is spelt: `preToolUse`, or `PreToolUse` as in Claude Code.
+ */
+export type HookFormat = 'claude' | 'camel' | 'pascal';
+
+export interface HookDef {
+    /** The event, as its plugin spells it. */
+    event: string;
+    /** The same event in Claude Code's words. */
+    moment: string;
+    type: HookType;
+    format: HookFormat;
+    matcher?: string;
+    /** Its fields, checked. They can hold secrets: never print them. */
+    handler: Record<string, unknown>;
+    /** The folder of the file it is written in. */
+    directory: string;
+}
+
+/** An MCP server, agent or hook the bridge found and left out, and why. */
 export interface SkippedComponent {
     id: string;
     reason: string;
 }
 
-/** The skills, commands and agents found in one plugin directory. */
+/** The skills, commands, agents and hooks found in one plugin directory. */
 export interface Components {
     /** The plugin's own name, which prefixes every component. */
     name: string;
@@ -93,7 +115,10 @@ export interface Components {
     commands: CommandDef[];
     agents: AgentDef[];
     skippedAgents: SkippedComponent[];
-    /** Parts of the plugin the bridge does not carry over, such as `hooks`. */
+    hooks: HookDef[];
+    /** By event. */
+    skippedHooks: SkippedComponent[];
+    /** Parts of the plugin the bridge does not carry over, such as `LSP servers`. */
     notCarriedOver: string[];
     /** Problems that left something out. The rest of the plugin still loads. */
     issues: string[];
@@ -110,6 +135,8 @@ export interface BridgedPlugin extends Components {
     dataDir: string;
     /** Saved, non-sensitive `userConfig` values. */
     userConfig: Record<string, unknown>;
+    /** The sensitive ones, as the user gave them to the bridge. Never print them. */
+    secrets: Record<string, unknown>;
     mcpServers: McpServerDef[];
     skippedServers: SkippedComponent[];
 }

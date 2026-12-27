@@ -8,15 +8,27 @@ import {
     isFile,
     readObject,
     readText,
+    real,
     record,
 } from './files.ts';
 import { asBoolean, asString, isRecord, parseMarkdown } from './frontmatter.ts';
+import {
+    claudeEvents,
+    copilotEvents,
+    isPortable,
+    readClaudeHooks,
+    readCopilotHooks,
+    readHooksFile,
+    type DeclaredHooks,
+    type HookSource,
+} from './hooks/declare.ts';
 import type { DeclaredServers } from './mcp.ts';
 import type {
     AgentDef,
     CommandDef,
     Components,
     Harness,
+    Machine,
     SkillDef,
 } from './types.ts';
 
@@ -30,14 +42,19 @@ export interface MarketplaceEntry {
     commands?: unknown;
     agents?: unknown;
     mcpServers?: unknown;
+    /** An object by event. Only Claude Code takes them from here. */
+    hooks?: unknown;
 }
 
 /** A plugin's files, before its MCP servers are made ready to start. */
 export interface Loaded extends Components {
     declared: DeclaredServers;
+    /** Why the plugin's harness doesn't load it, if so. */
+    unusable?: string;
 }
 
 interface Target {
+    harness: Harness;
     root: string;
     /** Paths may not lead outside this directory: the plugin, or its local marketplace. */
     boundary: string;
@@ -46,6 +63,8 @@ interface Target {
     commands: Map<string, CommandDef>;
     /** With the reason for one that is left out. */
     agents: Map<string, AgentDef | string>;
+    /** Skills and agents that have hooks of their own. */
+    withHooks: string[];
     issues: string[];
 }
 
@@ -64,6 +83,7 @@ export function loadClaudePlugin(
     const manifestFile = path.join(root, '.claude-plugin', 'plugin.json');
     const own = readObject(manifestFile);
     const target = createTarget(
+        'claude',
         root,
         boundary,
         asString(own?.name) ?? fallbackName,
@@ -76,10 +96,11 @@ export function loadClaudePlugin(
         entry.strict === false &&
         (entry.skills !== undefined ||
             entry.commands !== undefined ||
-            entry.agents !== undefined);
+            entry.agents !== undefined ||
+            entry.hooks !== undefined);
     if (conflict) {
         target.issues.push('plugin.json and the marketplace entry conflict');
-        return finish(target, own, { rules: 'claude', servers: {} });
+        return finish(target, own, { rules: 'claude', servers: {} }, NO_HOOKS);
     }
 
     const defaultSkills = path.join(root, 'skills');
@@ -117,10 +138,76 @@ export function loadClaudePlugin(
             declaredServers(target, item),
         ),
     ];
-    return finish(target, own, {
-        rules: 'claude',
-        servers: Object.assign({}, ...servers),
-    });
+    return finish(
+        target,
+        own,
+        { rules: 'claude', servers: Object.assign({}, ...servers) },
+        claudeHooks(target, own, entry),
+    );
+}
+
+const NO_HOOKS: DeclaredHooks = { hooks: [], skippedHooks: [], issues: [] };
+
+/** The hooks of the manifest and those of the default file, in that order. */
+function claudeHooks(
+    target: Target,
+    manifest: Record<string, unknown> | undefined,
+    entry: MarketplaceEntry,
+): DeclaredHooks {
+    const sources: HookSource[] = [];
+    const issues: string[] = [];
+    let unusable: string | undefined;
+    const drop = (name: string) =>
+        (unusable ??= `Claude Code does not load it: ${name} is not valid`);
+    const seen = new Set<string>();
+    const addFile = (file: string, name: string) => {
+        if (seen.has(real(file))) return;
+        seen.add(real(file));
+        const content = readHooksFile(file, false);
+        const events = content && claudeEvents(content);
+        if (events === 'malformed') drop(name);
+        else if (events)
+            sources.push({ name, directory: path.dirname(file), events });
+        else issues.push(`${name} has no hooks that can be read`);
+    };
+    const manifestName = '"hooks" in plugin.json';
+    for (const item of list(manifest?.hooks)) {
+        if (isRecord(item))
+            sources.push({
+                name: 'plugin.json',
+                directory: target.root,
+                events: item,
+            });
+        else if (typeof item !== 'string' || !item.startsWith('./'))
+            drop(manifestName);
+        else {
+            const file = inside(target, item, 'hooks');
+            if (file && isDirectory(file)) drop(manifestName);
+            else if (file) addFile(file, item);
+        }
+    }
+    const usual = path.join(target.root, 'hooks', 'hooks.json');
+    if (isFile(usual)) {
+        if (contains(target.boundary, usual))
+            addFile(usual, 'hooks/hooks.json');
+        else issues.push('hooks/hooks.json leads outside the plugin');
+    }
+    const result = readClaudeHooks(
+        sources,
+        entry.hooks === undefined
+            ? undefined
+            : {
+                  name: 'the marketplace entry',
+                  directory: target.root,
+                  events: entry.hooks,
+              },
+    );
+    unusable ??= result.unusable;
+    return {
+        ...result,
+        issues: [...issues, ...result.issues],
+        ...(unusable ? { unusable } : {}),
+    };
 }
 
 const COPILOT_MANIFESTS = [
@@ -140,6 +227,7 @@ export function loadCopilotPlugin(
     fallbackName: string,
     entry: MarketplaceEntry = {},
     boundary = root,
+    env: Machine['env'] = {},
 ): Loaded {
     const standard = readObject(path.join(root, 'plugin.json'));
     if (
@@ -148,6 +236,7 @@ export function loadCopilotPlugin(
         )
     ) {
         const target = createTarget(
+            'copilot',
             root,
             boundary,
             asString(standard?.name) ?? fallbackName,
@@ -176,6 +265,7 @@ export function loadCopilotPlugin(
             target,
             undefined,
             { rules: 'standard', servers: standardServers(target) },
+            copilotHooks(target, env, 'com.github.copilot/hooks/hooks.json'),
             'com.github.copilot',
         );
     }
@@ -185,6 +275,7 @@ export function loadCopilotPlugin(
     );
     const own = file === undefined ? undefined : readObject(file);
     const target = createTarget(
+        'copilot',
         root,
         boundary,
         asString(own?.name) ?? fallbackName,
@@ -224,17 +315,81 @@ export function loadCopilotPlugin(
         defaultServers(target, '.mcp.json') ??
         defaultServers(target, '.github/mcp.json') ??
         (declared === undefined ? {} : declaredServers(target, declared));
-    return finish(target, own, { rules: 'copilot', servers });
+    return finish(
+        target,
+        own,
+        { rules: 'copilot', servers },
+        copilotHooks(target, env, own?.hooks, 'hooks.json', 'hooks/hooks.json'),
+    );
 }
 
-function createTarget(root: string, boundary: string, name: string): Target {
+/** The hooks of the first place that has some: Copilot CLI doesn't add those of the others. */
+function copilotHooks(
+    target: Target,
+    env: Machine['env'],
+    ...places: unknown[]
+): DeclaredHooks {
+    const issues: string[] = [];
+    for (const [index, place] of places.entries()) {
+        if (place === undefined) continue;
+        if (isRecord(place)) {
+            if (place.hooks === undefined)
+                return readCopilotHooks(
+                    {
+                        name: 'plugin.json',
+                        directory: target.root,
+                        events: place,
+                    },
+                    env,
+                );
+        } else if (typeof place === 'string') {
+            const file = path.resolve(target.root, place);
+            // One that is missing leaves the usual places.
+            if (!isFile(file)) continue;
+            if (contains(target.boundary, file)) {
+                const content = readHooksFile(file, true);
+                if (isPortable(content)) continue;
+                const found = content && copilotEvents(content);
+                if (found?.off) return { ...NO_HOOKS, issues };
+                if (found)
+                    return readCopilotHooks(
+                        {
+                            name: place,
+                            directory: path.dirname(file),
+                            events: found.events,
+                        },
+                        env,
+                    );
+                issues.push(`${place} is not a valid hooks file`);
+                continue;
+            }
+        }
+        // What the manifest says instead of a usable place isn't made up for.
+        issues.push(
+            index === 0 && places.length > 1
+                ? '"hooks" in plugin.json is not valid, or leads outside the plugin'
+                : `${String(place)} leads outside the plugin`,
+        );
+        return { ...NO_HOOKS, issues };
+    }
+    return { ...NO_HOOKS, issues };
+}
+
+function createTarget(
+    harness: Harness,
+    root: string,
+    boundary: string,
+    name: string,
+): Target {
     return {
+        harness,
         root,
         boundary,
         name,
         skills: new Map(),
         commands: new Map(),
         agents: new Map(),
+        withHooks: [],
         issues: [],
     };
 }
@@ -243,10 +398,10 @@ function finish(
     target: Target,
     manifest: Record<string, unknown> | undefined,
     declared: DeclaredServers,
+    { hooks, skippedHooks, issues, unusable }: DeclaredHooks,
     base = '.',
 ): Loaded {
     const parts: [name: string, field: string, ...files: string[]][] = [
-        ['hooks', 'hooks', 'hooks/hooks.json', 'hooks.json'],
         [
             'LSP servers',
             'lspServers',
@@ -267,19 +422,36 @@ function finish(
         skippedAgents: [...target.agents].flatMap(([id, reason]) =>
             typeof reason === 'string' ? [{ id, reason }] : [],
         ),
-        notCarriedOver: parts
-            .filter(
-                ([, field, ...files]) =>
-                    manifest?.[field] !== undefined ||
-                    files.some(
-                        (file) =>
-                            existsSync(path.join(target.root, file)) ||
-                            existsSync(path.join(target.root, base, file)),
-                    ),
+        hooks,
+        skippedHooks: [
+            ...skippedHooks,
+            ...target.withHooks.map((id) => ({
+                id: `in the frontmatter of ${id}`,
+                reason: 'the bridge does not carry these over yet',
+            })),
+        ],
+        notCarriedOver: [
+            ...parts
+                .filter(
+                    ([, field, ...files]) =>
+                        manifest?.[field] !== undefined ||
+                        files.some(
+                            (file) =>
+                                existsSync(path.join(target.root, file)) ||
+                                existsSync(path.join(target.root, base, file)),
+                        ),
+                )
+                .map(([name]) => name),
+            ...(base !== '.' &&
+            isPortable(
+                readHooksFile(path.join(target.root, 'hooks.json'), true),
             )
-            .map(([name]) => name),
-        issues: target.issues,
+                ? ['portable hooks']
+                : []),
+        ],
+        issues: [...target.issues, ...issues],
         declared,
+        ...(unusable ? { unusable } : {}),
     };
 }
 
@@ -402,6 +574,9 @@ function addSkill(target: Target, file: string, naming: Naming): void {
     }
     const id = `${target.name}:${leaf}`;
     if (target.skills.has(id)) return;
+    // Copilot CLI ignores them there.
+    if (target.harness === 'claude' && data.hooks !== undefined)
+        target.withHooks.push(`skill ${id}`);
     const description = [asString(data.description), asString(data.when_to_use)]
         .filter(Boolean)
         .join(' ');
@@ -536,6 +711,9 @@ function addAgent(
     }
     try {
         target.agents.set(id, readAgent(harness, id, file, markdown));
+        // Claude Code ignores them there.
+        if (harness === 'copilot' && markdown.data.hooks !== undefined)
+            target.withHooks.push(`agent ${id}`);
     } catch (error) {
         if (!(error instanceof Unusable)) throw error;
         target.agents.set(id, error.message);

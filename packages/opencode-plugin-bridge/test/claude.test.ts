@@ -100,11 +100,13 @@ describe('names and components', () => {
     });
 
     it('reports the parts it does not carry over', () => {
-        home.write('p/hooks/hooks.json', {})
+        home.write('p/.lsp.json', {})
             .write('p/.mcp.json', {})
             .write('p/agents/a.md', '');
         home.claude({ 'x@m': [user('p')] });
-        expect(home.discover().plugins[0]?.notCarriedOver).toEqual(['hooks']);
+        expect(home.discover().plugins[0]?.notCarriedOver).toEqual([
+            'LSP servers',
+        ]);
     });
 });
 

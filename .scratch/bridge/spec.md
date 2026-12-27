@@ -107,6 +107,16 @@ Hooks
 - A hook that can't run or times out before a tool call does what its harness does in that case (ADR 0007).
 - A hook's `allow` never skips an `ask` rule of the user, nor lifts a `deny`.
 - All hook types are carried over: `command`, `http`, `prompt`, `agent` and `mcp_tool`. The portable hooks of Agent Plugins 1.1 (ticket 04) and hooks in frontmatter (ticket 05) come later.
+- A Claude Code plugin with a malformed hook on `PreToolUse` or `PermissionRequest` is dropped by Claude Code. The bridge carries over nothing of it, with the reason in `list`. On other events only that hook is left out. In Copilot CLI one malformed entry rejects all hooks of the plugin, and the rest of it stays.
+- The plugin's hooks run after the agents' own checks (ADR 0006), and only ever refuse, ask or change the input. opencode judges the changed input again, by the user's rules and the agent's limits.
+- A hook's `ask` asks the user through `ctx.permission.assert`, with a permission of the bridge's own (`opencode-plugin-bridge:hook`). No rule can answer it, so an `always` doesn't last. Claude Code's `defer` counts as `ask`.
+- Claude Code's hooks see a `patch` of opencode as one `Edit` or `Write` per file. A patch that can't be read is refused when a hook checks `Edit` or `Write`.
+- A prompt that a hook blocks fails in opencode with a bare server error. The reason is in opencode's log.
+- `disableAllHooks` in any settings file turns hooks off, and a repository's `false` doesn't turn them on. Of Claude Code's managed settings, `allowManagedHooksOnly` counts too.
+- A script of a Copilot CLI hook that isn't executable starts through its first line. Copilot CLI makes it executable, but the store is never written.
+- Hooks run in a process group of their own, which ends with its plugin, with opencode, or at the hook's timeout.
+- `list` names the events of a plugin's hooks, not what they run. A failure in the log has no sensitive value in it.
+- Copilot CLI's `prompt` hook on the start of a session isn't carried over: it would start work in every new session.
 - A `prompt` or `agent` hook uses the model it names if exactly one of the user's own providers has it, else the session's. It never picks one of opencode's free models by itself.
 - MIT-licensed code of other bridges may be reused, with attribution.
 - The bridge is a public npm package.

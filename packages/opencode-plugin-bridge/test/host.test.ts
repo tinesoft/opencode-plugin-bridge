@@ -11,6 +11,10 @@ type Hook = (event: Record<string, unknown>) => Promise<void>;
 type Info = { permissions: Rule[] };
 const never = new Promise<never>(() => undefined);
 
+async function* silence() {
+    yield await never;
+}
+
 /** As much of opencode as the bridge's agents need. */
 class Host {
     servers: string[] = [];
@@ -88,7 +92,13 @@ class Host {
                 },
                 list: () => Promise.resolve([]),
             },
-            event: { subscribe: () => this.events() },
+            session: { hook: () => Promise.resolve() },
+            event: {
+                subscribe: ({ types }: { types: readonly string[] }) =>
+                    types.includes('mcp.status.changed')
+                        ? this.events()
+                        : silence(),
+            },
         };
         return plugin.setup(context as unknown as Plugin.Context);
     };

@@ -24,11 +24,18 @@ interface AcpMessage {
     params?: { update?: { availableCommands?: { name: string }[] } };
 }
 
-interface ModelRequest {
+export interface ModelRequest {
     model: string;
     messages: { role: string; content: unknown }[];
     tools?: { name?: string; function?: { name: string } }[];
 }
+
+/** What the stub model answers: a text, calls of tools, an error, or nothing at all. */
+export type Step =
+    | string
+    | { tool: string; input: object }[]
+    | { status: number }
+    | 'HANG';
 
 /** A prompt that makes the stub model call a tool. The input can hold such a prompt, for a subagent. */
 export const use = (tool: string, input: object) =>
@@ -48,12 +55,20 @@ export const toolNames = ({ tools = [] }: ModelRequest) =>
  * tool, and `RUN <code>` the execute tool, through which opencode offers MCP tools. */
 class StubModel {
     readonly requests: ModelRequest[] = [];
+    /** Decides an answer, in place of what the prompt says. */
+    script?: (request: ModelRequest) => Step;
+    private calls = 0;
     private readonly server: Server = createServer((request, response) => {
         let body = '';
         request.on('data', (chunk) => (body += chunk));
         request.on('end', () => {
             const parsed = JSON.parse(body) as ModelRequest;
             this.requests.push(parsed);
+            const step = this.script?.(parsed);
+            if (step !== undefined) {
+                const isClaude = request.url?.startsWith('/v1/messages');
+                return void this.follow(response, step, Boolean(isClaude));
+            }
             if (request.url?.startsWith('/v1/messages'))
                 return void answerClaude(response, parsed);
             const last = parsed.messages.at(-1);
@@ -98,7 +113,58 @@ class StubModel {
         });
     });
 
+    private follow(
+        response: ServerResponse,
+        step: Step,
+        isClaude: boolean,
+    ): void {
+        if (step === 'HANG') return;
+        if (typeof step === 'object' && 'status' in step) {
+            response.writeHead(step.status, {
+                'content-type': 'application/json',
+            });
+            const error = { type: 'invalid_request_error', message: 'no' };
+            response.end(JSON.stringify({ type: 'error', error }));
+            return;
+        }
+        const calls = (typeof step === 'string' ? [] : step).map(
+            ({ tool, input }) => ({
+                id: `call_${++this.calls}`,
+                name: tool,
+                input: JSON.stringify(input),
+            }),
+        );
+        const text = typeof step === 'string' ? step : '';
+        response.writeHead(200, { 'content-type': 'text/event-stream' });
+        if (isClaude) return sendClaude(response, text, calls);
+        const chunk = (choice: object) =>
+            `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, ...choice }] })}\n\n`;
+        const delta = calls.length
+            ? {
+                  tool_calls: calls.map(({ id, name, input }, index) => ({
+                      index,
+                      id,
+                      type: 'function',
+                      function: { name, arguments: input },
+                  })),
+              }
+            : { content: text };
+        response.end(
+            chunk({
+                delta: { role: 'assistant', ...delta },
+                finish_reason: null,
+            }) +
+                chunk({
+                    delta: {},
+                    finish_reason: calls.length ? 'tool_calls' : 'stop',
+                }) +
+                'data: [DONE]\n\n',
+        );
+    }
+
     async start(): Promise<number> {
+        if (this.server.listening)
+            return (this.server.address() as AddressInfo).port;
         await new Promise<void>((resolve) =>
             this.server.listen(0, '127.0.0.1', resolve),
         );
@@ -107,6 +173,7 @@ class StubModel {
 
     stop(): void {
         this.server.close();
+        this.server.closeAllConnections();
     }
 }
 
@@ -120,6 +187,14 @@ function answerClaude(
         ? undefined
         : requestedCall(text);
     response.writeHead(200, { 'content-type': 'text/event-stream' });
+    sendClaude(response, 'done', call ? [{ ...call, id: 'call_1' }] : []);
+}
+
+function sendClaude(
+    response: ServerResponse,
+    text: string,
+    calls: { id: string; name: string; input: string }[],
+): void {
     const send = (type: string, data: object) =>
         response.write(
             `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`,
@@ -135,21 +210,24 @@ function answerClaude(
             usage,
         },
     });
-    send('content_block_start', {
-        index: 0,
-        content_block: call
-            ? { type: 'tool_use', id: 'call_1', name: call.name, input: {} }
-            : { type: 'text', text: '' },
-    });
-    send('content_block_delta', {
-        index: 0,
-        delta: call
-            ? { type: 'input_json_delta', partial_json: call.input }
-            : { type: 'text_delta', text: 'done' },
-    });
-    send('content_block_stop', { index: 0 });
+    const blocks = calls.length
+        ? calls.map(({ id, name, input }) => ({
+              block: { type: 'tool_use', id, name, input: {} },
+              delta: { type: 'input_json_delta', partial_json: input },
+          }))
+        : [
+              {
+                  block: { type: 'text', text: '' },
+                  delta: { type: 'text_delta', text },
+              },
+          ];
+    for (const [index, { block, delta }] of blocks.entries()) {
+        send('content_block_start', { index, content_block: block });
+        send('content_block_delta', { index, delta });
+        send('content_block_stop', { index });
+    }
     send('message_delta', {
-        delta: { stop_reason: call ? 'tool_use' : 'end_turn' },
+        delta: { stop_reason: calls.length ? 'tool_use' : 'end_turn' },
         usage,
     });
     send('message_stop', {});
@@ -173,7 +251,10 @@ export class Rig {
     /** The folder that every CLI runs in. */
     project = path.join(this.root, 'project');
     readonly model = new StubModel();
-    private readonly env: NodeJS.ProcessEnv;
+    /** The environment of every CLI. */
+    readonly env: NodeJS.ProcessEnv;
+    /** What opencode has printed. */
+    log = '';
     private server?: ChildProcess;
     private modelUrl = '';
     private url = '';
@@ -330,6 +411,44 @@ export default {
         return this.model.requests.slice(before);
     }
 
+    /** Runs one prompt in a CLI that may use every tool, whatever comes of it. */
+    async promptCli(
+        name: 'claude' | 'copilot',
+        prompt: string,
+        ...flags: string[]
+    ): Promise<string> {
+        const isClaude = name === 'claude';
+        const child = run(
+            path.join(BIN, name),
+            [
+                '-p',
+                prompt,
+                ...(isClaude
+                    ? ['--allowedTools', 'Bash Read Write Edit Agent Skill']
+                    : ['--allow-all-tools']),
+                ...flags,
+            ],
+            {
+                cwd: this.project,
+                env: isClaude
+                    ? {
+                          ...this.env,
+                          ANTHROPIC_API_KEY: 'sk-ant-not-a-key',
+                          ANTHROPIC_BASE_URL: this.modelUrl.replace(
+                              /\/v1$/,
+                              '',
+                          ),
+                      }
+                    : this.copilotEnv,
+            },
+        );
+        child.child.stdin?.end();
+        return child.then(
+            ({ stdout }) => stdout,
+            (error: { stdout?: string }) => String(error.stdout),
+        );
+    }
+
     /** Copilot CLI with the stub as its model, which needs no sign-in. */
     private get copilotEnv(): NodeJS.ProcessEnv {
         return {
@@ -420,11 +539,15 @@ export default {
         );
     }
 
+    async startModel(): Promise<void> {
+        this.modelUrl = `http://127.0.0.1:${await this.model.start()}/v1`;
+    }
+
     async startOpencode(
         plugin: string | object = PACKAGE,
         config: object = {},
     ): Promise<void> {
-        this.modelUrl = `http://127.0.0.1:${await this.model.start()}/v1`;
+        await this.startModel();
         this.write('home/.config/opencode/opencode.json', {
             plugins: [plugin],
             providers: {
@@ -435,7 +558,8 @@ export default {
                         baseURL: this.modelUrl,
                         apiKey: 'x',
                     },
-                    models: { m: { name: 'm' } },
+                    // opencode gives models of this family other tools.
+                    models: { m: { name: 'm' }, 'gpt-5': { name: 'g' } },
                 },
             },
             model: 'stub/m',
@@ -454,6 +578,8 @@ export default {
         await new Promise<void>((resolve, reject) => {
             let output = '';
             const read = (chunk: Buffer) => {
+                this.log += chunk;
+                if (this.url && this.password) return;
                 output += chunk;
                 this.url = /listening on (http\S+)/.exec(output)?.[1] ?? '';
                 this.password = /server password (\S+)/.exec(output)?.[1] ?? '';
@@ -554,9 +680,14 @@ export default {
         }
     }
 
+    stopOpencode(): void {
+        if (this.server) stopGroup(this.server);
+        this.server = undefined;
+    }
+
     stop(): void {
         this.model.stop();
-        if (this.server) stopGroup(this.server);
+        this.stopOpencode();
         rmSync(this.root, {
             recursive: true,
             force: true,

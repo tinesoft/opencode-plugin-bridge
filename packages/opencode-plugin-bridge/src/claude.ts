@@ -13,6 +13,7 @@ import {
     record,
 } from './files.ts';
 import { isRecord } from './frontmatter.ts';
+import { turnsHooksOff, withoutHooks } from './hooks/settings.ts';
 import { localSource, openMarketplace } from './marketplace.ts';
 import { resolveServers } from './mcp.ts';
 import { DEFAULTS, type Options } from './options.ts';
@@ -99,6 +100,22 @@ export function discoverClaude(
         repoSettings,
         env,
     );
+
+    // A repository can turn hooks off, not on again (ADR 0002).
+    const allOff = [
+        userSettings,
+        ...managedSettings.map(({ settings }) => settings),
+        ...repoSettings,
+    ].some(turnsHooksOff);
+    const onlyManaged = managedSettings.some(
+        ({ settings }) => settings.allowManagedHooksOnly === true,
+    );
+    const hooksOff = (key: string) =>
+        allOff
+            ? 'turned off by disableAllHooks in the settings'
+            : onlyManaged && managed[key] !== true
+              ? 'managed settings allow only their own hooks'
+              : '';
 
     const keys = new Set([
         ...Object.keys(registry),
@@ -195,7 +212,7 @@ export function discoverClaude(
             readObject(path.join(root, '.claude-plugin', 'plugin.json')) ??
                 listed,
         );
-        const { declared, ...components } = loadClaudePlugin(
+        const { declared, unusable, ...components } = loadClaudePlugin(
             root,
             name,
             entry,
@@ -214,8 +231,10 @@ export function discoverClaude(
                 key.replace(/[^A-Za-z0-9_-]/g, '-'),
             ),
             userConfig: savedConfig(userSettings, key, manifest),
+            secrets: {},
         };
-        if (!on) {
+        if (on && unusable) skip(unusable);
+        if (!on || unusable) {
             result.off.push({ ...plugin, mcpServers: [], skippedServers: [] });
             continue;
         }
@@ -228,8 +247,19 @@ export function discoverClaude(
                 plugin.issues.push(
                     `the bridge option userConfig has "${field}", which is not a sensitive value of this plugin`,
                 );
+        for (const field of plugin.hooks.length ? sensitive : [])
+            if (secrets[field] === undefined)
+                plugin.issues.push(
+                    `its hooks run without the sensitive value "${field}": give it in the bridge option userConfig, under "${key}"`,
+                );
         result.plugins.push({
             ...plugin,
+            secrets: Object.fromEntries(
+                Object.entries(secrets).filter(([field]) =>
+                    sensitive.includes(field),
+                ),
+            ),
+            ...(hooksOff(key) ? withoutHooks(plugin, hooksOff(key)) : {}),
             ...resolveServers(plugin, declared, {
                 env,
                 projectDir: projectDirs.at(-1) ?? '',
@@ -253,6 +283,7 @@ function marketplaceEntry(value: unknown): MarketplaceEntry {
         ...(entry.mcpServers === undefined
             ? {}
             : { mcpServers: entry.mcpServers }),
+        ...(entry.hooks === undefined ? {} : { hooks: entry.hooks }),
         ...(entry.strict === false ? { strict: false } : {}),
         isMarketplaceRoot:
             typeof source === 'string' &&

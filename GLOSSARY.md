@@ -21,7 +21,7 @@ A plugin's id in its harness's `enabledPlugins`, `name@marketplace`.
 _Avoid_: Id (that is a component's)
 
 **Component**:
-A part of a plugin: a skill, a command, an agent or an MCP server, and later a hook.
+A part of a plugin: a skill, a command, an agent, an MCP server or a hook.
 
 **Id**:
 What the host calls a component: `plugin:component`.
