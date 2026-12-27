@@ -241,6 +241,7 @@ function main(args: string[]): number {
             hooks: plugin.hooks.map(({ event, type }) => ({ event, type })),
             userConfig: undefined,
             secrets: undefined,
+            httpLimits: undefined,
         }));
         console.log(
             JSON.stringify(

@@ -78,7 +78,7 @@ export class ToolCalls {
                 String(handler.server),
                 String(handler.tool),
                 fillPaths(handler.input ?? {}, input),
-                { ...moment.source, id, signal: both },
+                { sessionID: moment.source?.root, id, signal: both },
             );
             // A server can ignore that the call has ended.
             const ended = new Promise<never>((_, reject) => {
@@ -159,12 +159,10 @@ export class ToolCalls {
         input: unknown,
         {
             sessionID,
-            messageID = `msg_${randomUUID()}`,
             id,
             signal,
         }: {
-            sessionID?: string;
-            messageID?: string;
+            sessionID: string | undefined;
             id: string;
             signal: AbortSignal;
         },
@@ -180,7 +178,7 @@ export class ToolCalls {
             sessionID: sessionID as never,
             // Whose rules hold. An agent of a plugin has limits of its own.
             agent: (isLimited ? 'build' : (session.agent ?? 'build')) as never,
-            messageID: messageID as never,
+            messageID: `msg_${randomUUID()}` as never,
             id: id as never,
             signal,
             progress: () => Promise.resolve(),

@@ -9,7 +9,14 @@ import { isRecord } from '../frontmatter.ts';
 import { toolPrefix } from '../mcp.ts';
 import type { BridgedPlugin, HookDef } from '../types.ts';
 import { forModel } from './answers.ts';
-import { Engine, type Moment, type Outcome, type Payload } from './engine.ts';
+import {
+    Engine,
+    withoutSecrets,
+    type Moment,
+    type Outcome,
+    type Payload,
+} from './engine.ts';
+import { ANSWER, Judge, VERIFIER, type ModelRef } from './judge.ts';
 import { ToolCalls } from './mcp-tool.ts';
 import {
     agentName,
@@ -51,7 +58,9 @@ interface State {
     parent?: string;
     root: string;
     agent?: string;
-    model?: string;
+    /** It checks another session for an `agent` hook. */
+    isVerifier?: boolean;
+    model?: ModelRef;
     prompt?: string;
     /** Set once the hooks for its start have run, or do. */
     started?: Promise<void>;
@@ -83,6 +92,9 @@ export class HookHost {
     private readonly engine: Engine;
     private readonly transcripts: Transcripts;
     private readonly calls: ToolCalls;
+    private readonly judge: Judge;
+    /** Sessions of `agent` hooks. An event of one can still come when it is gone. */
+    private readonly verifiers = new Set<string>();
     private readonly states = new Map<string, Promise<State>>();
     /** Why the user is asked, by call. */
     private readonly reasons = new Map<string, string>();
@@ -99,7 +111,22 @@ export class HookHost {
         this.calls = new ToolCalls(ctx, plugins);
         this.engine = new Engine(plugins, directory, process.env, warn, {
             mcp_tool: this.calls.run,
+            prompt: (...run) => this.judge.prompt(...run),
+            agent: (...run) => this.judge.agent(...run),
         });
+        this.judge = new Judge(
+            ctx,
+            {
+                modelOf: (id) => this.modelOf(id),
+                messages: (id) => this.messages(id),
+                adopt: (id, origin) => this.adopt(id, origin),
+                isVerifier: (id) => this.verifiers.has(id),
+            },
+            () =>
+                plugins().some(({ hooks }) =>
+                    hooks.some(({ type }) => type === 'agent'),
+                ),
+        );
     }
 
     private get directory(): string {
@@ -108,6 +135,7 @@ export class HookHost {
 
     async register(): Promise<void> {
         const { ctx } = this;
+        await this.judge.register();
         await ctx.tool.hook('execute.before', (event) => this.before(event));
         await ctx.tool.hook('execute.after', (event) =>
             this.quietly(() => this.after(event)),
@@ -116,7 +144,10 @@ export class HookHost {
         await ctx.session.hook('prompt', (event) => this.prompt(event));
         await ctx.session.hook('context', async ({ sessionID, model }) => {
             if (!this.isActive) return;
-            (await this.state(sessionID)).model = model.id;
+            (await this.state(sessionID)).model = {
+                providerID: model.providerID,
+                id: model.id,
+            };
         });
         await ctx.session.hook('experimental.step', (event) =>
             this.quietly(() => this.step(event)),
@@ -190,13 +221,58 @@ export class HookHost {
         };
     }
 
+    private async adopt(sessionID: string, origin: string): Promise<void> {
+        this.verifiers.add(sessionID);
+        const { root } = await this.state(origin);
+        const state: State = {
+            id: sessionID,
+            parent: origin,
+            root,
+            agent: VERIFIER,
+            isVerifier: true,
+            // It has no start or end of its own for hooks.
+            started: Promise.resolve(),
+            notes: [],
+            continued: 0,
+            isContinuing: false,
+            batch: [],
+            running: new Map(),
+        };
+        this.states.set(sessionID, Promise.resolve(state));
+    }
+
+    /** Before its first request a session can have none that is known: opencode's default is used then too. */
+    private async modelOf(sessionID: string): Promise<ModelRef | undefined> {
+        const { model } = await this.state(sessionID);
+        if (model) return model;
+        const last = (await this.messages(sessionID)).findLast(
+            (message) => message.type === 'assistant',
+        );
+        const found =
+            last?.model ??
+            (
+                await this.ctx.session.get({
+                    sessionID: sessionID as never,
+                })
+            ).model;
+        return found && { providerID: found.providerID, id: found.id };
+    }
+
     private messages(sessionID: string): Promise<Messages> {
         return this.ctx.session.context({ sessionID: sessionID as never });
     }
 
     /** The input of the hooks of one moment. It is only put together when there is a hook. */
     private payload(state: State, event: string, fields: Fields): Payload {
-        const { id, parent, root, agent = '', model, prompt } = state;
+        const {
+            id,
+            parent,
+            root,
+            agent = '',
+            model,
+            prompt,
+            isVerifier,
+        } = state;
         const now = new Date();
         const cwd = this.directory;
         let transcript: Promise<string> | undefined;
@@ -212,10 +288,12 @@ export class HookHost {
                     hook_event_name: event,
                     ...(prompt ? { prompt_id: prompt } : {}),
                     permission_mode: 'default',
-                    ...(model ? { model } : {}),
-                    ...(parent
-                        ? { agent_id: id, agent_type: agentName(agent) }
-                        : {}),
+                    ...(model ? { model: model.id } : {}),
+                    ...(isVerifier
+                        ? { agent_id: `hook-agent-${id}` }
+                        : parent
+                          ? { agent_id: id, agent_type: agentName(agent) }
+                          : {}),
                     ...fields.claude,
                 };
             }
@@ -293,7 +371,8 @@ export class HookHost {
             {
                 ...moment,
                 sessionID: state.root,
-                source: { sessionID: state.root },
+                source: { sessionID: state.id, root: state.root },
+                ...(state.isVerifier ? { without: ['agent'] } : {}),
             },
             this.payload(state, name, { claude: fields }),
             this.later(state, about),
@@ -303,7 +382,7 @@ export class HookHost {
             if (context && name !== 'Stop' && name !== 'SubagentStop')
                 state.notes.push(noteOf(about, context));
         const end = outcomes.find((outcome) => outcome.end !== undefined);
-        if (end) state.ending = end.end ?? '';
+        if (end) state.ending = safely(end, end.end ?? '');
         return outcomes;
     }
 
@@ -345,7 +424,8 @@ export class HookHost {
 
     /** Before a tool call. It throws to refuse the call, and opencode then judges the input it leaves. */
     private async before(event: Before): Promise<void> {
-        if (!this.isActive) return;
+        // An answer to a hook is nothing for hooks.
+        if (!this.isActive || event.tool === ANSWER) return;
         const { sessionID, id, codemode } = event;
         const state = await this.state(sessionID);
         state.agent = event.agent;
@@ -528,6 +608,15 @@ export class HookHost {
     private async evaluate(event: Evaluation): Promise<void> {
         const { action, source, effect, sessionID } = event;
         const id = source?.type === 'tool' ? source.id : undefined;
+        // Nobody sees the session of a hook, so nobody could answer.
+        if (
+            this.verifiers.has(sessionID) &&
+            (effect === 'ask' || action === ASK)
+        ) {
+            event.effect = 'deny';
+            event.message = 'This needs the approval of the user.';
+            return;
+        }
         if (action === ASK) {
             if (effect !== 'deny') event.effect = 'ask';
             const reason = id === undefined ? undefined : this.reasons.get(id);
@@ -598,6 +687,7 @@ export class HookHost {
     /** After a tool call. It changes what the model gets, and never fails the call. */
     private async after(event: After): Promise<void> {
         const { sessionID, id } = event;
+        if (event.tool === ANSWER) return;
         const state = await this.state(sessionID);
         const running = state.running.get(id);
         state.running.delete(id);
@@ -742,7 +832,7 @@ export class HookHost {
 
     /** A prompt of the user, or the task of a subagent. It throws to refuse it. */
     private async prompt(event: SessionHooks['prompt']): Promise<void> {
-        if (!this.isActive) return;
+        if (!this.isActive || this.verifiers.has(event.sessionID)) return;
         const state = await this.state(event.sessionID);
         clearTimeout(state.idle);
         state.prompt = randomUUID();
@@ -887,6 +977,7 @@ export class HookHost {
         sessionID,
         background,
     }: SessionHooks['experimental.idle']): Promise<void> {
+        if (this.verifiers.has(sessionID)) return;
         const state = await this.state(sessionID);
         // Those of the last step, whose results the model has answered.
         state.batch = [];
@@ -1011,7 +1102,7 @@ export class HookHost {
 
     /** It throws to stop the compaction. */
     private async compact(event: SessionHooks['compaction']): Promise<void> {
-        if (!this.isActive) return;
+        if (!this.isActive || this.verifiers.has(event.sessionID)) return;
         // The event that tells who wants it can still be on its way.
         await wait(50);
         const state = await this.state(event.sessionID);
@@ -1102,6 +1193,10 @@ export class HookHost {
     ): Promise<void> {
         const form = record(data.form);
         const id = String(data.sessionID ?? form.sessionID);
+        if (this.verifiers.has(id)) {
+            if (type === 'session.deleted') this.states.delete(id);
+            return;
+        }
         if (type === 'session.inbox.enqueued') {
             if (record(data.item).type === 'compaction')
                 this.compacting.add(id);
@@ -1202,10 +1297,7 @@ const unusable = ({ hook, owner }: Outcome, why: string) =>
 
 /** A hook's text for the log. */
 const safely = ({ owner }: Outcome, text: string) =>
-    Object.values(owner.secrets)
-        .map(String)
-        .filter(Boolean)
-        .reduce((result, value) => result.replaceAll(value, '***'), text);
+    withoutSecrets(owner, text);
 
 /** False for a call that was refused before it began. */
 function didRun({ message, ...rest }: Error): boolean {

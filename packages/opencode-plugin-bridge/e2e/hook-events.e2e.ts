@@ -854,7 +854,16 @@ describe('hooks in opencode', () => {
         await vi.waitFor(() =>
             expect(rig.log).toContain('a hook refused the prompt'),
         );
-        expect(rig.log).toContain('***');
+        await set(
+            on(
+                'PostToolUse',
+                `printf '{"continue":false,"stopReason":"ENDS %s"}' "$CLAUDE_PLUGIN_OPTION_TOKEN"`,
+            ),
+        );
+        await rig.inOpencode(shell());
+        await vi.waitFor(() =>
+            expect(rig.log).toContain('a hook ended the turn: ENDS ***'),
+        );
         expect(rig.log).not.toContain(SECRET);
     });
 

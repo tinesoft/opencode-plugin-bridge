@@ -130,7 +130,7 @@ const WITHOUT_COUNTERPART = new Set(
 );
 
 /** With these, an agent could hand its work to one with more tools. */
-const DELEGATION = [
+export const DELEGATION = [
     'opencode_session_create',
     'opencode_session_prompt',
     'automation_create',

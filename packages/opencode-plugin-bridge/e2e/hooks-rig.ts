@@ -36,12 +36,21 @@ const isSubagent = ({ messages }: ModelRequest) =>
         .flatMap(({ content }) => textsIn(content))
         .some((text) => text.includes('SUBTASK'));
 
+/** Whether a model is asked by a `prompt` or `agent` hook, whose check has THECHECK in it. */
+export const isCheck = ({ system, messages }: ModelRequest) => {
+    const first = messages.find(({ role }) => role === 'user')?.content;
+    return (
+        /You are (evaluating|verifying) a/.test(JSON.stringify(system) ?? '') ||
+        textsIn(first).some((text) => text.includes('THECHECK'))
+    );
+};
+
 /** Runs the same plugin in its own CLI and in opencode, with the same answers of the model. */
 export class HookRig extends Rig {
     /** The answers for a subagent, whose task has the word SUBTASK in it. */
     subagent: Step[] = [];
-    /** Answers a request before the steps do. */
-    answer?: (request: ModelRequest) => Step | undefined;
+    /** Answers the model that a hook asks. */
+    check?: (request: ModelRequest) => Step;
     private changes = 0;
     private readonly records = path.join(this.root, 'records');
 
@@ -142,13 +151,18 @@ exit "\${3:-0}"
         const ofSubagent = [...this.subagent];
         this.model.requests.length = 0;
         this.model.script = (request) =>
-            this.answer?.(request) ??
-            (request.tools?.length
-                ? ((isSubagent(request) ? ofSubagent : left).shift() ?? 'done')
-                : 'untitled');
+            isCheck(request)
+                ? (this.check?.(request) ?? 'no verdict')
+                : request.tools?.length
+                  ? ((isSubagent(request) ? ofSubagent : left).shift() ??
+                    'done')
+                  : 'untitled';
         return () => {
             const requests = this.model.requests.filter(
-                (request) => request.tools?.length && !isSubagent(request),
+                (request) =>
+                    request.tools?.length &&
+                    !isSubagent(request) &&
+                    !isCheck(request),
             );
             const messages = requests.at(-1)?.messages ?? [];
             return {

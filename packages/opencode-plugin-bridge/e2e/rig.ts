@@ -26,6 +26,8 @@ interface AcpMessage {
 
 export interface ModelRequest {
     model: string;
+    /** Only in Anthropic's format. */
+    system?: unknown;
     messages: { role: string; content: unknown }[];
     tools?: { name?: string; function?: { name: string } }[];
 }

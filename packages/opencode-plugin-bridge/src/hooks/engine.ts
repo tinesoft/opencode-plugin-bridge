@@ -19,8 +19,8 @@ export interface Moment {
     call?: TheirCall;
     /** Types of hook that don't run this time. */
     without?: HookType[];
-    /** Where it happens in opencode. Without a tool call there is no `id`, and maybe no message. */
-    source?: { sessionID: string; messageID?: string };
+    /** Where it happens in opencode: the session, and the one that all of it belongs to. */
+    source?: { sessionID: string; root: string };
     /** Ends the hooks early, such as when opencode ends. */
     signal?: AbortSignal;
 }

@@ -5,7 +5,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Use the plugins you installed with Claude Code and GitHub Copilot CLI in
-[opencode](https://opencode.ai) v2. Their skills, commands, agents and MCP servers show up as if they were opencode's own.
+[opencode](https://opencode.ai) v2. Their skills, commands, agents and MCP servers show up as if they were opencode's own,
+and their hooks run.
 
 - **Nothing to install twice.** The bridge reads plugins where Claude Code and Copilot CLI keep them.
   It copies nothing and never writes to their folders.
@@ -43,6 +44,9 @@ hand them work, and you can ask it to.
 
 The MCP servers of your enabled plugins start with opencode, and the model can call their tools.
 
+The hooks of your enabled plugins run at the matching moments: before and after a tool call, with your
+prompt, when the model stops, and so on.
+
 To see what is available, where it comes from and why something is missing:
 
 ```sh
@@ -70,6 +74,7 @@ npx opencode-plugin-bridge list
 | `commands`   | `true`  | Load the plugins' commands. Skills keep their `/` form                                    |
 | `agents`     | `true`  | Load the plugins' agents                                                                  |
 | `mcp`        | `true`  | Start the plugins' MCP servers                                                            |
+| `hooks`      | `true`  | Run the plugins' hooks                                                                    |
 | `shell`      | `true`  | Run the shell commands a Claude Code skill or command embeds (see [Security](#security))  |
 | `disable`    | `[]`    | Plugins to leave out: `name`, `name@marketplace`, or either after `claude:` or `copilot:` |
 | `userConfig` | `{}`    | Sensitive plugin options, such as tokens (see below)                                      |
@@ -78,7 +83,7 @@ An unknown option or a wrong type is an error, so a misspelt switch never leaves
 
 ### Secrets
 
-Some MCP servers need a token that you gave to Claude Code. The bridge never opens the file where Claude
+Some MCP servers and hooks need a token that you gave to Claude Code. The bridge never opens the file where Claude
 Code keeps it, since your sign-in is there too. Give the token to the bridge once, under the plugin's
 `name@marketplace`:
 
@@ -89,7 +94,7 @@ Code keeps it, since your sign-in is there too. Give the token to the bridge onc
 ```
 
 opencode replaces `{env:GITHUB_TOKEN}` with that environment variable. Until the value is there, the
-server is skipped, and `list` names what is missing. Options that are not sensitive need no such step.
+server is skipped, hooks run without it, and `list` names what is missing. Options that are not sensitive need no such step.
 
 ### One server
 
@@ -136,7 +141,9 @@ names such agents of yours.
 | Remote MCP servers                                   | HTTP only                                      | HTTP only                                          |
 | Agents                                               | Yes, subfolders included                       | Yes, named after their file                        |
 | An agent's `tools` and `disallowedTools`             | Yes                                            | Yes, though Copilot CLI ignores `disallowedTools`  |
-| Hooks                                                | Not yet                                        | Not yet                                            |
+| Hooks                                                | Yes, of every type                             | Yes, except `prompt`                               |
+| Hooks in the frontmatter of a skill or an agent      | Not yet                                        | Not yet                                            |
+| Portable hooks of Agent Plugins 1.1                  | Not yet                                        | Not yet                                            |
 
 Good to know:
 
@@ -162,6 +169,20 @@ Good to know:
   `Bash(git *)` refuses, when your rules allow the shell.
 - An agent can't use the tools of an MCP server whose name begins like opencode's own tools, such as
   `opencode` or `browser`, when its `tools` name them. `list` says so.
+- A hook gets the tool names and fields of the tool its plugin was made for: `Bash` and `file_path`, not
+  `shell` and `path`. `list` names each event that opencode has no moment for.
+- A hook that fails does what it does in its own tool. In Claude Code the call mostly goes on, in Copilot CLI
+  it is mostly refused. The reason is in opencode's log.
+- A hook that allows a call has no objection, and no more: your `ask` and `deny` rules still count, and so do
+  an agent's limits, also for an input that the hook changed. When a hook wants you to be asked, you are,
+  whatever your rules allow.
+- When a hook refuses your prompt, opencode shows only a server error.
+- Claude Code's `prompt` and `agent` hooks ask a model, at your cost: the one they name if exactly one of your
+  own providers has it, else the one of your session. An `agent` hook can look things up under your rules, but
+  can't edit files, start agents or ask you.
+- Hooks get no `CLAUDE_ENV_FILE`, and those of Copilot CLI no transcript. A session always starts as `startup`,
+  `resume` or `compact`.
+- Hooks follow `disableAllHooks`, `allowManagedHooksOnly`, `allowedHttpHookUrls` and `httpHookAllowedEnvVars`.
 - opencode has one permission for writing and editing: allowing one allows both, and denying one
   denies both.
 - An agent whose limits can't be read is skipped, and so are two agents of a plugin with one name.
@@ -193,10 +214,17 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
   opencode permission prompt**. Set `"shell": false` to keep them as text.
 - **MCP servers start by themselves**, as in the tool you installed the plugin with. They are programs that
   run as you. Set `"mcp": false` to start none.
+- **Hooks run by themselves, without a permission prompt**, as in the tool you installed the plugin with. They
+  are programs that run as you, and `http` hooks send what a tool is called with to an address of the plugin.
+  They end when you disable the plugin, except for a program that detaches itself from its process group. Set
+  `"hooks": false` to run none.
+- **A repository can only restrict hooks.** It can turn them off or narrow the addresses they may use.
+- **A hook that must hold is best a rule of yours.** Where its own tool lets a call through when a hook fails,
+  so does the bridge.
 - **A repository can still influence a server that you enabled.** Claude Code starts its plugins' servers in
   the project's folder, and so does the bridge. A command such as `npx some-server` can then run a copy of
   `some-server` from the repository's own `node_modules`.
-- **A project's `opencode.json` can replace the bridge's options**, `"mcp": false` included: opencode uses
+- **A project's `opencode.json` can replace the bridge's options**, `"mcp": false` and `"hooks": false` included: opencode uses
   the last entry for a plugin. Such a file can also start programs without the bridge.
 - **An agent keeps its plugin's tool limits**, whatever your rules allow, also in a session that goes on after
   you disabled the plugin. If you have an entry under the agent's name in opencode's config, that entry stays

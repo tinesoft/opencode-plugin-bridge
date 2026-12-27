@@ -1,6 +1,6 @@
 # Bridge Claude Code and Copilot CLI plugins into opencode v2
 
-**Status:** ready-for-agent. Stage 1 is built. MCP servers (ticket 01) and agents (ticket 02) are built. Hooks (ticket 03) follow them.
+**Status:** ready-for-agent. Stage 1 is built. MCP servers (ticket 01), agents (ticket 02) and hooks (ticket 03) are built. Portable hooks (ticket 04) and hooks in frontmatter (ticket 05) follow.
 
 ## Problem Statement
 
@@ -120,6 +120,10 @@ Hooks
 - An `http` hook goes to the addresses its harness allows, checked for the one it connects to. In Claude Code that leaves out link-local, cloud metadata and reserved ones, in Copilot CLI also private and local ones. A redirect isn't followed.
 - An `mcp_tool` hook calls the tool under the user's rules, not under the limits of the agent it checks: a check that those stop wouldn't guard. An `ask` rule for that tool asks the user, where Claude Code asks nothing.
 - An `mcp_tool` hook waits for a server that is still starting, as in Claude Code.
+- An objection of a Claude Code `prompt` hook ends the turn, as there, and the reason is in the log. With `continueOnBlock` the model gets it and goes on. On `Stop` the model goes on, unless the hook's model says that the condition can never be met.
+- An `agent` hook runs in a session of its own, which is removed afterwards. The user's rules hold there, an `ask` is refused since nobody sees it, and it can't edit, start agents or ask. Hooks of other types run on its tool calls, `agent` hooks don't.
+- What a `prompt` hook's model answers counts only when it is nothing but the verdict, since it can quote what it was given.
+- When hooks have made the model go on 8 times in a row, it stops, for both harnesses. A tool call starts the count again.
 - Copilot CLI's `prompt` hook on the start of a session isn't carried over: it would start work in every new session.
 - A `prompt` or `agent` hook uses the model it names if exactly one of the user's own providers has it, else the session's. It never picks one of opencode's free models by itself.
 - MIT-licensed code of other bridges may be reused, with attribution.
@@ -146,6 +150,6 @@ Hooks
 
 ## Further Notes
 
-Stages: skills and commands (done), MCP servers (ticket 01, done), agents (ticket 02, done), hooks (ticket 03).
+Stages: skills and commands (done), MCP servers (ticket 01, done), agents (ticket 02, done), hooks (ticket 03, done), portable hooks (ticket 04), hooks in frontmatter (ticket 05).
 
 Before the first npm release, check whether opencode supports this natively by then (anomalyco/opencode issues 40629 and 40993).

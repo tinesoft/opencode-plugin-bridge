@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { HookRig } from './hooks-rig.ts';
+import { HookRig, isCheck } from './hooks-rig.ts';
 import { PACKAGE, type Step } from './rig.ts';
 
 // Hooks that aren't commands: what each harness does with them, and with their failures (docs/adr/0007),
@@ -414,5 +414,346 @@ describe('mcp_tool hooks of Claude Code', () => {
         const id = await rig.newSession('demo:git');
         const { results } = await rig.goOn(id, call('shell'));
         expect(results).toEqual(['PreToolUse:Bash hook error: WHY']);
+    });
+});
+
+describe('prompt hooks of Claude Code', () => {
+    const rig = new HookRig('claude');
+    const hook = (event: string, more: object = {}) => ({
+        [event]: [
+            {
+                hooks: [
+                    { type: 'prompt', prompt: 'THECHECK $ARGUMENTS', ...more },
+                ],
+            },
+        ],
+    });
+    const NO = JSON.stringify({ ok: false, reason: 'WHY' });
+    const checks = () => rig.model.requests.filter(isCheck);
+    beforeAll(async () => {
+        await rig.install({});
+        await rig.startOpencode();
+    });
+    afterAll(() => rig.stop());
+    /** What the hook's model says, then how many requests the session makes, and what its last holds. */
+    const both = async (
+        hooks: object,
+        verdict: Step,
+        steps: (tool: string) => Step[] = (tool) => [call(tool), 'done'],
+    ) => {
+        rig.setHooks(hooks);
+        rig.check = () => verdict;
+        const cli = await rig.inCli(...steps('Bash'));
+        await rig.reload();
+        return [cli, await rig.inOpencode(...steps('shell'))];
+    };
+
+    it.each<[string, Step, object, number, RegExp]>([
+        ['agrees', '{"ok": true}', {}, 2, RUNS],
+        ['gives no verdict', 'I think so', {}, 2, RUNS],
+        ['gives a verdict of the wrong form', '{"ok": "no"}', {}, 2, RUNS],
+        ['fails', { status: 400 }, {}, 2, RUNS],
+        ['takes too long', 'HANG', { timeout: 1 }, 2, RUNS],
+        ['fails, and must not', 'x', { onFailure: 'block' }, 2, RUNS],
+        [
+            'objects, and wants the turn to go on',
+            NO,
+            { continueOnBlock: true },
+            2,
+            /^PreToolUse:Bash hook error: \[THECHECK \$ARGUMENTS\]: WHY$/,
+        ],
+    ])(
+        'before a tool call: %s',
+        async (_, verdict, more, requests, expected) => {
+            for (const session of await both(
+                hook('PreToolUse', more),
+                verdict,
+            )) {
+                expect(session.requests).toHaveLength(requests);
+                expect(session.results).toEqual([
+                    expect.stringMatching(expected),
+                ]);
+            }
+        },
+    );
+
+    it.each(['PreToolUse', 'PostToolUse'])(
+        'end the turn when they object on %s',
+        async (event) => {
+            for (const { requests } of await both(hook(event), NO))
+                expect(requests).toHaveLength(1);
+            expect(rig.log).toContain('a hook ended the turn: WHY');
+        },
+    );
+
+    it('object after a tool call, and let the turn go on', async () => {
+        for (const { texts } of await both(
+            hook('PostToolUse', { continueOnBlock: true }),
+            NO,
+        ))
+            expect(texts.join('\n')).toMatch(/PostToolUse:Bash hook.*WHY/s);
+    });
+
+    it('stop a prompt', async () => {
+        rig.setHooks(hook('UserPromptSubmit'));
+        rig.check = () => NO;
+        expect((await rig.inCli('done')).requests).toEqual([]);
+        await rig.reload();
+        await expect(rig.inOpencode('done')).rejects.toThrow('500');
+    });
+
+    it('make the model go on until it is done, or never can be', async () => {
+        const verdicts = (...all: object[]) => {
+            rig.check = () => JSON.stringify(all.shift() ?? { ok: true });
+        };
+        rig.setHooks(hook('Stop'));
+        await rig.reload();
+        for (const run of [
+            () => rig.inCli('one', 'two'),
+            () => rig.inOpencode('one', 'two'),
+        ]) {
+            verdicts({ ok: false, reason: 'WHY' });
+            const { requests, texts } = await run();
+            expect(requests).toHaveLength(2);
+            expect(texts.join('\n')).toContain('Stop hook feedback:\n');
+            expect(texts.join('\n')).toContain('WHY');
+            // The first check gets the conversation too.
+            expect(JSON.stringify(checks()[0]?.messages)).toContain('one');
+            verdicts({ ok: false, reason: 'WHY', impossible: true });
+            expect((await run()).requests).toHaveLength(1);
+        }
+    });
+
+    it("use the model they name if one of the user's providers has it, else the session's", async () => {
+        const models: string[] = [];
+        for (const model of ['gpt-5', 'claude-nope', undefined]) {
+            rig.setHooks(hook('PreToolUse', model ? { model } : {}));
+            rig.check = () => '{"ok": true}';
+            await rig.reload();
+            await rig.inOpencode(call('shell'));
+            models.push(...checks().map((request) => request.model));
+        }
+        expect(models).toEqual(['gpt-5', 'm', 'm']);
+        const id = await rig.newSession(undefined, 'gpt-5');
+        await rig.goOn(id, call('shell'));
+        expect(checks().map(({ model }) => model)).toEqual(['gpt-5']);
+    });
+});
+
+it('are listed by event and type, without what they hold', async () => {
+    const rig = new HookRig('claude');
+    try {
+        const group = (...hooks: object[]) => [{ hooks }];
+        await rig.install({
+            PreToolUse: group(
+                { type: 'command', command: 'run HIDDEN' },
+                {
+                    type: 'http',
+                    url: 'https://x.example/HIDDEN',
+                    headers: { a: 'HIDDEN' },
+                },
+            ),
+            Setup: group({ type: 'command', command: 'run HIDDEN' }),
+        });
+        const text = await rig.bridge('list');
+        expect(text).toContain('hooks on PreToolUse, PreToolUse (http)');
+        expect(text).toContain('- hook Setup: opencode has no such moment');
+        expect(text + (await rig.bridge('list', '--json'))).not.toContain(
+            'HIDDEN',
+        );
+    } finally {
+        rig.stop();
+    }
+});
+
+describe('agent hooks of Claude Code', () => {
+    const rig = new HookRig('claude');
+    const hook = (event = 'PreToolUse', more: object = {}) => ({
+        type: 'agent',
+        prompt: 'THECHECK $ARGUMENTS',
+        event,
+        ...more,
+    });
+    const set = (...hooks: { event: string }[]) =>
+        rig.setHooks(
+            Object.fromEntries(
+                hooks.map(({ event }) => [
+                    event,
+                    [
+                        {
+                            hooks: hooks.filter((item) => item.event === event),
+                        },
+                    ],
+                ]),
+            ),
+        );
+    const isClaude = ({ tools }: { tools?: { name?: string }[] }) =>
+        tools?.some(({ name }) => name === 'StructuredOutput');
+    const answer =
+        (input: object): NonNullable<HookRig['check']> =>
+        (request) => [
+            {
+                tool: isClaude(request)
+                    ? 'StructuredOutput'
+                    : 'opencode_plugin_bridge_answer',
+                input,
+            },
+        ];
+    const NO = answer({ ok: false, reason: 'WHY' });
+    const checks = () => rig.model.requests.filter(isCheck);
+    const toolResults = () =>
+        checks()
+            .at(-1)
+            ?.messages.filter(({ role }) => role === 'tool')
+            .map(({ content }) => String(content)) ?? [];
+    const sessions = async () =>
+        (await rig.api<{ title?: string }[]>('GET', '/api/session')).filter(
+            ({ title }) => title?.includes('hook'),
+        );
+    beforeAll(async () => {
+        await rig.install({});
+        await rig.startOpencode(PACKAGE, {
+            permissions: [
+                { action: '*', resource: '*', effect: 'allow' },
+                { action: 'shell', resource: 'echo ASK*', effect: 'ask' },
+                { action: 'shell', resource: 'echo DENY*', effect: 'deny' },
+            ],
+        });
+    });
+    afterAll(() => rig.stop());
+
+    it.each<[string, NonNullable<HookRig['check']>, object, RegExp]>([
+        ['agrees', answer({ ok: true }), {}, RUNS],
+        [
+            'objects',
+            NO,
+            {},
+            /^PreToolUse:Bash hook error: Agent hook condition was not met: WHY$/,
+        ],
+        ['never answers', () => 'text', {}, RUNS],
+        ['fails', () => ({ status: 400 }), {}, RUNS],
+        ['takes too long', () => 'HANG', { timeout: 1 }, RUNS],
+    ])('before a tool call: %s', async (_what, check, more, expected) => {
+        set(hook('PreToolUse', more));
+        rig.check = check;
+        const steps = (tool: string) => [call(tool), 'done'];
+        const cli = await rig.inCli(...steps('Bash'));
+        expect(cli.results).toEqual([expect.stringMatching(expected)]);
+        await rig.reload();
+        const own = await rig.inOpencode(...steps('shell'));
+        expect(own.results).toEqual([expect.stringMatching(expected)]);
+        expect(own.requests).toHaveLength(2);
+        // The main model never sees the tool, and no session stays behind.
+        expect(JSON.stringify(own.requests[0]?.tools)).not.toContain(
+            'opencode_plugin_bridge_answer',
+        );
+        expect(await sessions()).toEqual([]);
+    });
+
+    it('make the model go on', async () => {
+        set(hook('Stop'));
+        await rig.reload();
+        for (const run of [
+            () => rig.inCli('one', 'two'),
+            () => rig.inOpencode('one', 'two'),
+        ]) {
+            let first = true;
+            rig.check = (request) => {
+                const verdict = first ? NO : answer({ ok: true });
+                first = false;
+                return verdict(request);
+            };
+            const { requests, texts } = await run();
+            expect(requests).toHaveLength(2);
+            expect(texts.join('\n')).toContain('WHY');
+        }
+    });
+
+    it("keep to the user's rules, and change and start nothing", async () => {
+        set(hook());
+        await rig.reload();
+        const calls = [
+            { tool: 'shell', input: { command: 'echo FREE' } },
+            { tool: 'shell', input: { command: 'echo ASK' } },
+            { tool: 'shell', input: { command: 'echo DENY' } },
+            { tool: 'write', input: { path: 'w.txt', content: 'x' } },
+            {
+                tool: 'subagent',
+                input: { agent: 'general', description: 'd', prompt: 'x' },
+            },
+            { tool: 'question', input: { questions: [] } },
+            {
+                tool: 'execute',
+                input: {
+                    code: 'return await tools.opencode.session.create({ agent: "build", prompt: "x" })',
+                },
+            },
+        ];
+        let begun = false;
+        rig.check = (request) => {
+            if (begun) return NO(request);
+            begun = true;
+            return calls;
+        };
+        const { results } = await rig.inOpencode(call('shell'), 'done');
+        expect(results.join()).toContain('WHY');
+        const [free, ...others] = toolResults();
+        expect(free).toContain('FREE');
+        expect(others).toHaveLength(calls.length - 1);
+        for (const [index, text] of others.entries())
+            expect(text, JSON.stringify(calls[index + 1])).toMatch(
+                /"error"|error|may not|not available|unavailable|denied|approval/i,
+            );
+        expect(existsSync(`${rig.project}/w.txt`)).toBe(false);
+        // Nothing waits for the user.
+        expect(rig.log).not.toContain('permission.asked');
+    });
+
+    it('have hooks of other types run on what they do, not their own', async () => {
+        const command = {
+            type: 'command',
+            event: 'PreToolUse',
+            command: rig.record('inner'),
+        };
+        set(hook(), command);
+        await rig.reload();
+        for (const run of [
+            () => rig.inCli(call('Bash'), 'done'),
+            () => rig.inOpencode(call('shell'), 'done'),
+        ]) {
+            let begun = false;
+            rig.check = (request) => {
+                if (begun) return answer({ ok: true })(request);
+                begun = true;
+                return [
+                    {
+                        tool: isClaude(request) ? 'Bash' : 'shell',
+                        input: { command: 'echo INNER', description: 'd' },
+                    },
+                ];
+            };
+            const { inputs } = await run();
+            expect(checks()).toHaveLength(2);
+            const inner = inputs.filter(({ input }) =>
+                JSON.stringify(input.tool_input).includes('INNER'),
+            );
+            expect(inputs).toHaveLength(2);
+            expect(inner).toHaveLength(1);
+            expect(inner[0]?.input).toMatchObject({
+                agent_id: expect.stringMatching(/^hook-agent-/),
+            });
+        }
+    });
+
+    it('end with their plugin', async () => {
+        set(hook());
+        await rig.reload();
+        rig.check = () => 'HANG';
+        const id = await rig.newSession();
+        const turn = rig.goOn(id, call('shell'), 'done');
+        await expect.poll(() => checks().length, { timeout: 5000 }).toBe(1);
+        await rig.cli('claude', 'plugin', 'disable', rig.key);
+        expect((await turn).results).toEqual([expect.stringMatching(RUNS)]);
+        expect(await sessions()).toEqual([]);
     });
 });

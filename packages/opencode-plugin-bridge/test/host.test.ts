@@ -24,7 +24,7 @@ class Host {
     mcpReload = () => Promise.resolve();
     agentReload = () => this.loadAgents();
     private readonly hooks: Hook[] = [];
-    private agentTransform?: (editor: object) => void;
+    private readonly agentTransforms: ((editor: object) => void)[] = [];
     private readonly none = {
         transform: () => Promise.resolve(),
         reload: () => Promise.resolve(),
@@ -35,14 +35,15 @@ class Host {
 
     private readonly loadAgents = () => {
         this.agents.clear();
-        this.agentTransform?.({
-            get: (id: string) => this.agents.get(id),
-            update: (id: string, change: (info: Info) => void) => {
-                const info = { permissions: [] };
-                change(info);
-                this.agents.set(id, info);
-            },
-        });
+        for (const run of this.agentTransforms)
+            run({
+                get: (id: string) => this.agents.get(id),
+                update: (id: string, change: (info: Info) => void) => {
+                    const info = { permissions: [] };
+                    change(info);
+                    this.agents.set(id, info);
+                },
+            });
         return Promise.resolve();
     };
 
@@ -79,7 +80,7 @@ class Host {
             },
             agent: {
                 transform: (run: (editor: object) => void) => {
-                    this.agentTransform = run;
+                    this.agentTransforms.push(run);
                     return this.loadAgents();
                 },
                 reload: () => this.agentReload(),
@@ -90,6 +91,7 @@ class Host {
                     this.hooks.push(hook);
                     return Promise.resolve();
                 },
+                transform: () => Promise.resolve(),
                 list: () => Promise.resolve([]),
             },
             session: { hook: () => Promise.resolve() },

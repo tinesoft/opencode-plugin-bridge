@@ -8,6 +8,7 @@ import { discover } from './discover.ts';
 import { destination } from './files.ts';
 import { asString } from './frontmatter.ts';
 import { ASK, HookHost } from './hooks/host.ts';
+import { VERIFIER, VERIFIER_LIMITS } from './hooks/judge.ts';
 import { toolPrefix, withoutTaken } from './mcp.ts';
 import { readOptions } from './options.ts';
 import { isDynamic, render, runShell, type Shell } from './render.ts';
@@ -244,6 +245,8 @@ async function limitAgents(
             for (const { id } of owner.skippedAgents)
                 if (!current.has(id)) current.set(id, NOTHING);
         }
+        // What checks for a hook is held to limits as well.
+        current.set(VERIFIER, VERIFIER_LIMITS);
         for (const [id, rules] of current) limits.set(id, rules);
         return plugins;
     };
@@ -386,7 +389,9 @@ const destinations = (directory: string, files: readonly string[]) =>
     });
 
 const refusal = (agent: string, action: string) =>
-    `The plugin of the agent ${agent} does not let it use "${action}" for this.`;
+    agent === VERIFIER
+        ? `A check by a hook may not use "${action}".`
+        : `The plugin of the agent ${agent} does not let it use "${action}" for this.`;
 
 /** opencode brands its ids; the bridge builds them from plain strings, here only. */
 const toId = (id: string) => id as SkillInfo['id'];
