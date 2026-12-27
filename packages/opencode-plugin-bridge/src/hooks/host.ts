@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { Plugin } from '@opencode/plugin';
 import type { PermissionHooks } from '@opencode/plugin/promise/permission';
 import type { SessionHooks } from '@opencode/plugin/promise/session';
 import type { ToolHooks } from '@opencode/plugin/promise/tool';
-import { record } from '../files.ts';
+import { isFile, readText, record } from '../files.ts';
 import { isRecord } from '../frontmatter.ts';
 import { calledTool } from '../called.ts';
 import { ownServer, toolPrefix } from '../mcp.ts';
@@ -24,11 +25,13 @@ import { ToolCalls } from './mcp-tool.ts';
 import {
     agentName,
     copilotAgentName,
+    expanded,
     textIn,
     toResponse,
     toTheirs,
     Untranslatable,
     withInput,
+    type Original,
     type OwnCall,
     type RemoteServer,
     type TheirCall,
@@ -53,6 +56,8 @@ const MAX_SUMMARY = 500;
 
 interface Running {
     call: OwnCall;
+    /** The files that it changes, as they were. */
+    files: Map<string, Original>;
     startedAt: number;
 }
 
@@ -552,7 +557,8 @@ export class HookHost {
         if (codemode && remote) await this.beforeRemote(state, call, id);
         if (call.input !== event.input) event.input = call.input;
         if (asks.length) await this.ask(event, call, asks);
-        state.running.set(id, { call, startedAt: Date.now() });
+        const files = originalsOf(call, this.directory);
+        state.running.set(id, { call, files, startedAt: Date.now() });
     }
 
     private async beforeClaude(
@@ -772,6 +778,8 @@ export class HookHost {
         }
         if (effect === 'deny' || !this.isActive) return;
         const state = await this.state(sessionID);
+        if (action === 'edit' && id !== undefined)
+            this.keepDiffs(state.running.get(id), event);
         const call = await this.callOf(state, id, event);
         if (action === 'webfetch' && id !== undefined)
             await this.beforeFetch(state, call, id, event);
@@ -816,6 +824,21 @@ export class HookHost {
             refuse(
                 `Permission denied by a PermissionRequest hook: ${refusal.block}`,
             );
+    }
+
+    /** opencode tells what will change before it does. */
+    private keepDiffs(
+        running: Running | undefined,
+        { metadata }: Evaluation,
+    ): void {
+        const { files } = record(metadata);
+        for (const { file, patch } of Array.isArray(files)
+            ? files.map(record)
+            : []) {
+            const target = path.resolve(this.directory, expanded(String(file)));
+            const known = running?.files.get(target);
+            if (known && typeof patch === 'string') known.diff = patch;
+        }
     }
 
     /**
@@ -896,7 +919,7 @@ export class HookHost {
             ...(remote ? { remote } : {}),
         };
         const duration = Date.now() - (running?.startedAt ?? Date.now());
-        await this.afterClaude(state, event, call, duration);
+        await this.afterClaude(state, event, call, duration, running?.files);
         await this.afterCopilot(state, event, call);
     }
 
@@ -905,6 +928,7 @@ export class HookHost {
         event: After,
         call: OwnCall,
         duration_ms: number,
+        files: Running['files'] = new Map(),
     ): Promise<void> {
         const result = event.status === 'completed' ? event.result : undefined;
         const code = record(result?.metadata).exit;
@@ -917,10 +941,30 @@ export class HookHost {
             event.status === 'error'
                 ? event.error.message
                 : `Exit code ${String(code)}\n${String(record(event.result.output).output ?? textIn(event.result.content))}`.trimEnd();
-        for (const part of toTheirs(call, 'claude', this.directory) ?? []) {
+        const parts = toTheirs(call, 'claude', this.directory) ?? [];
+        const fileOf = ({ input }: TheirCall) =>
+            String(record(input).file_path);
+        for (const part of parts) {
+            const file = fileOf(part);
+            const before = files.get(file);
+            // The diff is of the whole file, so it isn't that of one change among several.
+            const isOnly = parts.filter((it) => fileOf(it) === file).length < 2;
+            const original = before && !isOnly ? { text: before.text } : before;
             const response = isFailed
                 ? error
-                : toResponse(part.name, record(part.input), record(result));
+                : toResponse(
+                      part.name,
+                      record(part.input),
+                      record(result),
+                      original,
+                  );
+            const { old_string, new_string } = record(part.input);
+            if (!isOnly && before?.text !== undefined)
+                files.set(file, {
+                    text: before.text.replace(String(old_string), () =>
+                        String(new_string),
+                    ),
+                });
             const common = {
                 tool_name: part.name,
                 tool_input: part.input,
@@ -1497,6 +1541,18 @@ const unusable = ({ hook, owner }: Outcome, why: string) =>
 
 const UNREADABLE =
     'This patch cannot be read, so the hooks that check changes to files cannot run. Write it in the plain format.';
+
+/** The files that a call changes, as they are before it. */
+function originalsOf(call: OwnCall, directory: string): Map<string, Original> {
+    const originals = new Map<string, Original>();
+    if (!['write', 'edit', 'patch'].includes(call.tool) || call.remote)
+        return originals;
+    for (const { input } of toTheirs(call, 'claude', directory) ?? []) {
+        const file = String(record(input).file_path);
+        if (isFile(file)) originals.set(file, { text: readText(file) });
+    }
+    return originals;
+}
 
 /** The input of a call, to read before one agrees to it. A command is there in full: its end counts too. */
 function summary(input: unknown): string {

@@ -119,3 +119,51 @@ export function writePatch(parts: PatchPart[]): string {
         '*** End Patch',
     ].join('\n');
 }
+
+interface Hunk {
+    oldStart: number;
+    oldLines: number;
+    newStart: number;
+    newLines: number;
+    lines: string[];
+}
+
+/** Lines around a change that Claude Code shows. opencode shows more. */
+const CONTEXT = 3;
+
+/** The changes in a unified diff of one file, cut as Claude Code does. */
+export function hunksOf(diff = ''): Hunk[] {
+    const hunks: Hunk[] = [];
+    for (const part of diff.split(/^(?=@@ )/m).slice(1)) {
+        const [head = '', ...rest] = part.replace(/\n$/, '').split('\n');
+        const [, oldStart, newStart] = /^@@ -(\d+)\S* \+(\d+)/.exec(head) ?? [];
+        const isChange = (line: string) => !line.startsWith(' ');
+        let old = Number(oldStart);
+        let now = Number(newStart);
+        let current: Hunk | undefined;
+        for (const [index, line] of rest.entries()) {
+            const near = rest.slice(
+                Math.max(0, index - CONTEXT),
+                index + CONTEXT + 1,
+            );
+            if (near.some(isChange)) {
+                if (!current) {
+                    current = {
+                        oldStart: old,
+                        oldLines: 0,
+                        newStart: now,
+                        newLines: 0,
+                        lines: [],
+                    };
+                    hunks.push(current);
+                }
+                current.lines.push(line);
+                if (/^[ -]/.test(line)) current.oldLines++;
+                if (/^[ +]/.test(line)) current.newLines++;
+            } else current = undefined;
+            if (/^[ -]/.test(line)) old++;
+            if (/^[ +]/.test(line)) now++;
+        }
+    }
+    return hunks;
+}

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { HookRig, type Session } from './hooks-rig.ts';
@@ -905,5 +905,135 @@ describe('hooks in opencode', () => {
         const size = readFileSync(ticks, 'utf8').length;
         await new Promise((resolve) => setTimeout(resolve, 500));
         expect(readFileSync(ticks, 'utf8')).toHaveLength(size);
+    });
+});
+
+describe('what a hook is told of a changed file', () => {
+    const rig = new HookRig('claude');
+    afterAll(() => rig.stop());
+    const lines = (...changed: [number, string][]) => {
+        const all = [...'abcdefghijklmnopqrst'].map((letter) => letter);
+        for (const [at, text] of changed) all[at] = text;
+        return all.join('\n');
+    };
+    const FILES: Record<string, string> = {
+        'far.txt': `${lines()}\n`,
+        'near.txt': `${lines()}\n`,
+        'same.txt': 'x\n',
+        'empty.txt': '',
+        'open.txt': 'a\nb',
+        'edit.txt': `${lines([5, 'a'])}\n`,
+        'windows.txt': 'a\r\nb\r\n',
+    };
+    const WRITES: [string, string][] = [
+        ['far.txt', `${lines([1, 'B'], [9, 'J'])}\n`],
+        ['near.txt', `${lines([1, 'B'], [8, 'I'], [19, 'T'])}\nu\n`],
+        ['same.txt', 'x\n'],
+        ['empty.txt', 'x\n'],
+        ['open.txt', 'a\nB\nc'],
+        ['new.txt', 'x\n'],
+        ['new.txt', 'y\n'],
+    ];
+
+    it('is what Claude Code tells it', async () => {
+        await rig.install({
+            PostToolUse: [
+                {
+                    matcher: 'Write|Edit',
+                    hooks: [{ type: 'command', command: rig.record('post') }],
+                },
+            ],
+        });
+        await rig.startOpencode(PACKAGE);
+        const responses = async (run: () => ReturnType<typeof rig.inCli>) => {
+            rmSync(`${rig.project}/new.txt`, { force: true });
+            for (const [name, text] of Object.entries(FILES))
+                rig.write(`project/${name}`, text);
+            const { inputs } = await run();
+            return inputs.map(({ input }) => input.tool_response);
+        };
+        const at = (name: string) => `${rig.project}/${name}`;
+        const theirs = await responses(() =>
+            rig.inCli(
+                ...Object.keys(FILES).map(
+                    (name): Step => [
+                        { tool: 'Read', input: { file_path: at(name) } },
+                    ],
+                ),
+                ...WRITES.map(
+                    ([name, content]): Step => [
+                        {
+                            tool: 'Write',
+                            input: { file_path: at(name), content },
+                        },
+                    ],
+                ),
+                [
+                    {
+                        tool: 'Edit',
+                        input: {
+                            file_path: at('edit.txt'),
+                            old_string: 'a',
+                            new_string: 'A',
+                            replace_all: true,
+                        },
+                    },
+                ],
+                'done',
+            ),
+        );
+        expect(theirs).toHaveLength(WRITES.length + 1);
+        const own = await responses(() =>
+            rig.inOpencode(
+                ...WRITES.map(
+                    ([path, content]): Step => [
+                        { tool: 'write', input: { path, content } },
+                    ],
+                ),
+                [
+                    {
+                        tool: 'edit',
+                        input: {
+                            path: 'edit.txt',
+                            oldString: 'a',
+                            newString: 'A',
+                            replaceAll: true,
+                        },
+                    },
+                ],
+                'done',
+            ),
+        );
+        expect(own).toEqual(theirs);
+    });
+
+    it('tells an overwrite in a patch from a new file', async () => {
+        rig.write('project/old.txt', 'OLD\n');
+        rig.write('project/two.txt', 'a\nb\n');
+        const patchText = `*** Begin Patch
+*** Add File: old.txt
++NEW
+*** Add File: fresh.txt
++NEW
+*** Update File: two.txt
+@@
+-a
++A
+@@
+-b
++B
+*** End Patch`;
+        const id = await rig.newSession(undefined, 'gpt-5');
+        const { inputs } = await rig.goOn(
+            id,
+            [{ tool: 'patch', input: { patchText } }],
+            'done',
+        );
+        expect(inputs.map(({ input }) => input.tool_response)).toMatchObject([
+            { type: 'update', originalFile: 'OLD\n' },
+            { type: 'create', originalFile: null },
+            { oldString: 'a', originalFile: 'a\nb\n' },
+            { oldString: 'b', originalFile: 'A\nb\n' },
+        ]);
     });
 });

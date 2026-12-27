@@ -6,7 +6,7 @@ import { isRecord } from '../frontmatter.ts';
 import { toolPrefix } from '../mcp.ts';
 import type { HookFormat } from '../types.ts';
 import type { Subject } from './match.ts';
-import { readPatch, writePatch } from './patch.ts';
+import { hunksOf, readPatch, writePatch } from './patch.ts';
 
 type Fields = Record<string, unknown>;
 
@@ -57,7 +57,8 @@ const ownAgent = (name: unknown) =>
     Object.entries(AGENTS).find(([, theirs]) => theirs === name)?.[0] ?? name;
 
 /** opencode takes `~` as the home folder, and no other short form. */
-const expanded = (file: string) => file.replace(/^~(?=\/|$)/, () => homedir());
+export const expanded = (file: string) =>
+    file.replace(/^~(?=\/|$)/, () => homedir());
 const inHome = (field: string) => (input: Fields) =>
     typeof input[field] === 'string'
         ? { ...input, [field]: expanded(input[field]) }
@@ -418,12 +419,20 @@ export const textIn = (content: unknown): string =>
         .map(({ text }) => text)
         .join('\n');
 
+/** A file before a call changed it. */
+export interface Original {
+    /** Undefined for one that can't be read. */
+    text?: string;
+    /** The change, as a unified diff of opencode. */
+    diff?: string;
+}
+
 /** What Claude Code's tool of this name would have returned, as its hooks get it. */
 export function toResponse(
     name: string,
     input: Fields,
     result: Fields,
-    before?: string,
+    before?: Original,
 ): unknown {
     const text = textIn(result.content);
     const { output } = result;
@@ -451,11 +460,12 @@ export function toResponse(
     }
     if (name === 'Write')
         return {
-            type: before === undefined ? 'create' : 'update',
+            // An empty file counts as none.
+            type: before && before.text !== '' ? 'update' : 'create',
             filePath: input.file_path,
             content: input.content,
-            structuredPatch: [],
-            originalFile: before ?? null,
+            structuredPatch: before?.text ? hunksOf(before.diff) : [],
+            originalFile: before?.text || null,
             userModified: false,
         };
     if (name === 'Edit')
@@ -463,8 +473,8 @@ export function toResponse(
             filePath: input.file_path,
             oldString: input.old_string,
             newString: input.new_string,
-            originalFile: before ?? null,
-            structuredPatch: [],
+            originalFile: before?.text ?? null,
+            structuredPatch: hunksOf(before?.diff),
             userModified: false,
             replaceAll: input.replace_all === true,
         };
