@@ -6,6 +6,8 @@ The bridge does what the hook's own harness does in that case, per harness and p
 
 An error of the bridge itself around a hook counts as such a failure. So a hook with `onFailure: "block"` still blocks, and a Copilot CLI hook still denies.
 
+A bridge that stops is no failure of the hook. opencode stops it when the bridge's options change, also while a call waits for its hooks, and that call goes on. No harness has such a case. So whatever a hook could have refused is refused then, for every harness, until the hooks can be asked again. Only a hook that the user has turned off has no say. The new options can do that, and the old bridge doesn't know them, so it asks the next one what is on. When none starts within three seconds, it refuses.
+
 We considered always blocking. One broken hook would then stop every tool call it matches, in opencode only. We also considered never blocking. A check that its harness enforces even when it fails would then stop guarding here, without telling anyone.
 
 ## Consequences

@@ -138,6 +138,7 @@ it('does with every state of an approval what Codex CLI does', async () => {
         good: () => home.write(baselineFile, files),
         other: () => home.write(baselineFile, 'sha256:0'),
         empty: () => home.write(baselineFile, ''),
+        long: () => home.write(baselineFile, 'x'.repeat(100_000)),
         folder: () => mkdirSync(baseline, { recursive: true }),
         bytes: () => writeFileSync(baseline, Buffer.from([255])),
         unreadable: () => {

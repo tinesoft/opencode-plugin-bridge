@@ -18,6 +18,7 @@ import { ANSWER, Judge, MAX_STEPS, VERIFIER_SYSTEM } from './judge.ts';
 import { CALLER, HiddenAgents, VERIFIER } from './hidden.ts';
 import { ToolCalls } from './mcp-tool.ts';
 import { agentOf } from './models.ts';
+import { nextBridge } from './next-bridge.ts';
 import { payloadOf, type Fields } from './payload.ts';
 import {
     newState,
@@ -100,11 +101,18 @@ export class HookMoments {
             (id) => this.verifiers.has(id),
             (id) => this.calls.has(id),
         );
-        this.engine = new Engine(plugins, directory, process.env, warn, {
-            mcp_tool: this.calls.run,
-            prompt: (...run) => this.judge.prompt(...run),
-            agent: (...run) => this.judge.agent(...run),
-        });
+        this.engine = new Engine(
+            plugins,
+            directory,
+            process.env,
+            warn,
+            {
+                mcp_tool: this.calls.run,
+                prompt: (...run) => this.judge.prompt(...run),
+                agent: (...run) => this.judge.agent(...run),
+            },
+            () => nextBridge(directory),
+        );
         this.codex = new CodexMoments(
             this.engine,
             directory,
@@ -535,6 +543,11 @@ export class HookMoments {
         call: OwnCall,
         reasons: string[],
     ): Promise<void> {
+        // Only the hook on `evaluate` sees to it that they are asked, and that may be gone.
+        if (this.stopping.signal.aborted)
+            throw new Error(
+                'The bridge stopped before you could be asked about this call, which a hook wants. It does when its options change. Try again.',
+            );
         const own = { name: call.tool, input: call.input };
         const parts = toTheirs(call, 'claude', this.directory) ?? [own];
         // A patch of several files is there as a whole.

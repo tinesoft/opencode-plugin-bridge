@@ -6,6 +6,7 @@ import { Approvals } from './approvals.ts';
 import { discover } from './discover.ts';
 import { asString } from './frontmatter.ts';
 import { HookMoments } from './hooks/moments.ts';
+import { startBridge } from './hooks/next-bridge.ts';
 import { limitAgents } from './limits.ts';
 import { withoutTaken } from './mcp.ts';
 import { readOptions } from './options.ts';
@@ -32,6 +33,8 @@ const plugin: Plugin.Plugin = {
         const { directory, project } = ctx.location;
         const projectDirs = [...new Set([project.directory, directory])];
         let current = discover(projectDirs, options);
+        // A call can still wait for hooks of the last one.
+        startBridge(directory, current.plugins);
 
         await ctx.skill.transform((editor) => {
             // Two marketplaces can hold a plugin of the same name: the first one wins.

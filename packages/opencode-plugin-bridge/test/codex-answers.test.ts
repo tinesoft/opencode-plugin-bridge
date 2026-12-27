@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
+import { withoutDots } from '../src/codex-text.ts';
 import { codexAnswer } from '../src/hooks/codex-answers.ts';
 import type { Reply } from '../src/hooks/answers.ts';
 import type { HookDef } from '../src/types.ts';
@@ -102,4 +103,24 @@ it('leaves a context as long as its hook wants it', () => {
     expect(read()).toBeLessThan(10_100);
     expect(read(100)).toBeLessThan(500);
     expect(read(0)).toBe(20_000);
+});
+
+it('reads a long run of spaces or dots in good time', () => {
+    const run = (sign: string) => `a${sign.repeat(200_000)}b`;
+    const PLAIN = { code: 0, stderr: '' };
+    const start = performance.now();
+    for (const text of [run(' '), run('\u2003'), run('\n')]) {
+        const said = { ...PLAIN, stdout: `  ${text}\n` };
+        const limit = { additionalContextLimit: 0 };
+        expect(codexAnswer(hook('SessionStart', limit), said)).toEqual({
+            context: text,
+        });
+        const refusal = { code: 2, stdout: '', stderr: `\n${text} ` };
+        expect(codexAnswer(hook('PreToolUse', {}), refusal)).toEqual({
+            block: text,
+        });
+    }
+    expect(withoutDots(`${run('.')}...`)).toBe(run('.'));
+    // Where the time grows with the square of the length, each of these alone takes 10 seconds or more.
+    expect(performance.now() - start).toBeLessThan(3_000);
 });

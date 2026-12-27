@@ -16,6 +16,7 @@ good none folder fails
 good none bytes fails
 good none unreadable fails
 good none dangling fails
+good none long fails
 good good missing runs
 good good good runs
 good good other runs
@@ -24,6 +25,7 @@ good good folder fails
 good good bytes fails
 good good unreadable fails
 good good dangling fails
+good good long runs
 good empty missing fails
 good empty good fails
 good empty other fails

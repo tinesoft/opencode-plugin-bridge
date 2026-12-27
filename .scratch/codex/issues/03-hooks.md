@@ -75,10 +75,15 @@ Not seen yet: a hook running in a real session. That needs the stub model to spe
 - Of every combination of what Codex CLI can save of an approval, the outcome was recorded (`test/codex-approvals.txt`). The bridge differs in one: an old approval without a baseline.
 - The time that the check of the files takes isn't the hook's own, unlike in Codex CLI: the bridge must not let a call through more often than that does. Hooks that start together share one hash.
 - A waiting `async` hook, or one whose input is still being made, never starts once its plugin, its own entry or the bridge is off, for any harness.
+- When the bridge stops before a hook has answered, what waits for the hook is refused, for every harness (ADR 0007). That holds for `PreToolUse`, `PermissionRequest` and `UserPromptSubmit`, for `PreCompact` of Claude Code and Codex CLI, for `SessionStart` and `SubagentStart` of Codex CLI, and for `PostToolBatch` of Claude Code, which ends the turn. At other moments, and for `async` hooks, nothing happens.
+- A reload with `hooks: false`, `disable` or a harness turned off is a stop and a turn-off at once. opencode starts the next bridge right after the last one has ended, in the same process, so that tells what is on (`hooks/next-bridge.ts`). Observed: opencode holds back each new turn and step of a model until then.
+- When a hook wants the user asked, and the bridge stops before that, the call is refused too: without the bridge's hook, a rule of the user's could allow it unseen.
 
 ### Known limits
 
 - A file name that isn't UTF-8 makes every hook of its plugin fail. Codex CLI runs them.
+- A matcher is a regular expression of JavaScript here. One like `(a+)+$` can take very long there, and never does in Codex CLI. It is only compared with names of tools, and only for hooks that the user has approved.
+- A baseline over 1 MB makes the hooks of its plugin fail. Codex CLI takes any size.
 - Only observed on Linux. macOS and Windows rest on the source: which shell runs a command, and `commandWindows`.
 - `transcript_path` is always null, `permission_mode` always `default`, `systemMessage` isn't shown, and a `PermissionRequest` hook gets neither `description` nor `sandbox_permissions`.
 - A hook that vanished from the declaration after its approval is absent after the next discovery, as in a new session of Codex CLI.

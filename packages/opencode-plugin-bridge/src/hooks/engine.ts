@@ -73,6 +73,30 @@ const identity = ({ type, handler }: HookDef) => {
     ]);
 };
 
+/** Moments at which a hook can refuse what comes next, by harness. What it says at others comes too late for that. */
+const REFUSABLE: Record<BridgedPlugin['harness'], string[]> = {
+    claude: [
+        ...['PreToolUse', 'PermissionRequest', 'UserPromptSubmit'],
+        ...['PreCompact', 'PostToolBatch'],
+    ],
+    copilot: ['PreToolUse', 'PermissionRequest', 'UserPromptSubmit'],
+    codex: [
+        ...['PreToolUse', 'PermissionRequest', 'UserPromptSubmit'],
+        ...['PreCompact', 'SessionStart', 'SubagentStart'],
+    ],
+};
+
+/** Whether a hook goes on by itself, so that nothing waits for what it says. */
+const isAsync = ({ format, type, moment, handler }: HookDef): boolean =>
+    format === 'claude'
+        ? type === 'command' && Boolean(handler.async || handler.asyncRewake)
+        : format === 'codex' &&
+          handler.async === true &&
+          moment !== 'SessionEnd';
+
+/** Why hooks are aborted when the bridge stops. Without it, their plugin was turned off. */
+const STOPPED = new Error('the bridge has stopped');
+
 /** How many `async` hooks Codex CLI runs at once. */
 const MAX_ASYNC = 8;
 
@@ -92,7 +116,8 @@ export class Engine {
     /** The `async` hooks of Codex CLI that run now. */
     private readonly background = new Set<Promise<void>>();
     private readonly runners: Partial<Record<HookType, Runner>>;
-    private isStopped = false;
+    /** Set once the bridge has stopped: what is on in the next one, if there is one. */
+    private next?: Promise<BridgedPlugin[] | undefined>;
 
     constructor(
         private readonly plugins: () => BridgedPlugin[],
@@ -101,6 +126,10 @@ export class Engine {
         /** Tells the user what went wrong. It must not print a secret. */
         private readonly warn: (text: string) => void,
         runners: Partial<Record<HookType, Runner>> = {},
+        /** Asked when this bridge stops. */
+        private readonly nextPlugins: () => Promise<
+            BridgedPlugin[] | undefined
+        > = () => Promise.resolve(undefined),
     ) {
         this.runners = {
             command: (owner, hook, input, surroundings) =>
@@ -175,10 +204,8 @@ export class Engine {
         const outcomes: Outcome[] = [];
         await Promise.all(
             found.map(async ({ owner, hook }) => {
-                const { async, asyncRewake } = hook.handler;
                 const running = this.run(owner, hook, moment, payload);
-                if (hook.type === 'command' && (async || asyncRewake))
-                    void running.then(later);
+                if (isAsync(hook)) void running.then(later);
                 else outcomes.push(await running);
             }),
         );
@@ -199,18 +226,10 @@ export class Engine {
             this.matching('codex', moment).map(async ({ owner, hook }) => {
                 const { signal } = this.controllerOf(owner);
                 const run = () => this.run(owner, hook, moment, payload);
-                const isOn = () =>
-                    !signal.aborted &&
-                    this.matching('codex', moment).some(
-                        (now) =>
-                            ownerOf(now.owner) === ownerOf(owner) &&
-                            now.hook.approval?.key === hook.approval?.key,
-                    );
-                if (
-                    hook.handler.async === true &&
-                    moment.name !== 'SessionEnd'
-                ) {
-                    void this.inTurn(run, isOn).then(
+                const isStillOn = () =>
+                    !signal.aborted && isOn(this.plugins(), owner, hook);
+                if (isAsync(hook)) {
+                    void this.inTurn(run, isStillOn).then(
                         (outcome) => outcome && later(outcome),
                     );
                     return [];
@@ -256,8 +275,8 @@ export class Engine {
         }));
         for (const { owner, hook, signal } of found) {
             // It was turned off while an earlier one ran, if only for a while.
-            if (signal.aborted || !running(this.plugins()).has(ownerOf(owner)))
-                continue;
+            const isOff = signal.aborted && signal.reason !== STOPPED;
+            if (isOff || !running(this.plugins()).has(ownerOf(owner))) continue;
             if (!next(await this.run(owner, hook, moment(), payload))) return;
         }
     }
@@ -265,18 +284,20 @@ export class Engine {
     /** Ends what plugins have running that are off now, or whose hooks are. */
     keepOnly(plugins: BridgedPlugin[]): void {
         const kept = running(plugins);
-        for (const [owner, controller] of this.running)
-            if (!kept.has(owner)) {
-                controller.abort();
-                this.running.delete(owner);
-                this.processes.stop(owner);
-            }
+        for (const owner of this.running.keys())
+            if (!kept.has(owner)) this.end(owner);
     }
 
-    /** For good: no hook starts any more. */
+    private end(owner: string, why?: Error): void {
+        this.running.get(owner)?.abort(why);
+        this.running.delete(owner);
+        this.processes.stop(owner);
+    }
+
+    /** For good: no hook starts any more. One that hasn't answered refuses what waits for it. */
     stop(): void {
-        this.isStopped = true;
-        this.keepOnly([]);
+        this.next ??= this.nextPlugins();
+        for (const owner of this.running.keys()) this.end(owner, STOPPED);
         this.processes.stop();
     }
 
@@ -284,9 +305,32 @@ export class Engine {
     private controllerOf(owner: BridgedPlugin): AbortController {
         const id = ownerOf(owner);
         const controller = this.running.get(id) ?? new AbortController();
-        if (this.isStopped) controller.abort();
+        if (this.next) controller.abort(STOPPED);
         else this.running.set(id, controller);
         return controller;
+    }
+
+    /**
+     * What a hook counts for that was ended before it answered. One that the user has turned off has no say. The
+     * bridge can also stop for that, as its options only change with a new one: that knows what is on.
+     */
+    private async unanswered(
+        owner: BridgedPlugin,
+        hook: HookDef,
+        { reason }: AbortSignal,
+    ): Promise<Answer> {
+        if (
+            reason !== STOPPED ||
+            isAsync(hook) ||
+            !REFUSABLE[owner.harness].includes(hook.moment) ||
+            !isOn(this.plugins(), owner, hook)
+        )
+            return {};
+        const plugins = await this.next;
+        if (plugins && !isOn(plugins, owner, hook)) return {};
+        return {
+            block: `The bridge stopped before the ${hook.event} hook of ${owner.key} had answered. It does when its options change. Try again.`,
+        };
     }
 
     /** Runs one hook. It never throws: when it can't run, its harness says what that means (ADR 0007). */
@@ -296,46 +340,38 @@ export class Engine {
         moment: Moment,
         payload: Payload,
     ): Promise<Outcome> {
-        const controller = this.controllerOf(owner);
+        const { signal } = this.controllerOf(owner);
         const run = this.runners[hook.type];
         const label = labelOf(hook);
         const failed = (why: string) =>
             noAnswer(hook, { label, key: owner.key }, why);
         // An `async` one may take as long as it likes.
         const isFree = hook.format === 'claude' && hook.handler.async === true;
-        let answer: Answer;
-        try {
+        const ask = async (): Promise<Answer> => {
+            if (signal.aborted) return {};
             const input = await payload(hook);
-            answer = controller.signal.aborted
-                ? {}
-                : run
-                  ? await run(owner, hook, input, {
-                        env: this.env,
-                        projectDir: this.projectDir,
-                        sessionID: moment.sessionID,
-                        signal: moment.signal
-                            ? AbortSignal.any([
-                                  controller.signal,
-                                  moment.signal,
-                              ])
-                            : controller.signal,
-                        ...(isFree
-                            ? {}
-                            : { timeoutMs: timeoutOf(hook) * 1000 }),
-                        moment,
-                    })
-                  : failed('the bridge cannot run this type');
-        } catch (error) {
-            answer = controller.signal.aborted
-                ? {}
-                : failed(
-                      error instanceof Error ? error.message : String(error),
-                  );
-        }
+            if (signal.aborted) return {};
+            if (!run) return failed('the bridge cannot run this type');
+            return run(owner, hook, input, {
+                env: this.env,
+                projectDir: this.projectDir,
+                sessionID: moment.sessionID,
+                signal: moment.signal
+                    ? AbortSignal.any([signal, moment.signal])
+                    : signal,
+                ...(isFree ? {} : { timeoutMs: timeoutOf(hook) * 1000 }),
+                moment,
+            });
+        };
+        let answer = await ask().catch((error: unknown) =>
+            failed(error instanceof Error ? error.message : String(error)),
+        );
+        const isEnded = signal.aborted;
+        if (isEnded) answer = await this.unanswered(owner, hook, signal);
         // All of it is for the model, the user or the log, but for the input of a tool.
         const { input, ...texts } = answer;
         const clean = withoutSecrets(owner, texts);
-        if (clean.failure !== undefined && !controller.signal.aborted)
+        if (clean.failure !== undefined && !isEnded)
             this.warn(
                 `the ${hook.event} hook of ${owner.key} failed: ${clean.failure}`,
             );
@@ -352,6 +388,22 @@ export class Engine {
 /** The plugins that have hooks to run. */
 const running = (plugins: BridgedPlugin[]) =>
     new Set(plugins.filter(({ hooks }) => hooks.length > 0).map(ownerOf));
+
+/** Whether a hook is on among these plugins. Only Codex CLI has a switch for a single one. */
+const isOn = (
+    plugins: BridgedPlugin[],
+    owner: BridgedPlugin,
+    { approval }: HookDef,
+): boolean =>
+    plugins.some(
+        (plugin) =>
+            ownerOf(plugin) === ownerOf(owner) &&
+            (approval
+                ? plugin.hooks.some(
+                      (hook) => hook.approval?.key === approval.key,
+                  )
+                : plugin.hooks.length > 0),
+    );
 
 /** What a hook said without the plugin's sensitive values, in every text of it. */
 export function withoutSecrets<T>(

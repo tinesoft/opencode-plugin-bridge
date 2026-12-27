@@ -98,8 +98,8 @@ export function baselineOf(config: string, key: string): string {
     return path.join(path.dirname(config), '.hook-trust', hash.digest('hex'));
 }
 
-/** More than any hash. */
-const MAX_BASELINE = 4096;
+/** Far more than any hash. Codex CLI takes any text, as long as it is one. */
+const MAX_BASELINE = 1024 * 1024;
 
 /**
  * What a baseline says. Undefined when there is none, and `null` when it can't be read. Then Codex CLI has the hook

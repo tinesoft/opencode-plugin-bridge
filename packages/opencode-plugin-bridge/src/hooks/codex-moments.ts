@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { withoutDots } from '../codex-text.ts';
 import { record } from '../files.ts';
 import {
     codexResponse,
@@ -92,7 +93,7 @@ export class CodexMoments {
         );
         const refusal = refusalOf(outcomes);
         if (refusal !== undefined) {
-            const why = refusal.replace(/\.+$/, '');
+            const why = withoutDots(refusal);
             throw new Error(
                 ['Bash', 'apply_patch'].includes(theirs.name)
                     ? `Command blocked by PreToolUse hook: ${why}`

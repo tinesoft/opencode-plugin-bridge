@@ -64,6 +64,7 @@ In `packages/opencode-plugin-bridge/src`:
 | `hooks/mcp-tool.ts`                  | Calls the tool of an `mcp_tool` hook, under the user's rules                        |
 | `hooks/models.ts`                    | The model for a `prompt` or `agent` hook: one that the user chose                   |
 | `hooks/moments.ts`                   | The moments of opencode at which hooks run, and what an answer does                 |
+| `hooks/next-bridge.ts`               | What is on once the options of the bridge have changed, for calls that still wait   |
 | `hooks/patch.ts`                     | opencode's patches as the edits of Claude Code, and back                            |
 | `hooks/payload.ts`                   | The input of a hook, in the spelling of its event                                   |
 | `hooks/processes.ts`                 | Starts the commands of hooks, and ends all that they started                        |
