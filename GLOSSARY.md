@@ -51,6 +51,12 @@ _Avoid_: Permissions (those are the host's rules)
 The user's approval, given in Codex CLI, of a plugin's hook as it was then. A change to the plugin ends it.
 _Avoid_: Permission, enabled (a hook can be enabled and untrusted)
 
+**Approval**:
+Either of two things, which the code tells apart by its place. The approval of a hook is what Codex CLI recorded when the
+user trusted it (see **Trust**). The approval of an MCP tool is the user's wish, set in Codex CLI, to be asked before each
+call.
+_Avoid_: Permission (that is one of the host's rules)
+
 **Sensitive value**:
 An option of a plugin that its harness keeps apart as a secret, such as a token. The user gives it to the bridge.
 _Avoid_: Credential (that is the harness's own sign-in)

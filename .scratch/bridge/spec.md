@@ -112,6 +112,7 @@ Setup
 - Tool limits leave opencode's rules for folders outside the project and for `.env` files alone.
 - Of an agent's other fields only `description`, the prompt and `maxTurns` (opencode's `steps`) are carried over. Path variables in the prompt are filled in, as in skills.
 - A hook that can't run or times out before a tool call does what its harness does in that case (ADR 0007).
+- opencode stops the bridge when its options change, also while a call, a prompt, a compaction or a turn waits for a hook. What the hook could have refused is refused then, for every harness, unless the next bridge no longer has the hook (ADR 0007).
 - A hook's `allow` never skips an `ask` rule of the user, nor lifts a `deny`.
 - All hook types are carried over: `command`, `http`, `prompt`, `agent` and `mcp_tool`. The portable hooks of Agent Plugins 1.1 (ticket 04) and hooks in frontmatter (ticket 05) come later.
 - A Claude Code plugin with a malformed hook on `PreToolUse` or `PermissionRequest` is dropped by Claude Code. The bridge carries over nothing of it, with the reason in `list`. On other events only that hook is left out. In Copilot CLI one malformed entry rejects all hooks of the plugin, and the rest of it stays.
@@ -138,7 +139,7 @@ Setup
 - The bridge's hidden agents get a new name each time opencode starts, and may do nothing by themselves. So no config entry can change or disable one, and a model that starts one, or that writes to, interrupts or moves a session that checks, is refused, from any project that opencode has open.
 - What a repository tells the model (`AGENTS.md`, also of a folder, `instructions`, skills) is kept from an `agent` hook, as in Claude Code. The bridge's own instructions are in the prompt as well.
 - What a `prompt` hook's model answers counts only when it is nothing but the verdict, since it can quote what it was given.
-- When hooks have made the model go on 8 times in a row, it stops, for both harnesses. A tool call starts the count again. What an `asyncRewake` hook sends counts too.
+- When hooks have made the model go on 8 times in a row, it stops, for every harness. A tool call starts the count again. What an `asyncRewake` hook sends counts too.
 - Copilot CLI's `prompt` hook on the start of a session isn't carried over: it would start work in every new session.
 - A `prompt` or `agent` hook uses the model it names if exactly one of the user's own providers has it, else the model the user chose: for the session, for its agent, or as the default, in that order. As in opencode, an agent's or a default one that isn't there is passed over, and one of the session isn't: the hook has failed then. Failing those, it uses the one the session last ran on, unless that is of opencode's own provider. Without any, the hook has failed and nothing is sent. No request is made without naming a model.
 - MIT-licensed code of other bridges may be reused, with attribution.

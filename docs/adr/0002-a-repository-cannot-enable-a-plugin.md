@@ -4,6 +4,8 @@ The harnesses let a repository's settings enable plugins, behind a trust prompt.
 
 A plugin is loaded only when the user installed it and their own (or managed) settings don't turn it off. A `true` in a repository's settings is ignored. The exception is a plugin the user installed for that very project: Claude Code records it in the user's home, which a repository can't write to.
 
+An administrator can turn a plugin on for the user. In Codex CLI, `managed_config.toml` in `/etc/codex` even turns on one that the user has turned off, and the bridge follows. That file belongs to the administrator of the machine, not to a repository.
+
 ## Consequences
 
 A plugin the user disabled globally and a repository enables is on in Claude Code and off here. `list` gives the reason. The rule must hold for every component added later, hooks and MCP servers above all.

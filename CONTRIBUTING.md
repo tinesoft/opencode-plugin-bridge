@@ -76,7 +76,9 @@ In `packages/opencode-plugin-bridge/src`:
 | `limits.ts`                          | Adds the agents to opencode, and holds them to their tool limits                    |
 | `called.ts`                          | Which tool a call means, whatever name the model gave it                            |
 | `render.ts`                          | Arguments and embedded shell                                                        |
-| `events.ts`, `time.ts`               | Following opencode's events, and waiting no longer than Node can                    |
+| `events.ts`                          | Following opencode's events                                                         |
+| `time.ts`                            | Waiting no longer than Node can, and `Countdown`: a time limit that can be paused   |
+| `frontmatter.ts`                     | Reads Markdown with frontmatter, and any YAML, also when it is broken or hostile    |
 | `files.ts`                           | Safe reads: a store or a repository's file can be missing or hostile                |
 | `budget.ts`                          | How much of a plugin's files is read, so that none can stop opencode                |
 | `printable.ts`                       | Show text from outside without control characters                                   |
