@@ -33,8 +33,9 @@ type Owner = Pick<
     'key' | 'name' | 'root' | 'dataDir' | 'userConfig'
 >;
 
-class Skip extends Error {}
-const INVALID = 'its definition is not valid';
+/** Why a server is left out. */
+export class Skip extends Error {}
+export const INVALID = 'its definition is not valid';
 
 /** Turns the servers a plugin declares into opencode's configuration, as its harness would start them. */
 export function resolveServers(

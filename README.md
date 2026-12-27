@@ -12,7 +12,7 @@
 
 Use the plugins you installed with Claude Code, GitHub Copilot CLI and OpenAI's Codex CLI in
 [opencode](https://opencode.ai) v2. Their skills, commands, agents and MCP servers show up as if they were opencode's own,
-and their hooks run. From Codex CLI, only skills and converted commands come over [so far](#what-is-supported).
+and their hooks run. From Codex CLI, skills, converted commands and MCP servers come over [so far](#what-is-supported).
 
 ```json
 { "plugins": ["opencode-plugin-bridge"] }
@@ -195,16 +195,16 @@ names such agents of yours.
 | `${user_config.KEY}`                                 | Yes, except sensitive values                   | No                                                 | No                                  |
 | `disable-model-invocation`                           | Yes                                            | Yes                                                | Ignored, as in Codex CLI            |
 | `user-invocable: false`                              | No `/` form. opencode still offers it with `@` | Same                                               | Ignored, as in Codex CLI            |
-| Local MCP servers                                    | Yes                                            | Yes                                                | Not yet                             |
-| Remote MCP servers                                   | HTTP only                                      | HTTP only                                          | Not yet                             |
+| Local MCP servers                                    | Yes                                            | Yes                                                | Yes                                 |
+| Remote MCP servers                                   | HTTP only                                      | HTTP only                                          | HTTP only                           |
 | Agents                                               | Yes, subfolders included                       | Yes, named after their file                        | No, as in Codex CLI                 |
 | An agent's `tools` and `disallowedTools`             | Yes                                            | Yes, though Copilot CLI ignores `disallowedTools`  | No                                  |
 | Hooks                                                | Yes, of every type                             | Yes, except `prompt`                               | Not yet                             |
 | Hooks in the frontmatter of a skill or an agent      | Not yet                                        | Not yet                                            | Not yet                             |
 | Portable hooks of Agent Plugins 1.1                  | Not yet                                        | Not yet                                            | Not yet                             |
 
-The MCP servers and hooks of Codex CLI plugins are planned. Until then `list` names them as not carried over, and so it
-does with their apps and agents.
+The hooks of Codex CLI plugins are planned. Until then `list` names them as not carried over, and so it does with their
+apps and agents.
 
 ### Good to know
 
@@ -262,6 +262,14 @@ does with their apps and agents.
 - An MCP server that you configured in opencode under the name of a plugin's takes its place, also one whose name
   differs only in signs such as `:` and `_`. The plugin's hooks then guard its tools, and the plugin's agents may
   use them. An `mcp_tool` hook doesn't call it, since a repository can bring such a server too.
+- A server of a Codex CLI plugin gets the few environment variables that Codex CLI gives it, and those that it
+  names. The others show up by name, without their value, in its command: `env -u NAME …`. On Windows they are
+  there, but empty.
+- Your settings for such a server in Codex CLI count: `enabled`, and the approval modes `prompt` and `writes`. With
+  these, opencode asks before each call, whatever your rules allow and also after "always". `writes` asks for tools that
+  only read, too, since opencode doesn't tell them apart. The mode `approve` changes nothing: opencode's rules decide.
+- Skipped are servers of a Codex CLI plugin that your settings limit to some tools, that hold a path variable which
+  Codex CLI leaves as text, or whose name another plugin or your own Codex CLI config has too. `list` gives the reason.
 
 </details>
 
@@ -327,8 +335,8 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
   trust; the bridge obeys an off switch in any, except in a repository's settings file over 1 MB, which it ignores.
   Only an administrator's `managed_config.toml` for Codex CLI beats it.
 - **Codex CLI's config can hold secrets.** The bridge reads it, since only it says which plugins are on. It uses the
-  settings for plugins, marketplaces and skills, and never shows or logs anything else of it. It never opens
-  `auth.json`, which holds your sign-in.
+  settings for plugins, marketplaces and skills, and the names of your own MCP servers, and never shows or logs
+  anything else of it. It never opens `auth.json`, which holds your sign-in.
 - **Claude Code can enable a plugin for a folder by itself.** If you run it in a repository whose settings
   enable a plugin that you installed only for another project, it can record the plugin as installed there
   too, and the bridge follows. A plugin that you disabled for your user stays off everywhere.
@@ -351,7 +359,7 @@ A plugin is third-party text and code. The bridge loads what **you** installed a
 - **A hook that must hold is best a rule of yours.** Where its own CLI lets a call through when a hook fails,
   so does the bridge.
 - **A repository can still influence a server that you enabled.** Claude Code starts its plugins' servers in
-  the project's folder, and so does the bridge. A command such as `npx some-server` can then run a copy of
+  the project's folder, as Codex CLI does with most, and so does the bridge. A command such as `npx some-server` can then run a copy of
   `some-server` from the repository's own `node_modules`.
 - **A project's `opencode.json` can replace the bridge's options**, `"mcp": false` and `"hooks": false` included: opencode uses
   the last entry for a plugin. Such a file can also start programs without the bridge.

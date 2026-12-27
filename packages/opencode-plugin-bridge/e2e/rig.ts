@@ -60,13 +60,19 @@ export interface ModelRequest {
     /** Only in the format of OpenAI's Responses API, which Codex CLI uses. `messages` has the same then. */
     input?: ResponseItem[];
     messages: { role: string; content: unknown }[];
-    tools?: { name?: string; function?: { name: string } }[];
+    tools?: {
+        name?: string;
+        function?: { name: string };
+        /** Those of a namespace, for Codex CLI. */
+        tools?: { name: string }[];
+    }[];
 }
 
 /** What the stub model answers: a text, calls of tools, an error, or nothing at all. */
 export type Step =
     | string
-    | { tool: string; input: object }[]
+    // Codex CLI has the tools of an MCP server in a namespace.
+    | { tool: string; input: object; namespace?: string }[]
     | { status: number }
     | 'HANG';
 
@@ -176,7 +182,8 @@ class StubModel {
             return;
         }
         const calls = (typeof step === 'string' ? [] : step).map(
-            ({ tool, input }) => ({
+            ({ tool, input, namespace }) => ({
+                namespace,
                 id: `call_${++this.calls}`,
                 name: tool,
                 input: JSON.stringify(input),
@@ -258,15 +265,16 @@ function answerCodex({ messages }: ModelRequest): Step {
 function sendCodex(
     response: ServerResponse,
     text: string,
-    calls: { id: string; name: string; input: string }[],
+    calls: { id: string; name: string; input: string; namespace?: string }[],
 ): void {
     const send = (type: string, data: object) =>
         response.write(
             `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`,
         );
     const items = calls.length
-        ? calls.map(({ id, name, input }) => ({
+        ? calls.map(({ id, name, input, namespace }) => ({
               type: 'function_call',
+              namespace,
               id: `item_${id}`,
               call_id: id,
               name,
@@ -602,7 +610,7 @@ export default {
             [
                 'exec',
                 '--skip-git-repo-check',
-                ...['-s', 'danger-full-access'],
+                ...(flags.includes('-s') ? [] : ['-s', 'danger-full-access']),
                 ...['-c', 'model="stub"', '-c', 'model_provider="stub"'],
                 ...['-c', `model_providers.stub=${provider}`],
                 ...flags,

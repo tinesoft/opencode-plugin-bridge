@@ -3,6 +3,7 @@ import { lstatSync, readdirSync, readFileSync, type Dirent } from 'node:fs';
 import path from 'node:path';
 import { Budget } from './budget.ts';
 import { readCodexSkill } from './codex-frontmatter.ts';
+import type { CodexServers } from './codex-servers.ts';
 import { otherParts } from './components.ts';
 import {
     contains,
@@ -17,8 +18,8 @@ import type { Components, SkillDef, SkippedComponent } from './types.ts';
 
 /** A plugin of Codex CLI, as far as the bridge carries it over. */
 export interface CodexPlugin extends Components {
-    /** Whether it is an Agent Plugins package, which Codex CLI reads by other rules. */
-    isStandard: boolean;
+    /** Its MCP servers, before they are made ready to start. */
+    declared: CodexServers;
 }
 
 const MANIFESTS = [
@@ -54,10 +55,10 @@ export function loadCodexPlugin(
     const issues: string[] = [];
     const skills = new Map<string, SkillDef>();
     const skippedSkills: SkippedComponent[] = [];
-    const declared = isStandard
+    const own = isStandard
         ? []
         : manifestPaths(root, manifest.skills, 'skills', issues);
-    const folders = declared.length ? declared : [path.join(root, 'skills')];
+    const folders = own.length ? own : [path.join(root, 'skills')];
     // Its own skills come first: they win over a converted command of the same name.
     const files = folders.flatMap((folder) =>
         skillFiles(folder, isStandard ? 1 : DEPTH, isStandard).map((file) => ({
@@ -88,6 +89,7 @@ export function loadCodexPlugin(
         else if (!fromCommand)
             issues.push(`another skill has its name, ${skill.id}: ${file}`);
     }
+    const declared = readServers(root, manifest, isStandard, issues, budget);
     const { apps, hooks } = isStandard
         ? record(record(manifest.extensions)['com.openai'])
         : manifest;
@@ -96,7 +98,7 @@ export function loadCodexPlugin(
         names.some((item) => isFile(path.join(root, item)));
     return {
         name,
-        isStandard,
+        declared,
         skills: [...skills.values()],
         skippedSkills,
         commands: [],
@@ -118,13 +120,6 @@ export function loadCodexPlugin(
                 ? ['agents']
                 : []),
             ...(has(apps, '.app.json') ? ['apps'] : []),
-            ...((
-                isStandard
-                    ? has(undefined, 'mcp.json')
-                    : has(manifest.mcpServers, '.mcp.json')
-            )
-                ? ['MCP servers']
-                : []),
             ...((isStandard ? has(hooks) : has(hooks, 'hooks/hooks.json'))
                 ? ['hooks']
                 : []),
@@ -197,6 +192,95 @@ function manifestPaths(
         issues.push(`"${field}" path not found: ${item}`);
         return [found];
     });
+}
+
+/** The servers of a plugin, from the one place that Codex CLI takes them from. */
+function readServers(
+    root: string,
+    manifest: Record<string, unknown>,
+    isStandard: boolean,
+    issues: string[],
+    budget: Budget,
+): CodexServers {
+    if (!isStandard)
+        return {
+            isStandard,
+            servers: ownServers(root, manifest, issues, budget),
+            beside: new Map(),
+        };
+    const servers = standardServers(root, issues, budget);
+    const beside = servers.size
+        ? readObject(path.join(root, '.codex-plugin/plugin.json'), budget)
+        : undefined;
+    return {
+        isStandard,
+        servers,
+        // What is wrong with them doesn't matter: the package has its own.
+        beside: beside ? ownServers(root, beside, [], budget) : new Map(),
+    };
+}
+
+/** What Codex CLI's own format has: the manifest's servers, or the file it names, or `.mcp.json`. */
+function ownServers(
+    root: string,
+    { mcpServers: value }: Record<string, unknown>,
+    issues: string[],
+    budget: Budget,
+): Map<string, unknown> {
+    const named =
+        typeof value === 'string'
+            ? manifestPaths(root, value, 'mcpServers', issues)
+            : [];
+    const file = named[0] ?? path.join(root, '.mcp.json');
+    const content = isRecord(value)
+        ? value
+        : readServerFile(root, file, issues, budget);
+    const { mcpServers: inner } = content ?? {};
+    return new Map(Object.entries(isRecord(inner) ? inner : (content ?? {})));
+}
+
+function standardServers(
+    root: string,
+    issues: string[],
+    budget: Budget,
+): Map<string, unknown> {
+    const file = path.join(root, 'mcp.json');
+    const content = readServerFile(root, file, issues, budget);
+    if (!content) return new Map();
+    const { $schema: schema, mcpServers: servers, ...rest } = content;
+    if (
+        schema === `${STANDARD}1.0.0/mcp.schema.json` &&
+        isRecord(servers) &&
+        !Object.keys(rest).length
+    )
+        return new Map(Object.entries(servers));
+    issues.push(`${file} does not follow the Agent Plugins standard`);
+    return new Map();
+}
+
+/** As strict as Codex CLI: no comments, no byte order mark. */
+function readServerFile(
+    root: string,
+    file: string,
+    issues: string[],
+    budget: Budget,
+): Record<string, unknown> | undefined {
+    if (!isFile(file)) return undefined;
+    if (!contains(root, file)) {
+        issues.push(`MCP file leads outside the plugin: ${file}`);
+        return undefined;
+    }
+    const text = readText(file, budget);
+    if (budget.refused) return undefined;
+    try {
+        const content: unknown = JSON.parse(text ?? '');
+        if (isRecord(content)) return content;
+    } catch (error) {
+        if (!(error instanceof SyntaxError))
+            budget.refuse(file, 'is nested too deep');
+    }
+    issues.push(`${file} is not a valid MCP file`);
+    return undefined;
 }
 
 function list(directory: string): Dirent[] {

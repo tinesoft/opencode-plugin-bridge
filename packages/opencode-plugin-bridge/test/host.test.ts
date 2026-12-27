@@ -1,6 +1,6 @@
 import { rmSync } from 'node:fs';
 import type { Plugin } from '@opencode/plugin';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import plugin from '../src/index.ts';
 import type { Rule } from '../src/types.ts';
 import { FakeHome } from './fake-home.ts';
@@ -18,12 +18,15 @@ async function* silence() {
 /** As much of opencode as the bridge's agents need. */
 class Host {
     servers: string[] = [];
+    /** The user's own MCP servers. */
+    configured: string[] = [];
     readonly agents = new Map<string, Info>();
     /** Ends the wait of the bridge for the next event. */
     emit: (failure?: Error) => void = () => undefined;
     mcpReload = () => Promise.resolve();
     agentReload = () => this.loadAgents();
     private readonly hooks: Hook[] = [];
+    private readonly permissionHooks: Hook[] = [];
     private readonly agentTransforms: ((editor: object) => void)[] = [];
     private readonly none = {
         transform: () => Promise.resolve(),
@@ -70,7 +73,10 @@ class Host {
             model: this.none,
             mcp: {
                 transform: (run: (editor: object) => void) => {
-                    run({ list: () => [], set: () => undefined });
+                    run({
+                        list: () => this.configured.map((name) => [name, {}]),
+                        set: () => undefined,
+                    });
                     return Promise.resolve();
                 },
                 reload: () => this.mcpReload(),
@@ -86,7 +92,12 @@ class Host {
                 },
                 reload: () => this.agentReload(),
             },
-            permission: { hook: () => Promise.resolve() },
+            permission: {
+                hook: (_name: string, hook: Hook) => {
+                    this.permissionHooks.push(hook);
+                    return Promise.resolve();
+                },
+            },
             tool: {
                 hook: (_name: string, hook: Hook) => {
                     this.hooks.push(hook);
@@ -95,7 +106,10 @@ class Host {
                 transform: () => Promise.resolve(),
                 list: () => Promise.resolve([]),
             },
-            session: { hook: () => Promise.resolve() },
+            session: {
+                hook: () => Promise.resolve(),
+                get: () => Promise.resolve({ agent: 'build' }),
+            },
             event: {
                 subscribe: ({ types }: { types: readonly string[] }) =>
                     types.includes('mcp.status.changed')
@@ -105,6 +119,13 @@ class Host {
         };
         return plugin.setup(context as unknown as Plugin.Context);
     };
+
+    /** What becomes of a permission that opencode's rules decided. */
+    async decide(action: string, effect = 'allow'): Promise<string> {
+        const event = { action, effect, resources: ['*'], sessionID: 's' };
+        for (const hook of this.permissionHooks) await hook(event);
+        return event.effect;
+    }
 
     /** Whether the bridge refuses the call. */
     async refuses(agent: string, tool: string): Promise<boolean> {
@@ -143,7 +164,7 @@ beforeEach(() => {
     host = new Host(home.project);
     vi.stubEnv('HOME', home.at('home'));
     vi.stubEnv('USERPROFILE', home.at('home'));
-    for (const name of ['CLAUDE_CONFIG_DIR', 'COPILOT_HOME'])
+    for (const name of ['CLAUDE_CONFIG_DIR', 'COPILOT_HOME', 'CODEX_HOME'])
         vi.stubEnv(name, undefined);
     vi.stubEnv('CLAUDE_CODE_PLUGIN_CACHE_DIR', undefined);
     vi.stubEnv('OPENCODE_PLUGIN_BRIDGE_MANAGED_DIR', home.at('managed'));
@@ -255,3 +276,62 @@ it('adds new agents when the servers and agents both failed to reload once', asy
     enable('p', 'q');
     await vi.waitFor(() => expect(host.agents.has('q:y')).toBe(true), 5000);
 }, 10_000);
+
+describe('a tool that Codex CLI asks for before each call', () => {
+    const config = (text: string) =>
+        home.codex(`[plugins."c@m"]\n[plugins."c@m".mcp_servers.s]\n${text}`);
+    const PROMPT = `default_tools_approval_mode = "prompt"
+[plugins."c@m".mcp_servers.s.tools.free]
+approval_mode = "approve"`;
+    beforeEach(() => {
+        const root = home.codexPlugin('c');
+        home.write(`${root}/.mcp.json`, {
+            s: { command: 'a' },
+            s2: { command: 'a' },
+        });
+        config(PROMPT);
+    });
+
+    it('asks in opencode too, whatever its rules allow', async () => {
+        await start();
+        expect(await host.decide('c_s_any')).toBe('ask');
+        expect(await host.decide('c_s_constructor')).toBe('ask');
+        expect(await host.decide('c_s_any', 'deny')).toBe('deny');
+        // These follow the rules of opencode.
+        for (const action of ['c_s_free', 'c_s2_any', 'shell', 'c_s'])
+            expect(await host.decide(action), action).toBe('allow');
+        expect(await host.decide('c_s_free', 'ask')).toBe('ask');
+    });
+
+    it('follows the setting without a restart, and asks until the server is gone', async () => {
+        await start();
+        host.mcpReload = () => never;
+        config('default_tools_approval_mode = "auto"');
+        await vi.waitFor(
+            async () => expect(await host.decide('c_s_any')).toBe('allow'),
+            5000,
+        );
+        config(PROMPT);
+        await vi.waitFor(
+            async () => expect(await host.decide('c_s_any')).toBe('ask'),
+            5000,
+        );
+        config('enabled = false');
+        const other = home.codexPlugin('d');
+        home.write(`${other}/.mcp.json`, { t: { command: 'a' } });
+        home.codex(
+            '[plugins."c@m"]\nenabled = false\n[plugins."d@m"]\n[plugins."d@m".mcp_servers.t]\ndefault_tools_approval_mode = "prompt"',
+        );
+        await vi.waitFor(
+            async () => expect(await host.decide('d_t_any')).toBe('ask'),
+            5000,
+        );
+        expect(await host.decide('c_s_any')).toBe('ask');
+    }, 20_000);
+
+    it("leaves the user's own server of the name alone", async () => {
+        host.configured = ['c:s'];
+        await start();
+        expect(await host.decide('c_s_any')).toBe('allow');
+    });
+});

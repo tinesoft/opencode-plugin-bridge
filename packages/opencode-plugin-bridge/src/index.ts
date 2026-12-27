@@ -2,6 +2,7 @@ import { unwatchFile, watchFile } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import type { Plugin } from '@opencode/plugin';
 import { withLimits } from './agents.ts';
+import { askForTools } from './approvals.ts';
 import { discover } from './discover.ts';
 import { asString } from './frontmatter.ts';
 import { HookMoments } from './hooks/moments.ts';
@@ -120,6 +121,11 @@ const plugin: Plugin.Plugin = {
                     editor.set(id, config);
         });
         await agents.follow();
+        await askForTools(
+            ctx,
+            () => withoutTaken(current.plugins, configured),
+            () => configured,
+        );
         // After the limits of agents: opencode runs hooks in this order, and no hook of a plugin may come
         // before what refuses a call.
         hooks = new HookMoments(

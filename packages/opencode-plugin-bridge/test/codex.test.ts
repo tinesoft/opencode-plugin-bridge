@@ -188,7 +188,6 @@ it('names what it does not carry over', () => {
     expect(home.discover().plugins[0]?.notCarriedOver).toEqual([
         'agents',
         'apps',
-        'MCP servers',
         'hooks',
     ]);
 });

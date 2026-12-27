@@ -27,6 +27,12 @@ export interface CommandDef {
     frontmatter: Record<string, unknown>;
 }
 
+/** In milliseconds. */
+interface McpTimeout {
+    startup?: number;
+    execution?: number;
+}
+
 /** An MCP server as opencode configures one. */
 export type McpConfig =
     | {
@@ -34,13 +40,16 @@ export type McpConfig =
           command: string[];
           cwd?: string;
           environment: Record<string, string>;
+          timeout?: McpTimeout;
       }
     | {
           type: 'remote';
           url: string;
           headers?: Record<string, string>;
+          timeout?: McpTimeout;
           oauth?: {
               client_id?: string;
+              client_secret?: string;
               callback_port?: number;
               scope?: string;
               auth_server_metadata_url?: string;
@@ -52,6 +61,12 @@ export interface McpServerDef {
     id: string;
     /** Ready to start, so it can hold secrets: never print it. */
     config: McpConfig;
+    /** Which of its tools need the user's yes for each call. Without it, opencode's rules decide alone. */
+    approval?: {
+        byDefault: boolean;
+        /** By name, as opencode writes it. */
+        tools: Record<string, boolean>;
+    };
 }
 
 /** A permission rule, as opencode writes one. The last that matches counts. */

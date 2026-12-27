@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { parse } from 'smol-toml';
 import { isOversized, readText, record } from './files.ts';
+import { readIdentity } from './codex-policy.ts';
 import { isRecord } from './frontmatter.ts';
 
 /** One entry of `[[skills.config]]`. It names a skill, or gives the path of its SKILL.md. */
@@ -8,6 +9,17 @@ export interface SkillSwitch {
     name?: string;
     path?: string;
     enabled: boolean;
+}
+
+/** What a config says about a server of a plugin. A plugin can ship the same fields. */
+export interface ServerSetting {
+    enabled?: boolean;
+    enabled_tools?: string[];
+    disabled_tools?: string[];
+    default_tools_approval_mode?: string;
+    tools?: Record<string, { approval_mode?: string }>;
+    /** No longer supported by Codex CLI, which turns the server off. */
+    ema_auth?: unknown;
 }
 
 /**
@@ -30,6 +42,8 @@ export interface CodexConfig {
     skills: SkillSwitch[];
     /** Whether plugins are on at all. */
     feature?: unknown;
+    /** The names of the servers in `[mcp_servers]`, which can hold secrets. Undefined without that section. */
+    servers?: Set<string>;
 }
 
 /** Reads a config of Codex CLI, or the requirements. One that isn't there is empty. */
@@ -59,7 +73,10 @@ export function readCodexConfig(
             byDefault,
             (value, name) => name !== 'enabled' || is(value, 'boolean'),
         ) &&
-        [...plugins.values()].every(isPlugin) &&
+        [...plugins.values()].every((entry) =>
+            isPlugin(entry, isRequirements ? hasIdentity : isServerSetting),
+        ) &&
+        isTable(toml.mcp_servers, isRequirements ? hasIdentity : isRecord) &&
         isTable(
             toml.marketplaces,
             (value) => isRequirements || isMarketplace(value),
@@ -80,6 +97,9 @@ export function readCodexConfig(
         marketplaces: record(toml.marketplaces),
         skills: Array.isArray(skills) ? skills.filter(isSkillSwitch) : [],
         feature: record(features).plugins,
+        ...(toml.mcp_servers === undefined
+            ? {}
+            : { servers: new Set(Object.keys(record(toml.mcp_servers))) }),
     };
 }
 
@@ -99,15 +119,37 @@ const isTable = (
     (isRecord(value) &&
         Object.entries(value).every(([name, item]) => passes(item, name)));
 
-const isPlugin = (entry: unknown) =>
+const hasIdentity = (value: unknown) => readIdentity(value) !== undefined;
+
+const isPlugin = (entry: unknown, isServer: (value: unknown) => boolean) =>
     isRecord(entry) &&
     isTable(entry, (value, name) => {
         if (name === 'enabled' || name === 'auto_provision')
             return is(value, 'boolean');
         if (name === 'remote_plugin_id' || name === 'release_id')
             return is(value, 'string') || value instanceof Date;
-        return !['mcp_servers', 'apps'].includes(name) || isRecord(value);
+        if (name === 'mcp_servers') return isTable(value, isServer);
+        return name !== 'apps' || isRecord(value);
     });
+
+const APPROVAL_MODES = ['auto', 'prompt', 'writes', 'approve'];
+const isMode = (value: unknown) =>
+    value === undefined || APPROVAL_MODES.some((mode) => mode === value);
+const areTexts = (value: unknown) =>
+    value === undefined ||
+    (Array.isArray(value) && value.every((item) => is(item, 'string')));
+
+/** Whether Codex CLI takes these settings of a server. It lets a field that it doesn't know pass. */
+export const isServerSetting = (value: unknown): value is ServerSetting =>
+    isRecord(value) &&
+    (value.enabled === undefined || is(value.enabled, 'boolean')) &&
+    areTexts(value.enabled_tools) &&
+    areTexts(value.disabled_tools) &&
+    isMode(value.default_tools_approval_mode) &&
+    isTable(
+        value.tools,
+        (tool) => isRecord(tool) && isMode(tool.approval_mode),
+    );
 
 const isMarketplace = (entry: unknown) =>
     isRecord(entry) &&

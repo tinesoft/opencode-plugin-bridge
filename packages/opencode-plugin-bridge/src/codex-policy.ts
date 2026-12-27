@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { CodexConfig } from './codex-config.ts';
 import { real, record } from './files.ts';
+import type { CodexServer } from './codex-servers.ts';
 import { isRecord } from './frontmatter.ts';
 
 type Source =
@@ -122,4 +123,95 @@ function hostOf(url: string): string | undefined {
         return undefined;
     if (/@\[|%/.test(url)) return undefined;
     return URL.parse(url)?.hostname.toLowerCase();
+}
+
+type Matches = (text: string) => boolean;
+
+/**
+ * What a managed requirement wants of a server, as a check. Undefined when Codex CLI can't read it. It
+ * compares the server as it is started, so with the variables of an Agent Plugins package filled in.
+ */
+export function readIdentity(
+    requirement: unknown,
+): ((server: CodexServer) => boolean) | undefined {
+    const { command, url, ...rest } = record(record(requirement).identity);
+    if (typeof command === 'string')
+        return (server) =>
+            server.type === 'local' && server.command === command;
+    if (typeof url === 'string')
+        return (server) => server.type === 'remote' && server.url === url;
+    if (Object.keys(rest).length) return undefined;
+    if (isRecord(command) && url === undefined) {
+        const { executable, args, ...others } = command;
+        const matchers = Array.isArray(args)
+            ? args.map(readMatcher)
+            : [undefined];
+        if (
+            typeof executable !== 'string' ||
+            Object.keys(others).length ||
+            matchers.includes(undefined)
+        )
+            return undefined;
+        return (server) =>
+            server.type === 'local' &&
+            server.command === executable &&
+            server.args.length === matchers.length &&
+            server.args.every((arg, index) => matchers[index]?.(arg));
+    }
+    const matcher = command === undefined ? readMatcher(url) : undefined;
+    return (
+        matcher && ((server) => server.type === 'remote' && matcher(server.url))
+    );
+}
+
+function readMatcher(value: unknown): Matches | undefined {
+    const { match, value: text, expression, ...rest } = record(value);
+    if (Object.keys(rest).length) return undefined;
+    if (match === 'regex')
+        return typeof expression === 'string' && text === undefined
+            ? readExpression(expression)
+            : undefined;
+    if (typeof text !== 'string' || expression !== undefined) return undefined;
+    if (match === 'exact') return (given) => given === text;
+    return match === 'prefix' ? (given) => given.startsWith(text) : undefined;
+}
+
+/** Looking around, going back to a group, and signs that combine sets of characters in Codex CLI's kind. */
+const READ_OTHERWISE = /\(\?<?[=!]|\\[0-9ck]|&&|--|~~/;
+
+/**
+ * A regular expression that has to match the whole text. JavaScript knows another kind than Codex CLI. What it
+ * refuses, such as `[[:alpha:]]`, or reads otherwise allows nothing here. Beyond ASCII, both differ in `\W`.
+ */
+function readExpression(expression: string): Matches {
+    try {
+        // On its own first: a `)` too many would close the group.
+        new RegExp(expression, 'u');
+        const pattern = new RegExp(`^(?:${expression})$`, 'u');
+        if (READ_OTHERWISE.test(expression)) return () => false;
+        return (given) => /^[\0-\x7f]*$/.test(given) && pattern.test(given);
+    } catch {
+        return () => false;
+    }
+}
+
+/** Whether the managed requirements allow a server of a plugin. Once they name one, they have to name each. */
+export function serverPolicy({
+    plugins,
+    servers: own,
+}: Pick<CodexConfig, 'plugins' | 'servers'>): (
+    key: string,
+    name: string,
+    server: CodexServer,
+) => boolean {
+    if (own?.size === 0) return () => false;
+    const rules = new Map(
+        [...plugins].map(([key, { mcp_servers: servers }]) => [
+            key,
+            new Map(Object.entries(record(servers))),
+        ]),
+    );
+    if (![...rules.values()].some(({ size }) => size > 0)) return () => true;
+    return (key, name, server) =>
+        readIdentity(rules.get(key)?.get(name))?.(server) === true;
 }

@@ -5,11 +5,17 @@ import {
     readCodexConfig,
     readRepositoryConfig,
     type CodexConfig,
+    type ServerSetting,
 } from './codex-config.ts';
-import { loadCodexPlugin, type CodexPlugin } from './codex-plugin.ts';
-import { marketplacePolicy } from './codex-policy.ts';
+import { loadCodexPlugin } from './codex-plugin.ts';
+import { marketplacePolicy, serverPolicy } from './codex-policy.ts';
+import {
+    mergeTools,
+    resolveCodexServers,
+    type CodexServers,
+} from './codex-servers.ts';
 import { entries, real, record } from './files.ts';
-import type { Discovery, Machine } from './types.ts';
+import type { BridgedPlugin, Discovery, Machine } from './types.ts';
 
 /**
  * Finds the Codex CLI plugins that are installed on this machine and enabled by the user or an administrator.
@@ -34,6 +40,13 @@ export function discoverCodex(
         return { plugins: [], off: [], skipped, watched };
     }
 }
+
+type Owner = Pick<BridgedPlugin, 'name' | 'root' | 'dataDir'>;
+/** What the files of a plugin and the settings for it give. */
+type Loaded = Omit<
+    BridgedPlugin,
+    'harness' | 'key' | 'root' | 'userConfig' | 'secrets'
+>;
 
 const FAULT = 'the bridge failed to read it, which is a fault in the bridge';
 
@@ -112,6 +125,49 @@ function readStore(
             : undefined;
     };
 
+    const isServerAllowed = serverPolicy(requirements);
+    /** By name, the plugin whose server Codex CLI takes: the first by key, whether it is on or not. */
+    const taken = new Map<string, string>();
+    const serversOf = (key: string, plugin: Owner, declared: CodexServers) => {
+        const settingIn = ({ plugins }: CodexConfig, server: string) => {
+            const all = record(plugins.get(key)?.mcp_servers);
+            return Object.hasOwn(all, server) ? all[server] : undefined;
+        };
+        const replaced = (server: string) => {
+            const first = taken.get(server);
+            if (first)
+                return `Codex CLI has the server of this name from ${first}`;
+            return [system, user, managed, ...repository].some(({ servers }) =>
+                servers?.has(server),
+            )
+                ? 'a Codex CLI config has a server of this name, which takes its place there'
+                : undefined;
+        };
+        const { names, ...resolved } = resolveCodexServers(plugin, declared, {
+            ...machine,
+            settingOf: (server) => {
+                const layers = [system, user, managed].map(
+                    (config): ServerSetting =>
+                        record(settingIn(config, server)),
+                );
+                return {
+                    ...Object.assign({}, ...layers),
+                    tools: mergeTools(...layers.map(({ tools }) => tools)),
+                };
+            },
+            repositoryOf: (server) =>
+                repository
+                    .map((config) => settingIn(config, server))
+                    .filter((setting) => setting !== undefined),
+            isManagedOn: (server) =>
+                record(settingIn(managed, server)).enabled === true,
+            isAllowed: (server, config) => isServerAllowed(key, server, config),
+            replaced,
+        });
+        for (const name of names) if (!taken.has(name)) taken.set(name, key);
+        return resolved;
+    };
+
     const isSkillOff = skillSwitch(user, store, home);
     for (const key of [...listed].sort()) {
         const { name, market } = split(key);
@@ -122,9 +178,32 @@ function readStore(
         let reason =
             whyOff(key) ?? (version ? undefined : 'enabled but not installed');
         const root = path.join(folder ?? '', version ?? '');
-        let loaded: CodexPlugin | undefined;
+        let loaded: Loaded | undefined;
         try {
-            if (!reason) loaded = loadCodexPlugin(root, name, isSkillOff);
+            const found = reason
+                ? undefined
+                : loadCodexPlugin(root, name, isSkillOff);
+            if (found) {
+                const { declared, ...components } = found;
+                const dataDir = path.join(
+                    store,
+                    'plugins',
+                    'data',
+                    ...(declared.isStandard
+                        ? ['agent-plugins', sha256(`${market}\0${name}`)]
+                        : [`${name}-${market}`]),
+                );
+                const owner = { name: components.name, root, dataDir };
+                const { issues, ...servers } = serversOf(key, owner, declared);
+                loaded = {
+                    ...components,
+                    ...servers,
+                    issues: [...components.issues, ...issues],
+                    dataDir,
+                };
+                // A server can start in it as soon as Codex CLI has made it.
+                if (declared.isStandard) watched.push(dataDir);
+            }
         } catch {
             reason = FAULT;
         }
@@ -138,24 +217,13 @@ function readStore(
             });
             continue;
         }
-        const { isStandard, ...components } = loaded;
         result.plugins.push({
             harness: 'codex',
-            ...components,
+            ...loaded,
             key,
             root,
-            dataDir: path.join(
-                store,
-                'plugins',
-                'data',
-                ...(isStandard
-                    ? ['agent-plugins', sha256(`${market}\0${name}`)]
-                    : [`${name}-${market}`]),
-            ),
             userConfig: {},
             secrets: {},
-            mcpServers: [],
-            skippedServers: [],
         });
     }
     result.skipped.push(...others(cache, listed, repository));

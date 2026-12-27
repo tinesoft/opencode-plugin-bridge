@@ -70,7 +70,7 @@ Discovery
 - Codex CLI's managed settings count. `/etc/codex/config.toml` gives defaults, which the user's config beats. `managed_config.toml` and `requirements.toml` there beat the user's. A plugin that only the system's or the managed config lists is on, as in Codex CLI. `managed_config.toml` also turns on a plugin that the user or a repository turned off. These files are the administrator's, so ADR 0002 holds. The requirements can limit the marketplaces to some sources.
 - When a user's or managed config is broken, nothing is loaded from Codex CLI.
 - When several harnesses have a plugin, the order is Claude Code, Copilot CLI, Codex CLI. The reason in `list` names the harness whose copy is loaded.
-- The config is read with `smol-toml`, a new runtime dependency. Only the settings for plugins, marketplaces, skills and hooks, and the switch for plugins as a whole, are used. Nothing else of it is printed or logged, not even in a parser's error message (ADR 0008).
+- The config is read with `smol-toml`, a new runtime dependency. Only the settings for plugins and their servers, marketplaces, skills and hooks, the switch for plugins as a whole, and the names of the user's own MCP servers are used. Nothing else of it is printed or logged, not even in a parser's error message (ADR 0008).
 
 Skills and commands
 
@@ -87,8 +87,16 @@ Skills and commands
 
 MCP servers
 
-- A server is started as Codex CLI starts it. Codex CLI fills in path variables only for an Agent Plugins package. In another plugin's file they stay as text, so a server that holds one is skipped, with the reason in `list`.
-- The user's settings for a plugin's single servers count. A server limited to some of its tools is skipped, as for Copilot CLI, since opencode would offer them all.
+- A server is started as Codex CLI starts it. Codex CLI fills in path variables only for an Agent Plugins package. In another plugin's file they stay as text. Codex CLI starts such a server all the same, with the text in an argument or in `env`. The bridge skips it, with the reason in `list`, since it can't work as its plugin means it to.
+- A server is looked up in the one place Codex CLI takes: the manifest's `mcpServers`, as an object or as the path of a file, or else `.mcp.json`. For an Agent Plugins package it is `mcp.json`. A `.codex-plugin/plugin.json` beside it only adds `env_vars` to its servers.
+- Most servers start in the project's folder, those of an Agent Plugins package in the plugin's, and a `cwd` changes either (ADR 0005). A server whose folder isn't there is skipped, and so is one whose command is a relative path without a `cwd`.
+- A server's environment is limited to what Codex CLI gives (decided by the maintainer): a short list of variables, the user's certificates, those in `env_vars`, and `env`. opencode starts a server with all of its own variables and has no option against it. So the bridge starts the server through `env -u NAME …`, which takes the others away. Only their names can be seen, in the command. Windows has no `env`: there the others are set to an empty value.
+- A remote server gets the headers that Codex CLI sends: `http_headers`, `env_http_headers` and `bearer_token_env_var`. Codex CLI ignores the field `headers` outside an Agent Plugins package. The bridge registers the server without them, and `list` says so without the values.
+- The user's settings for a plugin's single servers count, over those the plugin ships. A server limited to some of its tools is skipped, as for Copilot CLI, since opencode would offer them all.
+- A tool with the approval mode `prompt` or `writes` asks in opencode before each call (decided by the maintainer), also when a rule allows it or the user once chose "always". A rule that denies it stays. opencode doesn't tell which tools only read, so `writes` asks for all of them. With the default `auto`, and with `approve`, opencode's own rules decide.
+- A repository's config can turn a server off, limit it (so it is skipped) or have its tools ask, in any project. It can't do the opposite.
+- Codex CLI has each server name once. Of two plugins with one, the first by key counts, even when its server is off. The user's own server of the name beats both. The bridge follows, and `list` names the reason.
+- The managed requirements count. Once they name a server of a plugin, each server of a plugin has to be named, with the right command or URL.
 
 Hooks
 

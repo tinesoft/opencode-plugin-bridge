@@ -4,19 +4,19 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A stdio server of a Codex plugin and one of an Agent Plugins package each answer a tool call in opencode, end to end
-- [ ] Remote servers are registered with their URL and headers
-- [ ] Servers are found where Codex CLI looks, with its precedence
-- [ ] Folder, environment and variables of a server are those that Codex CLI gives it, pinned end to end
-- [ ] A server whose definition holds a path variable that Codex CLI leaves as text is skipped, with a reason
-- [ ] A server the user turned off in Codex CLI is off, and one limited to some of its tools is skipped, with a reason
-- [ ] A repository can take servers away, and can't start one of a plugin that the user didn't enable (ADR 0002)
-- [ ] Managed settings that restrict a plugin's servers count
-- [ ] Disabling a plugin in Codex CLI stops its servers, without a restart
-- [ ] No secret of a server appears in `list` or in logs
-- [ ] MCP servers leave the README's "Not yet" for Codex CLI, and `list`'s "not carried over"
+- [x] A stdio server of a Codex plugin and one of an Agent Plugins package each answer a tool call in opencode, end to end
+- [x] Remote servers are registered with their URL and headers
+- [x] Servers are found where Codex CLI looks, with its precedence
+- [x] Folder, environment and variables of a server are those that Codex CLI gives it, pinned end to end
+- [x] A server whose definition holds a path variable that Codex CLI leaves as text is skipped, with a reason
+- [x] A server the user turned off in Codex CLI is off, and one limited to some of its tools is skipped, with a reason
+- [x] A repository can take servers away, and can't start one of a plugin that the user didn't enable (ADR 0002)
+- [x] Managed settings that restrict a plugin's servers count
+- [x] Disabling a plugin in Codex CLI stops its servers, without a restart
+- [x] No secret of a server appears in `list` or in logs
+- [x] MCP servers leave the README's "Not yet" for Codex CLI, and `list`'s "not carried over"
 
 ## Comments
 
@@ -29,3 +29,39 @@ For the check of types in `codex-config.ts`: Codex CLI refuses its config when a
 Read a plugin's files with its `Budget` (`budget.ts`): one that it refuses skips the whole plugin.
 
 To find out first: the folder in which another plugin's server starts, and what an approval mode of a tool should mean here. Ask the maintainer about the latter if it can restrict a tool.
+
+Found out: the notes of the real CLI's behaviour are now in the spec and pinned in `e2e/codex-mcp.e2e.ts`. The approval modes and the environment were decided by the maintainer; the spec has both.
+
+### What was built
+
+- `codex-plugin.ts` reads what a plugin declares: `CodexPlugin.declared`, a `CodexServers`. `codex-servers.ts` makes it ready to start: `resolveCodexServers()`. `codex.ts` gives it the settings of each config.
+- `CodexConfig.servers` has the names of the user's own servers, and nothing else of them. `isServerSetting()` in `codex-config.ts` checks the types of a server's settings, and `serverPolicy()` in `codex-policy.ts` the managed requirements.
+- `McpServerDef.approval` says which tools ask. `askForTools()` in `approvals.ts` has opencode do so, with its `evaluate` hook for permissions. It is registered before those of the hooks.
+- For ticket 03: an `mcp_tool` hook finds its server in `mcpServers` as for the other harnesses, under `plugin:server`. Whether such a hook's own call asks for approval in Codex CLI is still to be found out.
+- `Rig.codexPrompt()` can drive an MCP tool: a call of the stub model takes a `namespace`, such as `mcp__srv`. `e2e/codex-server.mjs` records its arguments, folder and whole environment.
+
+### Decisions
+
+Where the bridge is stricter than Codex CLI:
+
+- A server that holds a path variable as text is skipped, as the ticket says. Codex CLI starts it.
+- A server whose command is a relative path without a `cwd` is skipped: it would be looked for in the project, so a repository could supply it.
+- `writes` asks for every tool.
+- A repository's settings only restrict, also in a trusted project, where Codex CLI takes them as they are. A server of the repository's own takes the place of a plugin's of that name, though the bridge doesn't start it.
+- A managed pattern (`match = "regex"`) that JavaScript doesn't know, or reads otherwise, allows nothing. This includes `(?i)`, `[[:alpha:]]`, `\A` and `(?P<name>…)`. So does any pattern for a text beyond ASCII.
+
+Others:
+
+- A server of an Agent Plugins package that starts in its data folder is skipped until Codex CLI has made the folder. The bridge writes nothing there.
+- `approve` doesn't loosen opencode's rules: the user set those for opencode.
+- A server that signs in with the ChatGPT account, or gets its headers from a command, is skipped.
+
+### Known limits
+
+- **No end-to-end test covers managed settings**, as in ticket 01. They were compared once by hand with the patched copy of the binary, in 51 cases. In 42, both had the same servers. In the other nine, all with patterns, the bridge had fewer or Codex CLI refused to start.
+- Windows is untested: its list of variables rests on the source, and a program could tell an empty variable from a missing one.
+- OAuth settings, timeouts and `cwd` on another machine rest on the source and unit tests.
+- A local server whose program is missing shows as a closed connection in opencode, not as a missing program: `env` starts, and fails.
+- Codex CLI puts a folder of its own programs in front of a server's `PATH`. The bridge doesn't.
+- A wrong type in the user's own `[mcp_servers.x]`, for which Codex CLI refuses its config, isn't noticed.
+- A variable that is set in opencode only after discovery isn't taken away from a server.
