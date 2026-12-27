@@ -302,6 +302,55 @@ describe('a guard of a Claude Code plugin', () => {
         expect((await turn).results).toEqual(['CHANGED\n']);
     });
 
+    const PATCH = [
+        '*** Begin Patch',
+        '*** Add File: ok.txt',
+        '+fine',
+        '*** Add File: secret.txt',
+        '+evil',
+        '*** End Patch',
+    ].join('\n');
+    const patching = (patchText: string): Step => [
+        { tool: 'patch', input: { patchText } },
+    ];
+
+    it('shows the user every file of a patch', async () => {
+        const ask = say({
+            permissionDecision: 'ask',
+            permissionDecisionReason: 'SURE?',
+        });
+        await set(on('Write', run(ask)));
+        const id = await rig.newSession(undefined, 'gpt-5');
+        const turn = rig.goOn(id, patching(PATCH), 'done');
+        const request = await asked(rig, id);
+        expect(request.message).toMatch(/Write: .*ok\.txt.*fine/);
+        expect(request.message).toMatch(/Write: .*secret\.txt.*evil/);
+        expect(JSON.stringify(request.metadata)).toMatch(
+            /ok\.txt.*secret\.txt/,
+        );
+        await reply(rig, id, request, 'reject');
+        await turn;
+    });
+
+    it('is asked for a permission with every file of a patch', async () => {
+        const no = say(
+            { decision: { behavior: 'deny', message: 'NO' } },
+            'PermissionRequest',
+        );
+        const guard = `case "$(cat)" in *secret*) ${no};; esac`;
+        await set({
+            PermissionRequest: [{ matcher: 'Write', hooks: [run(guard)] }],
+        });
+        const { id } = await rig.api<{ id: string }>('POST', '/api/session', {
+            location: { directory: rig.project },
+            model: { providerID: 'stub', id: 'gpt-5' },
+            permissions: [{ action: 'edit', resource: '*', effect: 'ask' }],
+        });
+        const { results } = await rig.goOn(id, patching(PATCH), 'done');
+        expect(results).toEqual([expect.stringContaining('NO')]);
+        expect(existsSync(`${rig.project}/secret.txt`)).toBe(false);
+    });
+
     it('judges the right one of several calls at once', async () => {
         await set({
             PermissionRequest: [

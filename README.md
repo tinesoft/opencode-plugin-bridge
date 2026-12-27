@@ -175,7 +175,7 @@ Good to know:
   it is mostly refused. The reason is in opencode's log.
 - A hook that allows a call has no objection, and no more: your `ask` and `deny` rules still count, and so do
   an agent's limits, also for an input that the hook changed. When a hook wants you to be asked, you are,
-  whatever your rules allow. The request shows what would run, with the changes of the hook.
+  whatever your rules allow. The request shows what would run, with every file and the changes of the hook.
 - An MCP server that you configured in opencode under the name of a plugin's takes its place, also one whose name
   differs only in signs such as `:` and `_`. The plugin's hooks then guard its tools, and the plugin's agents may
   use them. An `mcp_tool` hook doesn't call it, since a repository can bring such a server too.

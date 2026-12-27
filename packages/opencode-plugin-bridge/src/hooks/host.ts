@@ -565,20 +565,7 @@ export class HookHost {
         const read = () => toTheirs(call, 'claude', this.directory);
         let parts = read();
         if (!parts) {
-            const mayCheck = ['Edit', 'Write'].some(
-                (tool) =>
-                    this.engine.matching('claude', {
-                        name,
-                        // Any rule could be about what can't be read.
-                        ignoresRules: true,
-                        sessionID: state.id,
-                        subject: { name: tool },
-                    }).length,
-            );
-            if (mayCheck)
-                throw new Error(
-                    'This patch cannot be read, so the hooks that check changes to files cannot run. Write it in the plain format.',
-                );
+            if (this.mayCheckFiles(state, name)) throw new Error(UNREADABLE);
             return [];
         }
         for (let index = 0; index < parts.length; index++) {
@@ -612,6 +599,20 @@ export class HookHost {
             parts = changed;
         }
         return asks;
+    }
+
+    /** Whether a hook could be about a change of a file that can't be read. */
+    private mayCheckFiles(state: State, name: string): boolean {
+        return ['Edit', 'Write'].some(
+            (tool) =>
+                this.engine.matching('claude', {
+                    name,
+                    // Any rule could be about what can't be read.
+                    ignoresRules: true,
+                    sessionID: state.id,
+                    subject: { name: tool },
+                }).length,
+        );
     }
 
     private async beforeCopilot(
@@ -699,12 +700,17 @@ export class HookHost {
         call: OwnCall,
         reasons: string[],
     ): Promise<void> {
-        const [part] = toTheirs(call, 'claude', this.directory) ?? [];
-        const { name = call.tool, input = call.input } = part ?? {};
+        const own = { name: call.tool, input: call.input };
+        const parts = toTheirs(call, 'claude', this.directory) ?? [own];
+        // A patch of several files is there as a whole.
+        const { name, input } = (parts.length === 1 && parts[0]) || own;
         const why =
-            reasons.filter(Boolean).join('\n') ||
+            [...new Set(reasons.filter(Boolean))].join('\n') ||
             'A hook of a plugin wants you to decide.';
-        this.reasons.set(id, `${why}\n\n${name}: ${summary(input)}`);
+        const what = parts.map(
+            (part) => `${part.name}: ${summary(part.input)}`,
+        );
+        this.reasons.set(id, [why, ...what].join('\n\n'));
         try {
             await this.ctx.permission.assert({
                 sessionID,
@@ -772,13 +778,15 @@ export class HookHost {
         // A hook can want the user asked about an address.
         if (isUnseen && event.effect === 'ask') return refuseUnseen();
         if (event.effect !== 'ask') return;
-        const [theirs] = toTheirs(call, 'claude', this.directory) ?? [];
+        const parts = toTheirs(call, 'claude', this.directory);
         const name = 'PermissionRequest';
         const refuse = (why: string) => {
             event.effect = 'deny';
             event.message = why;
         };
-        if (theirs) {
+        if (!parts && this.mayCheckFiles(state, name))
+            return refuse(UNREADABLE);
+        for (const theirs of parts ?? []) {
             const outcomes = await this.claude(
                 state,
                 { name, subject: theirs, call: theirs },
@@ -1486,6 +1494,9 @@ const noteOf = (name: string, context: string) =>
 
 const unusable = ({ hook, owner }: Outcome, why: string) =>
     `The ${hook.event} hook of ${owner.key} changed the input, but ${why}.`;
+
+const UNREADABLE =
+    'This patch cannot be read, so the hooks that check changes to files cannot run. Write it in the plain format.';
 
 /** The input of a call, to read before one agrees to it. A command is there in full: its end counts too. */
 function summary(input: unknown): string {
