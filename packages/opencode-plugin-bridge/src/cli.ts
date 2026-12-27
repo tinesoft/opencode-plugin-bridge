@@ -8,7 +8,12 @@ import { isFile, readObject, record } from './files.ts';
 import { isRecord } from './frontmatter.ts';
 import { withoutTaken } from './mcp.ts';
 import { readOptions, type Options } from './options.ts';
-import type { Discovery, HookDef, SkippedComponent } from './types.ts';
+import type {
+    BridgedPlugin,
+    Discovery,
+    HookDef,
+    SkippedComponent,
+} from './types.ts';
 
 const HELP = `Shows which Claude Code and Copilot CLI plugins opencode can use, and why others are left out.
 
@@ -108,6 +113,48 @@ function limited(
             );
     }
     return [...found].map(([id, reason]) => ({ id, reason }));
+}
+
+/** The `mcp_tool` hooks that can't run, since opencode doesn't have their server. */
+function withoutServer(
+    { hooks }: BridgedPlugin,
+    plugins: BridgedPlugin[],
+    configured: string[],
+    isOn: boolean,
+): string[] {
+    const reasonOf = (server: string): string | undefined => {
+        const id = server.replace(/^plugin:/, '');
+        const own = plugins.filter(({ harness }) => harness === 'claude');
+        const isThere = own.some(({ mcpServers }) =>
+            mcpServers.some((item) => item.id === id),
+        );
+        if (id === server) {
+            if (isThere) return `it is "plugin:${id}" to a hook`;
+            return configured.includes(id)
+                ? undefined
+                : 'it is not in your opencode config';
+        }
+        if (isThere) return undefined;
+        if (!isOn) return 'MCP servers are off in the bridge options';
+        return (
+            own
+                .flatMap(({ skippedServers }) => skippedServers)
+                .find((item) => item.id === id)?.reason ??
+            'no plugin that is on has such a server'
+        );
+    };
+    const issues = hooks
+        .filter(({ type }) => type === 'mcp_tool')
+        .flatMap(({ event, handler }) => {
+            const server = String(handler.server);
+            const reason = reasonOf(server);
+            return reason === undefined
+                ? []
+                : [
+                      `the ${event} (mcp_tool) hook cannot run: MCP server "${server}": ${reason}`,
+                  ];
+        });
+    return [...new Set(issues)];
 }
 
 /** Fills in `{env:NAME}` as opencode does, so a secret that isn't set counts as missing. */
@@ -224,6 +271,10 @@ function main(args: string[]): number {
     const projectDirs = [...new Set([folders[0] ?? target, target])];
     const result = discover(projectDirs, options);
     result.plugins = withLimits(withoutTaken(result.plugins, servers), servers);
+    for (const plugin of result.plugins)
+        plugin.issues.push(
+            ...withoutServer(plugin, result.plugins, servers, options.mcp),
+        );
     const yours = limited(result, hasAgent);
     if (flags.length) {
         const plugins = result.plugins.map((plugin) => ({

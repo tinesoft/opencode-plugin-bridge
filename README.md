@@ -179,6 +179,7 @@ Good to know:
 - An MCP server that you configured in opencode under the name of a plugin's takes its place, also one whose name
   differs only in signs such as `:` and `_`. The plugin's hooks then guard its tools, and the plugin's agents may
   use them. An `mcp_tool` hook doesn't call it, since a repository can bring such a server too.
+- An `mcp_tool` hook can't run when its server is off, skipped or replaced. `list` names it, with the reason.
 - `WebFetch` hooks also see the address of a `fetch` in code that the model runs with `execute`, and of each
   redirect. They can refuse it there, not change it, and no hook runs after it.
 - An `if` rule that can't be compared with a command, because the bridge can't take that apart, counts as a

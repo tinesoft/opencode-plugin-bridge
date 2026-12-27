@@ -752,6 +752,66 @@ describe('hooks for an agent with limits', () => {
     });
 });
 
+describe('an `mcp_tool` hook whose server is not there', () => {
+    const rig = new HookRig('claude');
+    afterAll(() => rig.stop());
+
+    it('is named in `list`, with the reason', async () => {
+        const hook = (server: string) => ({
+            hooks: [{ type: 'mcp_tool', server, tool: 'echo' }],
+        });
+        const local = { command: process.execPath, args: ['x'] };
+        await rig.install(
+            {
+                PreToolUse: [
+                    hook('plugin:demo:fine'),
+                    hook('plugin:demo:taken'),
+                    hook('plugin:demo:broken'),
+                    hook('plugin:demo:nope'),
+                    hook('mine'),
+                    hook('nobody'),
+                ],
+            },
+            {
+                '.mcp.json': {
+                    mcpServers: {
+                        fine: local,
+                        taken: local,
+                        broken: { type: 'sse', url: 'http://127.0.0.1:9' },
+                    },
+                },
+            },
+        );
+        const servers = { mine: { type: 'local', command: ['x'] } };
+        const list = async (config: object, ...more: string[]) => {
+            rig.write('home/.config/opencode/opencode.json', config);
+            return rig.bridge('list', ...more);
+        };
+        const text = await list({
+            mcp: { servers: { ...servers, 'demo:taken': servers.mine } },
+        });
+        const named = text.split('\n').filter((line) => /mcp_tool/.test(line));
+        const about = (server: string) =>
+            named.filter((line) => line.includes(`"${server}"`)).join();
+        expect(about('plugin:demo:taken')).toContain('you configured a server');
+        expect(about('plugin:demo:broken')).toContain('SSE');
+        expect(about('plugin:demo:nope')).toContain('has such a server');
+        expect(about('nobody')).toContain('not in your opencode config');
+        expect(about('plugin:demo:fine') + about('mine')).toBe('');
+        const options = {
+            plugins: [
+                { package: 'opencode-plugin-bridge', options: { mcp: false } },
+            ],
+            mcp: { servers },
+        };
+        expect(await list(options)).toMatch(
+            /"plugin:demo:fine".*MCP servers are off/,
+        );
+        const { plugins } = JSON.parse(await list(options, '--json'));
+        expect(plugins[0].issues.join()).toContain('plugin:demo:fine');
+    });
+});
+
 it('are listed by event and type, without what they hold', async () => {
     const rig = new HookRig('claude');
     try {
