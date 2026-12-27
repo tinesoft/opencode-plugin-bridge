@@ -143,6 +143,12 @@ describe('the agents that work for hooks', () => {
                     (tool): Calls => [{ tool, input: { agent, prompt } }],
                 ),
                 code(`return await tools.opencode.session.create(${create})`),
+                [
+                    {
+                        tool: 'automation_update',
+                        input: { id: 'aut_1', action: automation.action },
+                    },
+                ],
                 ...['automation_create', 'automation.create'].map(
                     (tool): Calls => [{ tool, input: automation }],
                 ),
@@ -189,7 +195,7 @@ describe('the agents that work for hooks', () => {
             begun = true;
             return 'HANG';
         };
-        rig.setHooks(agentHook({ timeout: 5 }), server(rig));
+        rig.setHooks(agentHook({ timeout: 8 }), server(rig));
         await rig.reload();
         const id = await rig.newSession();
         const waiting = rig.goOn(id, read, 'done');
@@ -199,13 +205,44 @@ describe('the agents that work for hooks', () => {
             JSON.stringify(item).includes('Check by a hook'),
         )?.id;
         expect(check).toBeDefined();
+        // The bridge of another project has checks of its own.
+        rig.write('elsewhere/a.txt', 'x');
+        const other = await rig.api<{ id: string }>('POST', '/api/session', {
+            location: { directory: `${rig.root}/elsewhere` },
+        });
+        const calls: Calls = ['prompt', 'interrupt', 'move'].map((name) => ({
+            tool: `opencode_session_${name}`,
+            input: { sessionID: check, text: 'agree', directory: rig.root },
+        }));
+        const answers: string[] = [];
+        for (const session of [await rig.newSession(), other.id]) {
+            const left: Step[] = [calls, 'done'];
+            const own = rig.model.script;
+            rig.model.script = (request) => {
+                if (isCheck(request) || !request.tools?.length)
+                    return own?.(request) ?? 'done';
+                const isOther = JSON.stringify(request.messages).includes(
+                    'OTHERTASK',
+                );
+                if (!isOther) return own?.(request) ?? 'done';
+                if (left.length === 1)
+                    answers.push(
+                        ...request.messages
+                            .filter(({ role }) => role === 'tool')
+                            .map(({ content }) => String(content)),
+                    );
+                return left.shift() ?? 'done';
+            };
+            await rig.api('POST', `/api/session/${session}/prompt`, {
+                text: 'OTHERTASK',
+            });
+            await rig.untilIdle(session);
+            rig.model.script = own;
+        }
         await waiting;
-        const input = { sessionID: check, text: 'agree' };
-        const { results } = await rig.inOpencode(
-            [{ tool: 'opencode_session_prompt', input }],
-            'done',
-        );
-        expect(results.join()).toContain('works for hooks only');
+        expect(answers).toHaveLength(6);
+        for (const text of answers)
+            expect(text).toContain('works for hooks only');
     });
 });
 
@@ -328,6 +365,50 @@ describe('a check for a hook', () => {
         expect(results.join()).toContain('got no usable answer');
         expect(existsSync(`${rig.root}/calls`)).toBe(false);
     });
+
+    it('asks the user once about an MCP tool that they always allow', async () => {
+        await set(mcpHook);
+        rig.stopOpencode();
+        rmSync(`${rig.root}/calls`, { force: true });
+        await rig.startOpencode(PACKAGE, {
+            permissions: [
+                ALLOW_ALL,
+                { action: 'demo_srv_echo', resource: '*', effect: 'ask' },
+            ],
+        });
+        for (const agent of [undefined, 'demo:look']) {
+            const id = await rig.newSession(agent);
+            const list = () =>
+                rig.api<{ id: string }[]>(
+                    'GET',
+                    `/api/session/${id}/permission`,
+                );
+            const turn = rig.goOn(id, read, read, 'done');
+            let asked = 0;
+            const watch = async () => {
+                const [first] = await list();
+                if (!first) return;
+                asked++;
+                await rig.api(
+                    'POST',
+                    `/api/session/${id}/permission/${first.id}/reply`,
+                    { decision: 'always' },
+                );
+            };
+            let isOver = false;
+            void turn.finally(() => (isOver = true));
+            while (!isOver) {
+                await watch();
+                await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+            expect((await turn).results).toEqual([
+                'PreToolUse:Read hook error: WHY',
+                'PreToolUse:Read hook error: WHY',
+            ]);
+            // The answer holds for every session of the project.
+            expect(asked).toBe(agent ? 0 : 1);
+        }
+    }, 40_000);
 
     it('gets its instructions from the bridge, and none from a repository', async () => {
         await set(agentHook());
@@ -454,6 +535,20 @@ describe('a model for a hook', () => {
         });
         await rig.inOpencode(shell('echo A'), 'done');
         expect(checks().map(({ model }) => model)).toEqual(['m']);
+    });
+
+    it('is none when that of the session is not there', async () => {
+        await install();
+        rig.setHooks({
+            UserPromptSubmit: [
+                { hooks: [{ type: 'prompt', prompt: 'THECHECK' }] },
+            ],
+        });
+        await rig.startOpencode(PACKAGE);
+        const id = await rig.newSession(undefined, 'gone');
+        await rig.goOn(id, 'done');
+        expect(checks()).toEqual([]);
+        expect(rig.log).toContain('the model of the session is not there');
     });
 
     it('is the one that the session last ran on when the user chose none', async () => {

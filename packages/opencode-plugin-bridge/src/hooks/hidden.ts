@@ -10,12 +10,19 @@ const nameOf = (role: string) =>
 
 /** The agent that `agent` hooks run as. */
 export const VERIFIER = nameOf('verifier');
+/** That of any bridge: opencode can have several projects open, each with a bridge of its own. */
+const ANY_VERIFIER = /^opencode-plugin-bridge:verifier-/;
 /** Who calls the tool of an `mcp_tool` hook when the agent of the session can't. */
 export const CALLER = nameOf('caller');
 
 const HIDDEN = [VERIFIER, CALLER];
-/** The tools with which a model starts an agent, or speaks to a session. */
-const STARTERS = ['subagent', ...DELEGATION];
+/** The tools with which a model starts an agent, or reaches another session. */
+const STARTERS = [
+    'subagent',
+    ...DELEGATION,
+    'opencode_session_interrupt',
+    'opencode_session_move',
+];
 const REFUSAL = 'This agent works for hooks only.';
 
 const all = (effect: Rule['effect']): Rule => ({
@@ -109,13 +116,24 @@ export class HiddenAgents {
         input: unknown,
     ): Promise<string | undefined> {
         const text = JSON.stringify(input) ?? '';
-        const isMeant =
-            HIDDEN.some((name) => text.includes(name)) ||
-            (text.match(/ses_\w+/g) ?? []).some((id) => this.isCheck(id));
-        if (!isMeant) return undefined;
+        const names = HIDDEN.filter((name) => text.includes(name));
+        const sessions = text.match(/ses_\w+/g) ?? [];
+        if (!names.length && !sessions.length) return undefined;
         const actions = await actionsOf(this.ctx, tool, info);
-        return actions.some((action) => STARTERS.includes(action))
-            ? REFUSAL
-            : undefined;
+        if (!actions.some((action) => STARTERS.includes(action)))
+            return undefined;
+        if (names.length) return REFUSAL;
+        for (const id of new Set(sessions))
+            if (this.isCheck(id) || (await this.isElsewhere(id)))
+                return REFUSAL;
+        return undefined;
+    }
+
+    /** Whether a session checks something for the bridge of another project. */
+    private async isElsewhere(id: string): Promise<boolean> {
+        const session = await this.ctx.session
+            .get({ sessionID: id as never })
+            .catch(() => undefined);
+        return ANY_VERIFIER.test(String(session?.agent));
     }
 }

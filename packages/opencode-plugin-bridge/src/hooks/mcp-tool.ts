@@ -51,7 +51,7 @@ export function fillPaths(value: unknown, input: object): unknown {
  */
 export class ToolCalls {
     /** Those that run now with the rules for them, by the id opencode knows them by. */
-    private readonly calls = new Map<string, Rule[]>();
+    private readonly calls = new Map<string, { own: Rule[]; all: Rule[] }>();
     private readonly missing = new Set<string>();
 
     constructor(
@@ -69,14 +69,23 @@ export class ToolCalls {
         return id !== undefined && this.calls.has(id);
     }
 
-    /** What the rules say of a hook's own call. Undefined for any other. */
+    /**
+     * What counts for a hook's own call, given what opencode makes of it. Undefined for any other call.
+     * opencode knows what the user always allows, and the bridge the rules of the session it is for.
+     */
     effectOf(
         id: string | undefined,
+        found: Rule['effect'],
         action: string,
         resources: readonly string[],
     ): Rule['effect'] | undefined {
         const rules = id === undefined ? undefined : this.calls.get(id);
-        return rules && effectOf(rules, action, resources);
+        if (!rules) return undefined;
+        const effect = effectOf(rules.all, action, resources);
+        const isAlwaysAllowed =
+            found === 'allow' &&
+            effectOf(rules.own, action, resources) === 'ask';
+        return isAlwaysAllowed && effect === 'ask' ? 'allow' : effect;
     }
 
     readonly run: Runner = async (_, hook, input, surroundings) => {
@@ -190,6 +199,7 @@ export class ToolCalls {
         const session = await this.ctx.session.get({
             sessionID: sessionID as never,
         });
+        const ofRoot = session.permissions ?? [];
         const { permissions = [] } = await this.ctx.session.get({
             sessionID: source.sessionID as never,
         });
@@ -201,11 +211,15 @@ export class ToolCalls {
             agent === undefined || this.isLimited(agent)
                 ? undefined
                 : data.find(({ id }) => id === agent);
-        this.calls.set(id, [
-            ...(usable?.permissions ?? this.userRules()),
-            // A subagent's session can have more of them than the one above it.
-            ...permissions,
-        ]);
+        const caller = data.find((item) => item.id === String(CALLER));
+        this.calls.set(id, {
+            own: [...((usable ?? caller)?.permissions ?? []), ...ofRoot],
+            all: [
+                ...(usable?.permissions ?? this.userRules()),
+                // A subagent's session can have more of them than the one above it.
+                ...permissions,
+            ],
+        });
         const { content } = await target.execute(input as never, {
             sessionID: sessionID as never,
             // Whose rules hold.

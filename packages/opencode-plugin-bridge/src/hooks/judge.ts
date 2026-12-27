@@ -112,7 +112,7 @@ export function toAnswer(
 interface Sessions {
     /** Settles once the agent for a check may do nothing by itself. */
     ready: () => Promise<void>;
-    /** The model that the user chose for a session. */
+    /** The model that the user chose for a session. It throws when the one of the session is not there. */
     modelOf: (sessionID: string) => Promise<ModelRef | undefined>;
     messages: (sessionID: string) => Promise<Messages>;
     /** The rules that hold in a session: those of its agent, then its own. */

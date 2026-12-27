@@ -184,7 +184,8 @@ Good to know:
 - Claude Code's `prompt` and `agent` hooks ask a model, at your cost: the one they name if exactly one of your
   own providers has it, else the one you chose for your session, its agent or as your default. When you chose
   none, the one your session last ran on is used, but never one of opencode's own: then the hook fails, and
-  nothing is sent. A model that isn't there is passed over.
+  nothing is sent. An agent's model or a default that isn't there is passed over. When the session's own isn't
+  there, the hook fails.
 - An `agent` hook works under your rules and the limits of the agent it checks. It has no tools to edit files,
   start agents or ask you, and doesn't get a project's `AGENTS.md`, `instructions` or list of skills. **It does
   have the shell**, to run tests for example, when those rules and limits allow it, and a shell command can

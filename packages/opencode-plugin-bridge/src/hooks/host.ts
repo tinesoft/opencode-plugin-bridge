@@ -265,7 +265,7 @@ export class HookHost {
 
     /**
      * The model that the user chose for a session: its own, else that of its agent, else their default.
-     * One that isn't there is passed over. Without any, opencode picks one. That only counts once the session runs on it, and not when it is
+     * One of the last two that isn't there is passed over, as in opencode. Without any, opencode picks one. That only counts once the session runs on it, and not when it is
      * one of opencode's own, which the user may not even know of.
      */
     private async modelOf(sessionID: string): Promise<ModelRef | undefined> {
@@ -280,8 +280,11 @@ export class HookHost {
                     String(id) === ref.id &&
                     enabled,
             );
+        // opencode doesn't run the session on another one either.
+        if (model && !isThere(refOf(model)))
+            throw new Error('the model of the session is not there');
+        if (model) return refOf(model);
         for (const find of [
-            () => model,
             async () => (await this.agentOf(sessionID))?.model,
             () => this.defaultModel(),
         ]) {
@@ -733,7 +736,7 @@ export class HookHost {
             return;
         }
         // A hook's own call starts no hooks.
-        const ruled = this.calls.effectOf(id, action, resources);
+        const ruled = this.calls.effectOf(id, effect, action, resources);
         if (ruled) {
             // What the agent of the bridge asks is not the user's rule. Any other can only get stricter.
             if (agent === CALLER || effect === 'allow' || ruled === 'deny')
