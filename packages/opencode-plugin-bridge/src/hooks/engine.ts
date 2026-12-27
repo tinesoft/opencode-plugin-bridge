@@ -3,6 +3,7 @@ import { record } from '../files.ts';
 import type { BridgedPlugin, HookDef, HookType } from '../types.ts';
 import type { Answer } from './answers.ts';
 import { labelOf, ownerOf, runCommand, type Surroundings } from './command.ts';
+import { runHttp } from './http.ts';
 import { matchesRule, matchesSubject, type Subject } from './match.ts';
 import { Processes } from './processes.ts';
 import type { TheirCall } from './tools.ts';
@@ -18,6 +19,8 @@ export interface Moment {
     call?: TheirCall;
     /** Types of hook that don't run this time. */
     without?: HookType[];
+    /** Where it happens in opencode. Without a tool call there is no `id`, and maybe no message. */
+    source?: { sessionID: string; messageID?: string };
     /** Ends the hooks early, such as when opencode ends. */
     signal?: AbortSignal;
 }
@@ -83,6 +86,7 @@ export class Engine {
         this.runners = {
             command: (owner, hook, input, surroundings) =>
                 runCommand(this.processes, owner, hook, input, surroundings),
+            http: runHttp,
             ...runners,
         };
     }

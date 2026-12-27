@@ -116,6 +116,10 @@ Hooks
 - A script of a Copilot CLI hook that isn't executable starts through its first line. Copilot CLI makes it executable, but the store is never written.
 - Hooks run in a process group of their own, which ends with its plugin, with opencode, or at the hook's timeout.
 - `list` names the events of a plugin's hooks, not what they run. A failure in the log has no sensitive value in it.
+- `allowedHttpHookUrls` and `httpHookAllowedEnvVars` count for `http` hooks. Claude Code joins the lists of all settings files; here a repository's list only takes away.
+- An `http` hook goes to the addresses its harness allows, checked for the one it connects to. In Claude Code that leaves out link-local, cloud metadata and reserved ones, in Copilot CLI also private and local ones. A redirect isn't followed.
+- An `mcp_tool` hook calls the tool under the user's rules, not under the limits of the agent it checks: a check that those stop wouldn't guard. An `ask` rule for that tool asks the user, where Claude Code asks nothing.
+- An `mcp_tool` hook waits for a server that is still starting, as in Claude Code.
 - Copilot CLI's `prompt` hook on the start of a session isn't carried over: it would start work in every new session.
 - A `prompt` or `agent` hook uses the model it names if exactly one of the user's own providers has it, else the session's. It never picks one of opencode's free models by itself.
 - MIT-licensed code of other bridges may be reused, with attribution.

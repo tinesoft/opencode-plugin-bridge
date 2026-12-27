@@ -124,6 +124,17 @@ export interface Components {
     issues: string[];
 }
 
+/**
+ * What Claude Code's settings allow an `http` hook. Each list counts by itself, so an address or variable
+ * has to be in all of them.
+ */
+export interface HttpLimits {
+    /** Addresses, with `*` for any text. */
+    urls: string[][];
+    /** Variables that a header may hold. */
+    variables: string[][];
+}
+
 /** A plugin whose components are available in opencode. */
 export interface BridgedPlugin extends Components {
     harness: Harness;
@@ -137,6 +148,8 @@ export interface BridgedPlugin extends Components {
     userConfig: Record<string, unknown>;
     /** The sensitive ones, as the user gave them to the bridge. Never print them. */
     secrets: Record<string, unknown>;
+    /** For its hooks. Copilot CLI has no such settings. */
+    httpLimits?: HttpLimits;
     mcpServers: McpServerDef[];
     skippedServers: SkippedComponent[];
 }

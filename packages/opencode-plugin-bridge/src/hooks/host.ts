@@ -10,6 +10,7 @@ import { toolPrefix } from '../mcp.ts';
 import type { BridgedPlugin, HookDef } from '../types.ts';
 import { forModel } from './answers.ts';
 import { Engine, type Moment, type Outcome, type Payload } from './engine.ts';
+import { ToolCalls } from './mcp-tool.ts';
 import {
     agentName,
     copilotAgentName,
@@ -81,6 +82,7 @@ interface Fields {
 export class HookHost {
     private readonly engine: Engine;
     private readonly transcripts: Transcripts;
+    private readonly calls: ToolCalls;
     private readonly states = new Map<string, Promise<State>>();
     /** Why the user is asked, by call. */
     private readonly reasons = new Map<string, string>();
@@ -94,7 +96,10 @@ export class HookHost {
     ) {
         const { directory } = ctx.location;
         this.transcripts = new Transcripts(directory);
-        this.engine = new Engine(plugins, directory, process.env, warn);
+        this.calls = new ToolCalls(ctx, plugins);
+        this.engine = new Engine(plugins, directory, process.env, warn, {
+            mcp_tool: this.calls.run,
+        });
     }
 
     private get directory(): string {
@@ -285,7 +290,11 @@ export class HookHost {
         const { name, subject } = moment;
         const about = subject ? `${name}:${subject.name}` : name;
         const outcomes = await this.engine.claude(
-            { ...moment, sessionID: state.root },
+            {
+                ...moment,
+                sessionID: state.root,
+                source: { sessionID: state.root },
+            },
             this.payload(state, name, { claude: fields }),
             this.later(state, about),
         );
@@ -525,7 +534,8 @@ export class HookHost {
             if (reason) event.message = reason;
             return;
         }
-        if (effect !== 'ask' || !this.isActive) return;
+        // A hook's own call starts no hooks.
+        if (effect !== 'ask' || !this.isActive || this.calls.has(id)) return;
         const state = await this.state(sessionID);
         const call = this.callOf(state, id, event);
         const [theirs] = toTheirs(call, 'claude', this.directory) ?? [];

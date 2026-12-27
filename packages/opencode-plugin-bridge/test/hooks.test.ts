@@ -213,6 +213,22 @@ describe('hooks of a Claude Code plugin', () => {
         expect(commands()).toEqual(['Stop x']);
     });
 
+    it('lets a repository narrow what http hooks may reach, not widen it', () => {
+        plugin(file({ Stop: group({ type: 'http', url: 'https://a.b' }) }));
+        expect(found()?.httpLimits).toEqual({ urls: [], variables: [] });
+        home.write('managed/managed-settings.json', {
+            allowedHttpHookUrls: ['https://a/*'],
+        });
+        home.write('project/.claude/settings.json', {
+            allowedHttpHookUrls: ['*'],
+            httpHookAllowedEnvVars: 'broken',
+        });
+        expect(found()?.httpLimits).toEqual({
+            urls: [['https://a/*'], ['*']],
+            variables: [[]],
+        });
+    });
+
     it('says when a hook lacks a sensitive value, and never the value', () => {
         plugin(file({ Stop: group(run('x')) }), {
             userConfig: { token: { sensitive: true } },

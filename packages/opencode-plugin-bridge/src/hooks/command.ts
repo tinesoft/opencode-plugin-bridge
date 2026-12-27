@@ -59,7 +59,10 @@ const texts = (value: unknown) =>
 
 /** The command as its plugin wrote it, so without the values that are filled in. */
 export function labelOf({ handler }: HookDef): string {
-    const { command, bash, exec, args } = handler;
+    const { command, bash, exec, args, url, server, tool, prompt } = handler;
+    if (url !== undefined) return String(url);
+    if (server !== undefined) return `${String(server)}/${String(tool)}`;
+    if (prompt !== undefined) return String(prompt);
     return [exec ?? command ?? bash ?? '', ...(texts(args) ?? [])].join(' ');
 }
 
@@ -135,17 +138,24 @@ const powershell = (command: string) => ({
     args: ['-NoProfile', '-NonInteractive', '-Command', command],
 });
 
+/** Copilot CLI's variables for the folders of a plugin. */
+export const copilotPaths = ({
+    root,
+    dataDir,
+}: BridgedPlugin): Record<string, string> =>
+    Object.fromEntries(
+        ['', 'CLAUDE_', 'COPILOT_'].flatMap((prefix) => [
+            [`${prefix}PLUGIN_ROOT`, root],
+            [`${prefix}PLUGIN_DATA`, dataDir],
+        ]),
+    );
+
 function copilotLaunch(
     owner: BridgedPlugin,
     { handler, directory }: HookDef,
     { env, projectDir }: Surroundings,
 ) {
-    const plugin: Record<string, string> = Object.fromEntries(
-        ['', 'CLAUDE_', 'COPILOT_'].flatMap((prefix) => [
-            [`${prefix}PLUGIN_ROOT`, owner.root],
-            [`${prefix}PLUGIN_DATA`, owner.dataDir],
-        ]),
-    );
+    const plugin = copilotPaths(owner);
     const own: Record<string, string> = {
         ...plugin,
         CLAUDE_PROJECT_DIR: projectDir,

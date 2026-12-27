@@ -13,7 +13,7 @@ import {
     record,
 } from './files.ts';
 import { isRecord } from './frontmatter.ts';
-import { turnsHooksOff, withoutHooks } from './hooks/settings.ts';
+import { httpLimits, turnsHooksOff, withoutHooks } from './hooks/settings.ts';
 import { localSource, openMarketplace } from './marketplace.ts';
 import { resolveServers } from './mcp.ts';
 import { DEFAULTS, type Options } from './options.ts';
@@ -107,6 +107,10 @@ export function discoverClaude(
         ...managedSettings.map(({ settings }) => settings),
         ...repoSettings,
     ].some(turnsHooksOff);
+    const limits = httpLimits(
+        [userSettings, ...managedSettings.map(({ settings }) => settings)],
+        repoSettings,
+    );
     const onlyManaged = managedSettings.some(
         ({ settings }) => settings.allowManagedHooksOnly === true,
     );
@@ -259,6 +263,9 @@ export function discoverClaude(
                     sensitive.includes(field),
                 ),
             ),
+            ...(plugin.hooks.some(({ type }) => type === 'http')
+                ? { httpLimits: limits }
+                : {}),
             ...(hooksOff(key) ? withoutHooks(plugin, hooksOff(key)) : {}),
             ...resolveServers(plugin, declared, {
                 env,

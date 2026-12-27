@@ -167,6 +167,39 @@ export function claudeAnswer(
         : (json ?? {});
 }
 
+/** What another type of hook of Claude Code wants, given the text that came back, or why none did. */
+export function claudeReply(
+    { moment, type, handler }: HookDef,
+    { label }: Pick<About, 'label'>,
+    { error, timedOut, stdout = '' }: Reply,
+): Answer {
+    const failed = (why: string): Answer => {
+        if (handler.onFailure !== 'block') return { failure: why };
+        const how = timedOut ? 'timed out' : 'failed';
+        const more =
+            type === 'mcp_tool'
+                ? // Its server can have written the reason, so that is only in the log.
+                  ' and the hook got no usable answer from its MCP server'
+                : timedOut
+                  ? ''
+                  : `\n${why}`;
+        return {
+            block: `[${label}]: ${how}; blocking because onFailure is "block"${more}`,
+            failure: why,
+        };
+    };
+    if (error !== undefined) return failed(error);
+    try {
+        const said = claudeJson(moment, stdout);
+        if (said !== 'text') return said ?? {};
+    } catch (problem) {
+        return failed(problem instanceof Error ? problem.message : 'not JSON');
+    }
+    return type === 'mcp_tool' && TAKES_TEXT.includes(moment)
+        ? { context: stdout.trim() }
+        : failed('its answer is not JSON');
+}
+
 /** What a hook of Copilot CLI wants, given how it ended or what its server sent (ADR 0007). */
 export function copilotAnswer(
     { moment, format }: HookDef,
