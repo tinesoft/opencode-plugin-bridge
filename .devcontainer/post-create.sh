@@ -72,8 +72,8 @@ elif [ -f package.json ]; then
 fi
 echo "✅ Done"
 
-echo -e "\n🔌 Installing the opencode and Copilot CLIs (to try the bridge by hand)..."
-run_command "npm install --global @opencode/cli @github/copilot"
+echo -e "\n🤖 Installing opencode CLI..."
+run_command "curl -fsSL https://opencode.ai/v2/install | bash"
 echo "✅ Done"
 
 echo -e "\n🤖 Installing Claude CLI..."
