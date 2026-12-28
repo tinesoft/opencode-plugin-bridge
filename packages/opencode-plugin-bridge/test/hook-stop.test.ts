@@ -1,8 +1,10 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { Plugin } from '@opencode/plugin';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HookMoments } from '../src/hooks/moments.ts';
 import { nextBridge, startBridge } from '../src/hooks/next-bridge.ts';
+import { Processes } from '../src/hooks/processes.ts';
 import type { BridgedPlugin } from '../src/types.ts';
 import { FakeHome } from './fake-home.ts';
 
@@ -34,7 +36,8 @@ afterEach(() => {
 
 /** Starts the bridge on a mock host, with a hook that says nothing for a long time. */
 async function start(harness: Harness, moment: string, command?: string) {
-    const mark = home.at('started');
+    // The hooks run in the project, and each shell takes this name as it is.
+    const mark = path.join(home.project, 'started');
     const plugin = {
         harness,
         name: 'p',
@@ -44,7 +47,7 @@ async function start(harness: Harness, moment: string, command?: string) {
                 type: 'command',
                 format: harness === 'copilot' ? 'camel' : harness,
                 directory: home.project,
-                handler: { command: command ?? `echo x > ${mark}; sleep 30` },
+                handler: { command: command ?? 'echo x > started; sleep 30' },
                 event: moment,
                 moment,
                 ...(harness === 'codex' ? { approval: { key: 'k' } } : {}),
@@ -228,5 +231,29 @@ it('leaves nothing behind for a call after the stop', async () => {
     await rig.host.stop();
     startBridge(home.project, [rig.plugin]);
     expect(await before(rig)).toContain('The bridge stopped');
-    expect(existsSync(home.at('started'))).toBe(false);
+    expect(existsSync(path.join(home.project, 'started'))).toBe(false);
+});
+
+it('ends what a hook started, too', async () => {
+    const mark = path.join(home.project, 'beats');
+    const beat = `setInterval(() => fs.appendFileSync(${JSON.stringify(mark)}, 'x'), 20)`;
+    const parent = `child_process.spawn(process.execPath, ['-e', ${JSON.stringify(beat)}]); setInterval(() => {}, 1000)`;
+    const processes = new Processes();
+    const end = processes.run('p', {
+        file: process.execPath,
+        args: ['-e', parent],
+        cwd: home.project,
+        env: process.env,
+        input: '',
+        signal: new AbortController().signal,
+    });
+    const beats = () => (existsSync(mark) ? readFileSync(mark).length : 0);
+    await vi.waitFor(() => expect(beats()).toBeGreaterThan(2), 20_000);
+    processes.stop();
+    await end;
+    await vi.waitFor(async () => {
+        const before = beats();
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(beats()).toBe(before);
+    }, 20_000);
 });

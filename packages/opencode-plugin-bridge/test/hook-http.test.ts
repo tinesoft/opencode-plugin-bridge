@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { isListed, mayReach } from '../src/hooks/http.ts';
 import { fillPaths } from '../src/hooks/mcp-tool.ts';
+import { GOOD_TIME } from './good-time.ts';
 
 const LOCAL = { COPILOT_HOOK_ALLOW_LOCALHOST: '1' };
 
@@ -67,7 +68,7 @@ it('goes through a long text with open braces in good time', () => {
     const text = '${'.repeat(200_000);
     const start = performance.now();
     expect(fillPaths(`\${a}${text}`, { a: 1 })).toBe(`1${text}`);
-    expect(performance.now() - start).toBeLessThan(500);
+    expect(performance.now() - start).toBeLessThan(GOOD_TIME);
     // The braces around a path end at the first closing one, as before.
     expect(fillPaths('${x${a}}${', { a: 1 })).toBe('}${');
 });

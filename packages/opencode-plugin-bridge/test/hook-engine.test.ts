@@ -10,6 +10,7 @@ import {
     type Runner,
 } from '../src/hooks/engine.ts';
 import type { BridgedPlugin, HookDef, HookType } from '../src/types.ts';
+import { GOOD_TIME } from './good-time.ts';
 
 // What happens when the bridge itself fails around a hook (docs/adr/0007).
 
@@ -469,7 +470,7 @@ describe.runIf(process.platform !== 'win32')(
         });
 
         it.each([
-            ['many spaces', `#!/bin/false a${' '.repeat(100_000)}b`],
+            ['many spaces', `#!/bin/false a${' '.repeat(200_000)}b`],
             [
                 'a program without an end',
                 `#!/${'a'.repeat(100_000)}\r/bin/false`,
@@ -477,7 +478,7 @@ describe.runIf(process.platform !== 'win32')(
         ])('is read in good time with %s', async (_what, line) => {
             const before = performance.now();
             await start(line);
-            expect(performance.now() - before).toBeLessThan(1_000);
+            expect(performance.now() - before).toBeLessThan(GOOD_TIME);
         });
     },
 );

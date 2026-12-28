@@ -65,7 +65,7 @@ Others:
 ### Known limits
 
 - A child that a server detaches from its process group goes on when its plugin is turned off. That is so for a server of Claude Code's too: both were compared in one run of opencode, which ended the server and its other child.
-- A thousand variables with names that no shell can hold, such as `a.b`, make a server start two to three seconds later in bash, and one second in zsh. In dash and BusyBox they cost nothing.
+- A thousand variables with names that no shell can hold, such as `a.b`, make a server start two to three seconds later in bash, and one second in zsh. In dash and BusyBox they cost nothing. A slow runner took 4 seconds for 300, so the test compares the time for 300 with that for 75.
 - **No end-to-end test covers managed settings**, as in ticket 01. They were compared once by hand with the patched copy of the binary, in 51 cases. In 42, both had the same servers. In the other nine, all with patterns, the bridge had fewer or Codex CLI refused to start.
 - Windows is untested: its list of variables rests on the source, and a program could tell an empty variable from a missing one. A variable that is set there after discovery reaches a server that starts later.
 - OAuth settings, timeouts and `cwd` on another machine rest on the source and unit tests.

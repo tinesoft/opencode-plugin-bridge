@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { discover } from '../src/discover.ts';
 import { DEFAULTS } from '../src/options.ts';
 import { FakeHome } from './fake-home.ts';
+import { GOOD_TIME } from './good-time.ts';
 
 let home: FakeHome;
 beforeEach(() => void (home = new FakeHome()));
@@ -835,7 +836,7 @@ it.each([
         .codex(X);
     const start = performance.now();
     home.discover();
-    expect(performance.now() - start).toBeLessThan(2_000);
+    expect(performance.now() - start).toBeLessThan(GOOD_TIME);
 });
 
 it('reads nothing of Codex CLI when it is off', () => {
@@ -857,5 +858,5 @@ it('goes through each folder once, however many links lead to it', () => {
     home.codex(X);
     const start = performance.now();
     expect(home.ids()).toEqual(['x:s']);
-    expect(performance.now() - start).toBeLessThan(2_000);
+    expect(performance.now() - start).toBeLessThan(GOOD_TIME);
 });

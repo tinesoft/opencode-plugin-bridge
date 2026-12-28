@@ -44,6 +44,8 @@ export const HASHES: Record<string, string> = {
         'sha256:c2931c5a9b0258556d1795673c9a7625c1679e98d9b5e9a272ce6cd7a1546109',
     'pre_tool_use:14:2':
         'sha256:684c099a145ebcb1ae1bc5edd19df52efc1200c9cabb9c66d8104eaeeb1542ba',
+    'pre_tool_use:15:0':
+        'sha256:22803547c82bcf0d877c31be22d49e8f238ac4f2bd4490ccbe28457946464fe8',
     'permission_request:0:0':
         'sha256:fbe902d509196cf61100c2c1e2ed38b324b4e609b0ca71603febcc9e937b3b93',
     'post_tool_use:0:0':
@@ -73,3 +75,7 @@ export const HASHES: Record<string, string> = {
     'interrupt:0:0':
         'sha256:3ca92c5167c29fa5482943714571229c35c85156d56db982c00ec25d80106e00',
 };
+
+// On Windows, `commandWindows` takes the place of the command, and so does its hash.
+if (process.platform === 'win32')
+    HASHES['pre_tool_use:10:0'] = HASHES['pre_tool_use:15:0'] ?? '';

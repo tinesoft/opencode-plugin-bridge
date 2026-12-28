@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { discover } from '../src/discover.ts';
 import { DEFAULTS } from '../src/options.ts';
 import { FakeHome } from './fake-home.ts';
+import { GOOD_TIME } from './good-time.ts';
 
 let home: FakeHome;
 beforeEach(() => void (home = new FakeHome()));
@@ -431,5 +432,5 @@ it.each([
     });
     const start = performance.now();
     expect(home.ids()).toEqual(['x:s']);
-    expect(performance.now() - start).toBeLessThan(2_000);
+    expect(performance.now() - start).toBeLessThan(GOOD_TIME);
 });

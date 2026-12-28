@@ -4,6 +4,7 @@ import { withoutDots } from '../src/codex-text.ts';
 import { codexAnswer } from '../src/hooks/codex-answers.ts';
 import type { Reply } from '../src/hooks/answers.ts';
 import type { HookDef } from '../src/types.ts';
+import { GOOD_TIME } from './good-time.ts';
 
 type Case = [string, string, string, string, string, string[]];
 const cases = readFileSync(
@@ -122,5 +123,5 @@ it('reads a long run of spaces or dots in good time', () => {
     }
     expect(withoutDots(`${run('.')}...`)).toBe(run('.'));
     // Where the time grows with the square of the length, each of these alone takes 10 seconds or more.
-    expect(performance.now() - start).toBeLessThan(3_000);
+    expect(performance.now() - start).toBeLessThan(GOOD_TIME);
 });

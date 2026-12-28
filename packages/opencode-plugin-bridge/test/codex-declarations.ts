@@ -16,6 +16,7 @@ export const DECLARATIONS: Record<string, string[]> = {
         `{"matcher":"Bash|apply_patch","hooks":[{"type":"mcp_tool","server":"srv","tool":"echo","input":{},"timeout":7,"onFailure":"block","statusMessage":"s"}]}`,
         `{"hooks":[{"type":"mcp_tool","server":"srv","tool":"echo","input":{"b":[1,1.50,-0,1e3,1E3,1e-7,2E+2],"a":{"é":"\${tool_input}","z":true,"Z":false,"10":1,"9":2}}}]}`,
         `{"hooks":[{"type":"mcp_tool","server":"srv","tool":"echo","additionalContextLimit":0},{"type":"mcp_tool","server":"srv","tool":"echo","additionalContextLimit":10001},{"type":"mcp_tool","server":"srv","tool":"echo","additionalContextLimit":9}]}`,
+        `{"hooks":[{"type":"command","command":"b"}]}`,
     ],
     PermissionRequest: [
         `{"matcher":"Bash","hooks":[{"type":"command","command":"echo","additionalContextLimit":9}]}`,

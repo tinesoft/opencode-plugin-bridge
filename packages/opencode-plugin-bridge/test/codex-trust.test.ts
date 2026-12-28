@@ -14,9 +14,14 @@ import { FakeHome } from './fake-home.ts';
 let home: FakeHome;
 const folder = 'store/x';
 const root = `${folder}/1.0.0`;
-/** What the real CLI gave for these files. */
+/**
+ * What the real CLI gave for these files on Linux. By its source, names count with the system's own separator, so the
+ * hash is another on Windows. That one was made by hand from the source.
+ */
 const HASH =
-    'sha256:1a01767fd9a7b6bba912e4b2c73d8d1b2ef584f0dc68645aef7244d149e3fa01';
+    process.platform === 'win32'
+        ? 'sha256:085b259ce8182af8f0a0309b7de867a5caa1b1737025df27e3842cea8de6f536'
+        : 'sha256:7c239b910984fd6e905aea599789f65040bfc8810a61542d5a5513503a951e1b';
 const HOOKS =
     '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"echo"}]}]}}';
 
@@ -32,7 +37,8 @@ function put(target: string): void {
         .write(`${target}/a/b.txt`, 'hi\n')
         .write(`${target}/a.txt`, '')
         .write(`${target}/a-b/c`, '1')
-        .write(`${target}/A/z`, '2')
+        // Capitals come first. Not `A`, which is the same as `a` on macOS and Windows.
+        .write(`${target}/B/z`, '2')
         .write(`${target}/é.txt`, 'é');
     mkdirSync(home.at(target, 'empty'));
 }
@@ -114,9 +120,10 @@ it('lets opencode go on during a long check, and ends when told', async () => {
     const big = home.at(root, 'big');
     home.write(`${root}/big`, '');
     truncateSync(big, 2 ** 26);
-    for (let index = 0; index < 4; index++)
+    for (let index = 0; index < 6; index++)
         linkSync(big, home.at(root, `big${index}`));
-    let last = performance.now();
+    const start = performance.now();
+    let last = start;
     let longest = 0;
     const timer = setInterval(() => {
         longest = Math.max(longest, performance.now() - last);
@@ -124,7 +131,9 @@ it('lets opencode go on during a long check, and ends when told', async () => {
     }, 1);
     await contentHash(home.at(root));
     clearInterval(timer);
-    expect(longest).toBeLessThan(150);
+    const end = performance.now();
+    // All at once, the longest pause would be as long as the check.
+    expect(Math.max(longest, end - last)).toBeLessThan((end - start) / 2);
     const controller = new AbortController();
     const going = contentHash(home.at(root), controller.signal);
     controller.abort(new Error('told'));

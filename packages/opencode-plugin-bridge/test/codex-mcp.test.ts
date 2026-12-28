@@ -58,9 +58,13 @@ const local = (id?: string) => {
     const { command, cwd, environment } = config;
     // The shell, its script and what that takes come first.
     const start = command[0] === '/bin/sh' ? 7 : 0;
+    // On Windows, the variables that opencode has come along empty instead.
+    const theirs = windows
+        ? Object.keys(home.machine.env)
+        : ['SHELLOPTS', 'OPTIND'];
     const own = Object.fromEntries(
         Object.entries(environment).filter(
-            ([name]) => !['SHELLOPTS', 'OPTIND'].includes(name),
+            ([name, value]) => !(theirs.includes(name) && (!windows || !value)),
         ),
     );
     return { command: command.slice(start), cwd, environment: own };
@@ -208,7 +212,8 @@ describe('how a local server starts', () => {
         expect(local()).toEqual({
             command: [
                 home.at(root, 'run.sh'),
-                home.at(root, 'a'),
+                // The variable is filled in, and the rest left as it is.
+                `${home.at(root)}/a`,
                 dataDir,
                 '${NO}',
             ],
@@ -437,13 +442,20 @@ describe.skipIf(windows)('the environment of a local server', () => {
 
     it('starts in good time with many variables that no shell can hold', () => {
         servers({ s: REPORT });
-        const names = Array.from({ length: 300 }, (_, index) => `a.${index}`);
-        const many = Object.fromEntries(names.map((name) => [name, 'x']));
-        const before = performance.now();
-        expect(
-            Object.keys(start(many, undefined, '/bin/bash').env ?? {}),
-        ).not.toContain('a.1');
-        expect(performance.now() - before).toBeLessThan(3_000);
+        const timeWith = (count: number) => {
+            const names = Array.from({ length: count }, (_, i) => `a.${i}`);
+            const many = Object.fromEntries(names.map((name) => [name, 'x']));
+            const before = performance.now();
+            const { env } = start(many, undefined, '/bin/bash');
+            const time = performance.now() - before;
+            expect(env).toEqual(always);
+            return time;
+        };
+        // Compared with itself, as a runner can be ten times slower than another. The better of two, as it can be busy
+        // for a moment. Four times as many take 3 to 8 times as long. It was 50 times, a minute for some hundreds.
+        const best = (count: number) =>
+            Math.min(timeWith(count), timeWith(count));
+        expect(best(300) / best(75)).toBeLessThan(20);
     });
 
     it('gives its own variables for the loader to the server only', () => {

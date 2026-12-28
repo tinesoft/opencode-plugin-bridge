@@ -115,7 +115,7 @@ it('needs the baseline of Codex CLI for an approval without a hash of the files'
         return Buffer.concat([length, Buffer.from(text)]);
     };
     const name = createHash('sha256')
-        .update(part(`${store}/config.toml`))
+        .update(part(path.join(store, 'config.toml')))
         .update(part('x@m'))
         .digest('hex');
     home.write(`home/.codex/.hook-trust/${name}`, 'sha256:old');
@@ -158,8 +158,11 @@ it('does with every state of an approval what Codex CLI does', async () => {
     const own: string[] = [];
     for (const row of table) {
         const [first = '', second = '', third = ''] = row.split(' ');
-        // Root can read any file.
-        if (third === 'unreadable' && process.getuid?.() === 0) {
+        // Root can read any file, and on Windows `chmod` takes nobody the right to read.
+        if (
+            third === 'unreadable' &&
+            (process.platform === 'win32' || process.getuid?.() === 0)
+        ) {
             own.push(row);
             continue;
         }

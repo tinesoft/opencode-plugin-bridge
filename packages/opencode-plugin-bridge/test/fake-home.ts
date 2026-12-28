@@ -110,7 +110,22 @@ export class FakeHome {
         );
     }
 
+    /**
+     * On Windows, a folder can't go while a program runs in it, and one that was told to end takes a moment. One that
+     * goes on makes this fail. `rmSync` doesn't try again for this error in each version of Node 24.
+     */
     remove(): void {
-        rmSync(this.root, { recursive: true, force: true });
+        for (let left = process.platform === 'win32' ? 100 : 0; ; left--)
+            try {
+                return rmSync(this.root, { recursive: true, force: true });
+            } catch (error) {
+                if (left === 0) throw error;
+                Atomics.wait(
+                    new Int32Array(new SharedArrayBuffer(4)),
+                    0,
+                    0,
+                    100,
+                );
+            }
     }
 }
