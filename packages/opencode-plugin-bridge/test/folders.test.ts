@@ -2,6 +2,17 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { thisMachine } from '../src/discover.ts';
 import { FakeHome } from './fake-home.ts';
 
+/** Whether the system tells no home folder, as Node on Windows does when `USERPROFILE` is empty or `.`. */
+const system = vi.hoisted(() => ({ hasNoHome: false }));
+vi.mock('node:os', async (load) => {
+    const real = await load<typeof import('node:os')>();
+    const homedir = () => {
+        if (system.hasNoHome) throw new Error('uv_os_homedir returned ENOENT');
+        return real.homedir();
+    };
+    return { ...real, homedir };
+});
+
 // opencode runs in the project, so a folder that isn't absolute would be one of the repository.
 let home: FakeHome;
 let before: string;
@@ -12,6 +23,7 @@ beforeEach(() => {
     process.chdir(home.project);
 });
 afterEach(() => {
+    system.hasNoHome = false;
     process.chdir(before);
     vi.unstubAllEnvs();
     home.remove();
@@ -108,13 +120,14 @@ it('takes an empty variable for one that is not set', () => {
     expect(home.ids()).toEqual(['y:s', 'z:s', 'x:s']);
 });
 
-it.each(['', '.'])('loads nothing with HOME=%j', (value) => {
+it.each(['', '.', undefined])('loads nothing with HOME=%j', (value) => {
     installAll();
     home.write('project/.claude/settings.json', {
         enabledPlugins: { 'y@m': true },
     });
     const name = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
-    vi.stubEnv(name, value);
+    if (value === undefined) system.hasNoHome = true;
+    else vi.stubEnv(name, value);
     home.machine.home = thisMachine().home;
     expect(home.ids()).toEqual([]);
     expect(home.reasons()).toEqual(refusal(name, 'claude', 'copilot', 'codex'));

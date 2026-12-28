@@ -7,6 +7,7 @@ import {
     realpathSync,
     statSync,
 } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { parse, type ParseError } from 'jsonc-parser';
 import type { Budget } from './budget.ts';
@@ -98,6 +99,15 @@ function stat(target: string, look: typeof lstatSync = statSync) {
     }
 }
 
+/** The user's home folder. Empty when there is none, which Node on Windows also makes of a variable that is empty or `.`. */
+export function homeFolder(): string {
+    try {
+        return homedir();
+    } catch {
+        return '';
+    }
+}
+
 /** Entry names in a stable order, without hidden ones. */
 export function entries(directory: string): string[] {
     try {
@@ -110,9 +120,12 @@ export function entries(directory: string): string[] {
 }
 
 /** The path with symlinks resolved, or as given when it doesn't exist. */
-export function real(target: string): string {
+export function real(
+    target: string,
+    resolve: typeof realpathSync.native = realpathSync,
+): string {
     try {
-        return realpathSync(target);
+        return resolve(target);
     } catch {
         return path.resolve(target);
     }

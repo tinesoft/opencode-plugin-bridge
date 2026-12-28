@@ -1,6 +1,5 @@
-import { homedir } from 'node:os';
 import { codexMatcher } from '../codex-matcher.ts';
-import { record } from '../files.ts';
+import { homeFolder, record } from '../files.ts';
 import { isRecord } from '../frontmatter.ts';
 import type { BridgedPlugin, HookDef, HookType } from '../types.ts';
 import { noAnswer, type Answer } from './answers.ts';
@@ -145,7 +144,7 @@ export class Engine {
         moment: Moment,
     ): { owner: BridgedPlugin; hook: HookDef }[] {
         const { name, subject, call, ignoresRules, without = [] } = moment;
-        const places = { directory: this.projectDir, home: homedir() };
+        const places = { directory: this.projectDir, home: homeFolder() };
         return this.plugins()
             .filter((owner) => owner.harness === harness)
             .flatMap((owner) => {

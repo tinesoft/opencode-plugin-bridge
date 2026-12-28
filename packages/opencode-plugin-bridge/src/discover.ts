@@ -1,9 +1,9 @@
-import { homedir } from 'node:os';
 import path from 'node:path';
 import { withLimits } from './agents.ts';
 import { discoverClaude } from './claude.ts';
 import { discoverCodex } from './codex.ts';
 import { discoverCopilot } from './copilot.ts';
+import { homeFolder } from './files.ts';
 import { withoutTaken } from './mcp.ts';
 import { DEFAULTS, type Options } from './options.ts';
 import type {
@@ -22,7 +22,7 @@ const NAMES: Record<Harness, string> = {
 };
 
 export function thisMachine(): Machine {
-    return { home: homedir(), env: process.env, platform: process.platform };
+    return { home: homeFolder(), env: process.env, platform: process.platform };
 }
 
 /** The variables that say where a harness, or an administrator, keeps what the bridge reads. */

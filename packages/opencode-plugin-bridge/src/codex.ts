@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import {
@@ -145,9 +146,9 @@ function readStore(
               : isNotOn(decide(hooksSwitch))
                 ? 'the hooks feature is off in Codex CLI'
                 : undefined;
-    // Codex CLI resolves the folder only when it is told to use it.
+    // Codex CLI resolves the folder only when it is told to use it. On Windows, that also spells out short names.
     const config = path.join(
-        machine.env.CODEX_HOME ? real(store) : store,
+        machine.env.CODEX_HOME ? real(store, realpathSync.native) : store,
         'config.toml',
     );
 

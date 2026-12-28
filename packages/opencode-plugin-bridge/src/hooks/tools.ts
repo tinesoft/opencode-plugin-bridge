@@ -1,7 +1,6 @@
-import { homedir } from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { record } from '../files.ts';
+import { homeFolder, record } from '../files.ts';
 import { isRecord } from '../frontmatter.ts';
 import { toolPrefix } from '../mcp.ts';
 import type { HookFormat } from '../types.ts';
@@ -58,7 +57,7 @@ const ownAgent = (name: unknown) =>
 
 /** opencode takes `~` as the home folder, and no other short form. */
 export const expanded = (file: string) =>
-    file.replace(/^~(?=\/|$)/, () => homedir());
+    file.replace(/^~(?=\/|$)/, () => homeFolder());
 const inHome = (field: string) => (input: Fields) =>
     typeof input[field] === 'string'
         ? { ...input, [field]: expanded(input[field]) }

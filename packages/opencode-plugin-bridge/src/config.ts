@@ -1,7 +1,6 @@
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
 import path from 'node:path';
-import { readObject, record } from './files.ts';
+import { homeFolder, readObject, record } from './files.ts';
 import { isRecord } from './frontmatter.ts';
 
 /** The bridge, as npm and an opencode config call it. */
@@ -10,7 +9,7 @@ export const NAME = 'opencode-plugin-bridge';
 /** The folder of the user's own opencode config. */
 export const globalFolder = () =>
     path.join(
-        process.env.XDG_CONFIG_HOME || path.join(homedir(), '.config'),
+        process.env.XDG_CONFIG_HOME || path.join(homeFolder(), '.config'),
         'opencode',
     );
 
