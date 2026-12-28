@@ -205,6 +205,11 @@ const says = (answer: object) => ({
 });
 const denies = (permissionDecisionReason: string) =>
     says({ permissionDecision: 'deny', permissionDecisionReason });
+/** A command that refuses, in the shell of each system. PowerShell has no `>&2`. */
+const refuses = (reason: string) => ({
+    command: `echo '${reason}' >&2; exit 2`,
+    commandWindows: `[Console]::Error.WriteLine('${reason}'); exit 2`,
+});
 const rewrites = (command: string, delay = 0) => ({
     command: `sleep ${delay}; ${
         says({ permissionDecision: 'allow', updatedInput: { command } }).command
@@ -213,11 +218,20 @@ const rewrites = (command: string, delay = 0) => ({
 
 it('runs an approved hook, which can refuse a call', async () => {
     const { shell } = await start({
-        PreToolUse: [{ command: 'echo no. >&2; exit 2' }],
+        PreToolUse: [refuses('no.')],
     });
     await expect(shell()).rejects.toThrow(
         /^Command blocked by PreToolUse hook: no$/,
     );
+});
+
+it('takes the code of a program that the command ends with', async () => {
+    // PowerShell makes 1 of any other code, and the call would go on.
+    home.write(`${root}/guard.mjs`, "console.error('no'); process.exit(2);");
+    const { shell } = await start({
+        PreToolUse: [{ command: 'node "${PLUGIN_ROOT}/guard.mjs"' }],
+    });
+    await expect(shell()).rejects.toThrow(/hook: no$/);
 });
 
 it('gives a hook no credential that Codex CLI keeps to itself', async () => {
@@ -225,7 +239,13 @@ it('gives a hook no credential that Codex CLI keeps to itself', async () => {
     vi.stubEnv('codex_guardian_decisions_api_key', 'two');
     vi.stubEnv('KEPT', 'three');
     const { shell } = await start({
-        PreToolUse: [{ command: 'env >&2; exit 2' }],
+        PreToolUse: [
+            {
+                command: 'env >&2; exit 2',
+                commandWindows:
+                    'Get-ChildItem env: | % { [Console]::Error.WriteLine($_.Name + "=" + $_.Value) }; exit 2',
+            },
+        ],
     });
     const { message } = await shell().then(
         () => new Error('not refused'),
@@ -237,8 +257,7 @@ it('gives a hook no credential that Codex CLI keeps to itself', async () => {
 });
 
 it('counts a hook whose approval has ended as one that fails', async () => {
-    const guard = { command: 'echo no >&2; exit 2' };
-    const { shell } = await start({ PreToolUse: [guard] });
+    const { shell } = await start({ PreToolUse: [refuses('no')] });
     change();
     expect(await shell()).toEqual({ command: 'ls' });
     expect(warnings.join()).toContain(ENDED);
@@ -249,7 +268,7 @@ it('counts a hook whose approval has ended as one that fails', async () => {
 
 it('refuses the call then, if the hook wants that', async () => {
     const mark = home.at('ran');
-    const guard = { command: `touch ${mark}`, ...STRICT };
+    const guard = { command: `echo x > '${mark}'`, ...STRICT };
     const { shell } = await start({ PreToolUse: [guard] });
     await shell();
     rmSync(mark);
@@ -264,7 +283,7 @@ it('looks at the files right before the start of a command', async () => {
     // The last thing that opencode is asked for the input of the hook.
     let asked = 0;
     const { shell } = await start(
-        { PreToolUse: [{ command: 'true', ...STRICT }] },
+        { PreToolUse: [{ command: 'exit 0', ...STRICT }] },
         { onSession: () => void (++asked === 2 && change()) },
     );
     await expect(shell()).rejects.toThrow(BLOCKED);
@@ -336,11 +355,10 @@ it('takes the first refusal, whatever else hooks say', async () => {
 
 it('takes the input of the hook that ends last', async () => {
     const { shell } = await start({
-        PreToolUse: [rewrites('slow', 0.5), rewrites('fast')],
+        PreToolUse: [rewrites('slow', 1.5), rewrites('fast')],
     });
-    const startedAt = Date.now();
+    // One after the other, `fast` would be the last.
     expect(await shell()).toEqual({ command: 'slow' });
-    expect(Date.now() - startedAt).toBeLessThan(1500);
 });
 
 it('ends a hook after its time', async () => {
@@ -352,7 +370,7 @@ it('ends a hook after its time', async () => {
 });
 
 it.each([
-    ['command', { command: 'sleep 0.3; echo no >&2; exit 2' }],
+    ['command', refuses('no')],
     [
         'mcp_tool',
         { ...TOOL, input: { answer: '{"decision":"block","reason":"no"}' } },
@@ -361,16 +379,16 @@ it.each([
     'does not take the time to check the files from a %s hook',
     async (_type, hook) => {
         const { shell } = await start(
-            { PreToolUse: [{ ...hook, timeout: 1 }] },
+            { PreToolUse: [{ ...hook, timeout: 3 }] },
             { effect: 'allow' },
         );
-        hashing.ms = 1200;
+        hashing.ms = 3200;
         await expect(shell()).rejects.toThrow(/hook: no$/);
     },
 );
 
 it('checks the files once for hooks that start together', async () => {
-    const hooks = Array.from({ length: 8 }, () => ({ command: 'true' }));
+    const hooks = Array.from({ length: 8 }, () => ({ command: 'exit 0' }));
     const { shell } = await start({ PreToolUse: hooks });
     hashing.count = 0;
     await shell();
@@ -392,7 +410,7 @@ it('refuses a prompt for the start of a session once, as Codex CLI does', async 
 
 it('refuses each prompt that a hook stops', async () => {
     const { prompt } = await start({
-        UserPromptSubmit: [{ command: 'echo no >&2; exit 2' }],
+        UserPromptSubmit: [refuses('no')],
     });
     await expect(prompt()).rejects.toThrow('refused the prompt: no');
     await expect(prompt()).rejects.toThrow('refused the prompt: no');

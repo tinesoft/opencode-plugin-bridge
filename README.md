@@ -297,6 +297,8 @@ names such agents of yours.
   of `Bash` alone doesn't see them.
 - Codex CLI's `prompt` and `agent` hooks are skipped, as it does itself. Its hooks get no transcript here, and can
   make the model go on 8 times in a row at most.
+- On Windows, PowerShell runs the hooks of Codex CLI plugins, as in Codex CLI: version 7, or else Windows' own. A program
+  that a hook of any plugin left running there goes on when the plugin is turned off.
 - Each run of a Codex CLI hook first reads all files of its plugin, to see whether your approval still holds. For a plugin
   over 512 MB or 50,000 files, that fails.
 - An `mcp_tool` hook asks you before its call when you set the server to `prompt` or `writes` in Codex CLI, which

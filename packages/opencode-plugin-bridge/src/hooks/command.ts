@@ -8,6 +8,7 @@ import type { BridgedPlugin, HookDef } from '../types.ts';
 import { claudeAnswer, copilotAnswer, type Answer } from './answers.ts';
 import { waitable } from '../time.ts';
 import { codexAnswer } from './codex-answers.ts';
+import { powershellFor, withExitCode } from './powershell.ts';
 import type { Launch, Processes } from './processes.ts';
 
 export interface Surroundings {
@@ -187,7 +188,7 @@ function claudeLaunch(
         // The value would be read by the shell.
         throw new Unstartable('it has ${user_config.*} in a shell command');
     if (handler.shell === 'powershell')
-        return { ...common, ...powershell(command) };
+        return { ...common, ...powershell(command, env) };
     return {
         ...common,
         file: process.platform === 'win32' ? 'bash' : '/bin/sh',
@@ -225,7 +226,11 @@ function codexLaunch(
         cwd: projectDir,
         env: { ...withoutPrivate(env), ...paths },
         ...(process.platform === 'win32'
-            ? powershell(command)
+            ? {
+                  file: powershellFor(env),
+                  // Without `-NonInteractive`, as in Codex CLI: a hook can then get its input by `Read-Host`.
+                  args: ['-NoProfile', '-Command', withExitCode(command)],
+              }
             : { file, args: ['-lc', command] }),
     };
 }
@@ -251,8 +256,8 @@ function userShell(env: Surroundings['env']): string {
     );
 }
 
-const powershell = (command: string) => ({
-    file: 'pwsh',
+const powershell = (command: string, env: Surroundings['env']) => ({
+    file: powershellFor(env),
     args: ['-NoProfile', '-NonInteractive', '-Command', command],
 });
 
@@ -319,7 +324,10 @@ function copilotLaunch(
     if (command === undefined) {
         if (handler.powershell === undefined)
             throw new Unstartable('it has no command for this system');
-        return { ...common, ...powershell(fill(String(handler.powershell))) };
+        return {
+            ...common,
+            ...powershell(fill(String(handler.powershell)), env),
+        };
     }
     return {
         ...common,

@@ -82,13 +82,19 @@ Not seen yet: a hook running in a real session. That needs the stub model to spe
 - When such a hook blocks, `list` and the reason of the blocked call name the way out: turn the plugin off or remove it in Codex CLI, or add it to `disable`. The reason speaks of "the user", since the model reads it.
 - With a manifest that is refused, the bridge takes the hooks in `hooks/hooks.json`, since the manifest could name others. Codex CLI may not load a plugin whose manifest is nested too deep at all, so the bridge can be stricter.
 
+- On Windows, a command runs as Codex CLI has PowerShell run it (`hooks/powershell.ts`). PowerShell alone ends with 1 when the program that it ran last ended with 2, so a guard such as `node guard.js` let calls through that it refused. Seen with PowerShell 7.5.4 on Linux. It is also started without `-NonInteractive` now, with which `Read-Host` gets no input.
+- PowerShell 7, or else the 5.1 of Windows, is looked for on `PATH` and started by its full path, for the hooks of every harness. Before, a machine without version 7 ran none of them. By its bare name, Windows would also take a `pwsh.exe` of the project.
+- The hash of a plugin's files that Windows gave in CI is the one that the source of Codex CLI makes there. It was calculated apart from the bridge, by a program that gives the real CLI's hash for Linux.
+
 ### Known limits
 
 - Approved hooks whose declaration the bridge can't read, such as a `hooks.json` over 2 MB or one that the refused manifest names, check nothing in opencode. `list` says that they are missing.
 - A file name that isn't UTF-8 makes every hook of its plugin fail. Codex CLI runs them.
 - A matcher is a regular expression of JavaScript here. One like `(a+)+$` can take very long there, and never does in Codex CLI. It is only compared with names of tools, and only for hooks that the user has approved.
 - A baseline over 1 MB makes the hooks of its plugin fail. Codex CLI takes any size.
-- Only observed on Linux. macOS and Windows rest on the source: which shell runs a command, and `commandWindows`.
+- Codex CLI itself was only observed on Linux. macOS and Windows rest on its source: which shell runs a command, `commandWindows`, and the hash of the files, whose names count with `\` on Windows. The unit tests run hooks on Windows too, in CI.
+- On Windows, the hooks need PowerShell. Codex CLI falls back to `cmd` where there is none at all, and takes the one that its desktop app brings (`CODEX_POWERSHELL_PATH`). The bridge does neither: such a hook counts as one that fails.
+- On Windows, what a hook left running after its own end goes on, also when its plugin is turned off. As in Codex CLI, only the tree of a hook that still runs is ended.
 - `transcript_path` is always null, `permission_mode` always `default`, `systemMessage` isn't shown, and a `PermissionRequest` hook gets neither `description` nor `sandbox_permissions`.
 - A hook that vanished from the declaration after its approval is absent after the next discovery, as in a new session of Codex CLI.
 - Between the last read of the files and the start of the hook a store can still change, as in Codex CLI. A symlink ends the approval.
