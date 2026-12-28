@@ -111,8 +111,8 @@ it('has a limit for files and for their size', async () => {
         contentHash(home.at(root), undefined, { ...limits, ...part });
     await expect(less({ bytes: 80 })).rejects.toThrow(/too large to check$/);
     await expect(less({ entries: 12 })).rejects.toThrow(/too many files/);
-    // One without content on the disk costs nothing to make, but a lot to read.
-    truncateSync(home.at(root, 'a.txt'), 2 ** 40);
+    // Just over the limit: Windows sets the space aside, although nothing is written.
+    truncateSync(home.at(root, 'a.txt'), 2 ** 29 + 1);
     await expect(check()).rejects.toThrow(/too large to check$/);
 });
 
