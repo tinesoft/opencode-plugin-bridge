@@ -460,9 +460,10 @@ describe.runIf(process.platform !== 'win32')(
             return { warnings: warnings.join(), outcome };
         };
 
+        // There in both Linux and macOS, unlike `/bin/false`.
         it.each([
-            ['no more than a program', '#!/bin/false'],
-            ['spaces and an end of Windows', '#! \t/bin/false \t\r'],
+            ['no more than a program', '#!/usr/bin/false'],
+            ['spaces and an end of Windows', '#! \t/usr/bin/false \t\r'],
             ['an argument', '#!/usr/bin/env false'],
             ['spaces around that', '#!/usr/bin/env \t false  \t'],
         ])('can have %s', async (_what, line) => {
@@ -470,10 +471,10 @@ describe.runIf(process.platform !== 'win32')(
         });
 
         it.each([
-            ['many spaces', `#!/bin/false a${' '.repeat(200_000)}b`],
+            ['many spaces', `#!/usr/bin/false a${' '.repeat(200_000)}b`],
             [
                 'a program without an end',
-                `#!/${'a'.repeat(100_000)}\r/bin/false`,
+                `#!/${'a'.repeat(100_000)}\r/usr/bin/false`,
             ],
         ])('is read in good time with %s', async (_what, line) => {
             const before = performance.now();

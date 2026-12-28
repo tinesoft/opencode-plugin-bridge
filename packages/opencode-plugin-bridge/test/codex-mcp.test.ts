@@ -94,11 +94,11 @@ const start = (
         encoding: 'utf8',
     });
     if (status !== 0) return { status, stderr };
-    return {
-        ...(JSON.parse(stdout) as Started),
-        shell: pid,
-        stderr,
-    };
+    const started = JSON.parse(stdout) as Started;
+    // macOS itself sets this one in a program that starts, and nothing here has it.
+    if (process.platform === 'darwin')
+        delete started.env?.__CF_USER_TEXT_ENCODING;
+    return { ...started, shell: pid, stderr };
 };
 /** A server that tells what it got. */
 const REPORT = {
