@@ -1,3 +1,4 @@
+import type { Budget } from '../budget.ts';
 import { isFile, readText } from '../files.ts';
 import { isRecord } from '../frontmatter.ts';
 import type { HookDef, HookType, SkippedComponent } from '../types.ts';
@@ -164,8 +165,9 @@ export interface HookSource {
 export function readHooksFile(
     file: string,
     allowMark: boolean,
+    budget: Budget,
 ): Record<string, unknown> | undefined {
-    const text = isFile(file) ? readText(file) : undefined;
+    const text = isFile(file) ? readText(file, budget) : undefined;
     try {
         const value: unknown = JSON.parse(
             allowMark ? (text ?? '').replace(/^\uFEFF/, '') : (text ?? ''),

@@ -71,6 +71,22 @@ export class FakeHome {
         ).write('home/.copilot/settings.json', settings);
     }
 
+    /** Writes the user's config of Codex CLI. */
+    codex(config: string): this {
+        return this.write('home/.codex/config.toml', config);
+    }
+
+    /** Puts `name@m` in Codex CLI's cache, with one skill. Returns its folder, for more files. */
+    codexPlugin(name: string, version = '1.0.0', skill = 's'): string {
+        const folder = `home/.codex/plugins/cache/m/${name}/${version}`;
+        this.write(`${folder}/.codex-plugin/plugin.json`, { name });
+        this.skill(
+            `${folder}/skills/${skill}`,
+            `name: ${skill}\ndescription: d`,
+        );
+        return folder;
+    }
+
     discover(options: Partial<Options> = {}) {
         return discover(
             [this.project],
@@ -94,7 +110,22 @@ export class FakeHome {
         );
     }
 
+    /**
+     * On Windows, a folder can't go while a program runs in it, and one that was told to end takes a moment. One that
+     * goes on makes this fail. `rmSync` doesn't try again for this error in each version of Node 24.
+     */
     remove(): void {
-        rmSync(this.root, { recursive: true, force: true });
+        for (let left = process.platform === 'win32' ? 100 : 0; ; left--)
+            try {
+                return rmSync(this.root, { recursive: true, force: true });
+            } catch (error) {
+                if (left === 0) throw error;
+                Atomics.wait(
+                    new Int32Array(new SharedArrayBuffer(4)),
+                    0,
+                    0,
+                    100,
+                );
+            }
     }
 }

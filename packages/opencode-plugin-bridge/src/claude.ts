@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { Budget } from './budget.ts';
 import { loadClaudePlugin, type MarketplaceEntry } from './components.ts';
 import {
     contains,
@@ -18,7 +19,7 @@ import { localSource, openMarketplace } from './marketplace.ts';
 import { resolveServers } from './mcp.ts';
 import { DEFAULTS, type Options } from './options.ts';
 import { mcpPolicy } from './policy.ts';
-import type { BridgedPlugin, Discovery, Machine } from './types.ts';
+import type { BridgedPlugin, Findings, Machine } from './types.ts';
 
 const MARKETPLACE = ['.claude-plugin/marketplace.json'];
 
@@ -33,7 +34,7 @@ export function discoverClaude(
     machine: Machine,
     projectDirs: string[],
     options: Options = DEFAULTS,
-): Discovery {
+): Findings {
     const { env, home } = machine;
     const config = env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
     const store =
@@ -76,7 +77,7 @@ export function discoverClaude(
             return enabled;
         }),
     );
-    const result: Discovery = { plugins: [], off: [], skipped: [], watched };
+    const result: Findings = { plugins: [], off: [], skipped: [], watched };
     const managedSettings = readManaged(machine, read);
     // Read as empty, a broken file would lose what it turns off.
     for (const file of [
@@ -213,8 +214,10 @@ export function discoverClaude(
                 : ((installed ?? records[0])?.entryDeclarations ?? listed),
         );
         const manifest = record(
-            readObject(path.join(root, '.claude-plugin', 'plugin.json')) ??
-                listed,
+            readObject(
+                path.join(root, '.claude-plugin', 'plugin.json'),
+                new Budget(),
+            ) ?? listed,
         );
         const { declared, unusable, ...components } = loadClaudePlugin(
             root,
@@ -237,8 +240,10 @@ export function discoverClaude(
             userConfig: savedConfig(userSettings, key, manifest),
             secrets: {},
         };
-        if (on && unusable) skip(unusable);
-        if (!on || unusable) {
+        // One that is refused is held against its copies in other harnesses first.
+        const isUnusable = unusable && !plugin.refused;
+        if (on && isUnusable) skip(unusable);
+        if (!on || isUnusable) {
             result.off.push({ ...plugin, mcpServers: [], skippedServers: [] });
             continue;
         }
@@ -304,7 +309,7 @@ function readManaged(
     read: (file: string) => Record<string, unknown>,
 ): { file: string; settings: Record<string, unknown> }[] {
     const directory =
-        env.OPENCODE_PLUGIN_BRIDGE_MANAGED_DIR ??
+        env.OPENCODE_PLUGIN_BRIDGE_MANAGED_DIR ||
         (platform === 'darwin'
             ? '/Library/Application Support/ClaudeCode'
             : platform === 'win32'

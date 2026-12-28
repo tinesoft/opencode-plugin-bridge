@@ -31,3 +31,24 @@ export function substitute(
         },
     );
 }
+
+/**
+ * Replaces each `${…}`, whatever is in it. What follows the last `}` is left out of the search: from each `${` in it,
+ * that would go to the end of the text.
+ */
+export function replaceBraces(
+    text: string,
+    fill: (whole: string, inner: string) => string,
+    /** For the text between them. */
+    between: (text: string) => string = (rest) => rest,
+): string {
+    const end = text.lastIndexOf('}') + 1;
+    let filled = '';
+    let at = 0;
+    for (const match of text.slice(0, end).matchAll(/\$\{([^}]*)\}/g)) {
+        filled += between(text.slice(at, match.index));
+        filled += fill(match[0], match[1] ?? '');
+        at = match.index + match[0].length;
+    }
+    return filled + between(text.slice(at));
+}

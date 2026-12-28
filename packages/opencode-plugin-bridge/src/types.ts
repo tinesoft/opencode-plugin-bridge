@@ -1,5 +1,5 @@
 /** The tool a plugin was installed with. */
-export type Harness = 'claude' | 'copilot';
+export type Harness = 'claude' | 'copilot' | 'codex';
 
 export interface SkillDef {
     /** What opencode calls it: `<plugin>:<skill>`. */
@@ -13,6 +13,8 @@ export interface SkillDef {
     modelInvocable: boolean;
     /** False when only the model may start it (`user-invocable: false`). */
     userInvocable: boolean;
+    /** Set for one that Codex CLI made of a command. */
+    fromCommand?: boolean;
 }
 
 export interface CommandDef {
@@ -25,6 +27,12 @@ export interface CommandDef {
     frontmatter: Record<string, unknown>;
 }
 
+/** In milliseconds. */
+interface McpTimeout {
+    startup?: number;
+    execution?: number;
+}
+
 /** An MCP server as opencode configures one. */
 export type McpConfig =
     | {
@@ -32,13 +40,16 @@ export type McpConfig =
           command: string[];
           cwd?: string;
           environment: Record<string, string>;
+          timeout?: McpTimeout;
       }
     | {
           type: 'remote';
           url: string;
           headers?: Record<string, string>;
+          timeout?: McpTimeout;
           oauth?: {
               client_id?: string;
+              client_secret?: string;
               callback_port?: number;
               scope?: string;
               auth_server_metadata_url?: string;
@@ -50,6 +61,12 @@ export interface McpServerDef {
     id: string;
     /** Ready to start, so it can hold secrets: never print it. */
     config: McpConfig;
+    /** Which of its tools need the user's yes for each call. Without it, opencode's rules decide alone. */
+    approval?: {
+        byDefault: boolean;
+        /** By name, as opencode writes it. */
+        tools: Record<string, boolean>;
+    };
 }
 
 /** A permission rule, as opencode writes one. The last that matches counts. */
@@ -82,10 +99,24 @@ export interface AgentDef {
 export type HookType = 'command' | 'http' | 'mcp_tool' | 'prompt' | 'agent';
 
 /**
- * How a hook is spoken to: Claude Code's way, or one of Copilot CLI's two. Which of those depends on how
- * the event is spelt: `preToolUse`, or `PreToolUse` as in Claude Code.
+ * How a hook is spoken to: Claude Code's way, Codex CLI's, or one of Copilot CLI's two. Which of those depends
+ * on how the event is spelt: `preToolUse`, or `PreToolUse` as in Claude Code.
  */
-export type HookFormat = 'claude' | 'camel' | 'pascal';
+export type HookFormat = 'claude' | 'codex' | 'camel' | 'pascal';
+
+/** What the user approved of a hook in Codex CLI. It is compared again each time the hook runs (ADR 0009). */
+export interface HookApproval {
+    /** The hook's key in Codex CLI. */
+    key: string;
+    /** The plugin's folder, which holds one for each version. */
+    folder: string;
+    /** The hash of the plugin's files. */
+    content: string;
+    /** Why it fails whatever the files are: it is another hook than the approved one, or that can't be told. */
+    failure?: string;
+    /** For a hook of a plugin that the bridge refuses: how the user gets rid of it, when it blocks. */
+    wayOut?: string;
+}
 
 export interface HookDef {
     /** The event, as its plugin spells it. */
@@ -99,9 +130,11 @@ export interface HookDef {
     handler: Record<string, unknown>;
     /** The folder of the file it is written in. */
     directory: string;
+    /** Only a hook of Codex CLI has one, and always. */
+    approval?: HookApproval;
 }
 
-/** An MCP server, agent or hook the bridge found and left out, and why. */
+/** A part of a plugin the bridge found and left out, and why. */
 export interface SkippedComponent {
     id: string;
     reason: string;
@@ -112,7 +145,10 @@ export interface Components {
     /** The plugin's own name, which prefixes every component. */
     name: string;
     skills: SkillDef[];
+    skippedSkills: SkippedComponent[];
     commands: CommandDef[];
+    /** Those that Codex CLI made no skill of. */
+    skippedCommands: SkippedComponent[];
     agents: AgentDef[];
     skippedAgents: SkippedComponent[];
     hooks: HookDef[];
@@ -122,6 +158,10 @@ export interface Components {
     notCarriedOver: string[];
     /** Problems that left something out. The rest of the plugin still loads. */
     issues: string[];
+    /** Why nothing of it may load, if the bridge refused to go through one of its files. */
+    refused?: string;
+    /** Set when such a file declares hooks that the user approved in Codex CLI, so that nobody knows them here. */
+    losesHooks?: boolean;
 }
 
 /**
@@ -148,7 +188,7 @@ export interface BridgedPlugin extends Components {
     userConfig: Record<string, unknown>;
     /** The sensitive ones, as the user gave them to the bridge. Never print them. */
     secrets: Record<string, unknown>;
-    /** For its hooks. Copilot CLI has no such settings. */
+    /** For its hooks. Only Claude Code has such settings. */
     httpLimits?: HttpLimits;
     mcpServers: McpServerDef[];
     skippedServers: SkippedComponent[];
@@ -161,7 +201,8 @@ export interface SkippedPlugin {
     reason: string;
 }
 
-export interface Discovery {
+/** What is found in the store of one harness. */
+export interface Findings {
     plugins: BridgedPlugin[];
     /**
      * Installed, but off in some way. opencode gets nothing of these: they only tell which limits hold
@@ -171,6 +212,14 @@ export interface Discovery {
     skipped: SkippedPlugin[];
     /** Files that decide the result. A change to any of them calls for a new discovery. */
     watched: string[];
+}
+
+export interface Discovery extends Findings {
+    /**
+     * Skipped since a file was refused, and with nothing left but hooks that the user approved in Codex CLI. These
+     * never run, and count as hooks that fail (docs/adr/0009).
+     */
+    guards: BridgedPlugin[];
 }
 
 /** Where to look. Tests point it at a fake home. */

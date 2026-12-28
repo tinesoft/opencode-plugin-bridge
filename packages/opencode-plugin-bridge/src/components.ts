@@ -12,6 +12,7 @@ import {
     record,
 } from './files.ts';
 import { asBoolean, asString, isRecord, parseMarkdown } from './frontmatter.ts';
+import { Budget } from './budget.ts';
 import {
     claudeEvents,
     copilotEvents,
@@ -55,6 +56,7 @@ export interface Loaded extends Components {
 
 interface Target {
     harness: Harness;
+    budget: Budget;
     root: string;
     /** Paths may not lead outside this directory: the plugin, or its local marketplace. */
     boundary: string;
@@ -63,6 +65,8 @@ interface Target {
     commands: Map<string, CommandDef>;
     /** With the reason for one that is left out. */
     agents: Map<string, AgentDef | string>;
+    /** Whether an agent was refused, whose name could be that of any other. */
+    hasUnknownAgent: boolean;
     /** Skills and agents that have hooks of their own. */
     withHooks: string[];
     issues: string[];
@@ -81,9 +85,11 @@ export function loadClaudePlugin(
     boundary = root,
 ): Loaded {
     const manifestFile = path.join(root, '.claude-plugin', 'plugin.json');
-    const own = readObject(manifestFile);
+    const budget = new Budget();
+    const own = readObject(manifestFile, budget);
     const target = createTarget(
         'claude',
+        budget,
         root,
         boundary,
         asString(own?.name) ?? fallbackName,
@@ -163,7 +169,7 @@ function claudeHooks(
     const addFile = (file: string, name: string) => {
         if (seen.has(real(file))) return;
         seen.add(real(file));
-        const content = readHooksFile(file, false);
+        const content = readHooksFile(file, false, target.budget);
         const events = content && claudeEvents(content);
         if (events === 'malformed') drop(name);
         else if (events)
@@ -229,7 +235,8 @@ export function loadCopilotPlugin(
     boundary = root,
     env: Machine['env'] = {},
 ): Loaded {
-    const standard = readObject(path.join(root, 'plugin.json'));
+    const budget = new Budget();
+    const standard = readObject(path.join(root, 'plugin.json'), budget);
     if (
         /^https:\/\/agent-plugins\.org\/schemas\/1\./.test(
             String(standard?.$schema),
@@ -237,6 +244,7 @@ export function loadCopilotPlugin(
     ) {
         const target = createTarget(
             'copilot',
+            budget,
             root,
             boundary,
             asString(standard?.name) ?? fallbackName,
@@ -273,9 +281,10 @@ export function loadCopilotPlugin(
     const file = COPILOT_MANIFESTS.map((name) => path.join(root, name)).find(
         isFile,
     );
-    const own = file === undefined ? undefined : readObject(file);
+    const own = file === undefined ? undefined : readObject(file, budget);
     const target = createTarget(
         'copilot',
+        budget,
         root,
         boundary,
         asString(own?.name) ?? fallbackName,
@@ -347,7 +356,7 @@ function copilotHooks(
             // One that is missing leaves the usual places.
             if (!isFile(file)) continue;
             if (contains(target.boundary, file)) {
-                const content = readHooksFile(file, true);
+                const content = readHooksFile(file, true, target.budget);
                 if (isPortable(content)) continue;
                 const found = content && copilotEvents(content);
                 if (found?.off) return { ...NO_HOOKS, issues };
@@ -377,18 +386,21 @@ function copilotHooks(
 
 function createTarget(
     harness: Harness,
+    budget: Budget,
     root: string,
     boundary: string,
     name: string,
 ): Target {
     return {
         harness,
+        budget,
         root,
         boundary,
         name,
         skills: new Map(),
         commands: new Map(),
         agents: new Map(),
+        hasUnknownAgent: false,
         withHooks: [],
         issues: [],
     };
@@ -401,21 +413,15 @@ function finish(
     { hooks, skippedHooks, issues, unusable }: DeclaredHooks,
     base = '.',
 ): Loaded {
-    const parts: [name: string, field: string, ...files: string[]][] = [
-        [
-            'LSP servers',
-            'lspServers',
-            '.lsp.json',
-            'lsp.json',
-            '.github/lsp.json',
-        ],
-        ['output styles', 'outputStyles', 'output-styles'],
-        ['executables', 'bin', 'bin'],
-    ];
+    if (target.hasUnknownAgent)
+        for (const id of target.agents.keys())
+            target.agents.set(id, 'a refused agent could have its name');
     return {
         name: target.name,
         skills: [...target.skills.values()],
+        skippedSkills: [],
         commands: [...target.commands.values()],
+        skippedCommands: [],
         agents: [...target.agents.values()].filter(
             (agent) => typeof agent !== 'string',
         ),
@@ -431,20 +437,14 @@ function finish(
             })),
         ],
         notCarriedOver: [
-            ...parts
-                .filter(
-                    ([, field, ...files]) =>
-                        manifest?.[field] !== undefined ||
-                        files.some(
-                            (file) =>
-                                existsSync(path.join(target.root, file)) ||
-                                existsSync(path.join(target.root, base, file)),
-                        ),
-                )
-                .map(([name]) => name),
+            ...otherParts(target.root, manifest, base),
             ...(base !== '.' &&
             isPortable(
-                readHooksFile(path.join(target.root, 'hooks.json'), true),
+                readHooksFile(
+                    path.join(target.root, 'hooks.json'),
+                    true,
+                    target.budget,
+                ),
             )
                 ? ['portable hooks']
                 : []),
@@ -452,7 +452,38 @@ function finish(
         issues: [...target.issues, ...issues],
         declared,
         ...(unusable ? { unusable } : {}),
+        ...(target.budget.refused ? { refused: target.budget.refused } : {}),
     };
+}
+
+/** The parts of a plugin that the bridge carries over from no harness. */
+export function otherParts(
+    root: string,
+    manifest: Record<string, unknown> | undefined,
+    base = '.',
+): string[] {
+    const parts: [name: string, field: string, ...files: string[]][] = [
+        [
+            'LSP servers',
+            'lspServers',
+            '.lsp.json',
+            'lsp.json',
+            '.github/lsp.json',
+        ],
+        ['output styles', 'outputStyles', 'output-styles'],
+        ['executables', 'bin', 'bin'],
+    ];
+    return parts
+        .filter(
+            ([, field, ...files]) =>
+                manifest?.[field] !== undefined ||
+                files.some(
+                    (file) =>
+                        existsSync(path.join(root, file)) ||
+                        existsSync(path.join(root, base, file)),
+                ),
+        )
+        .map(([name]) => name);
 }
 
 /** The servers of an MCP file in its usual place. Undefined when there is no such file. */
@@ -479,7 +510,7 @@ function declaredServers(
 
 /** Reads `{ "mcpServers": {...} }`, or the servers without that key around them. */
 function serversIn(target: Target, file: string): Record<string, unknown> {
-    const content = readObject(file);
+    const content = readObject(file, target.budget);
     if (!content) target.issues.push(`${file} is not a valid MCP file`);
     if (content?.mcpServers !== undefined) return record(content.mcpServers);
     return Object.fromEntries(
@@ -491,7 +522,9 @@ function serversIn(target: Target, file: string): Record<string, unknown> {
 function standardServers(target: Target): Record<string, unknown> {
     const servers = defaultServers(target, 'mcp.json');
     if (servers === undefined) return {};
-    const { $schema } = record(readObject(path.join(target.root, 'mcp.json')));
+    const { $schema } = record(
+        readObject(path.join(target.root, 'mcp.json'), target.budget),
+    );
     if (typeof $schema === 'string') return servers;
     target.issues.push('mcp.json has no "$schema"');
     return {};
@@ -561,12 +594,12 @@ function addSkill(target: Target, file: string, naming: Naming): void {
         target.issues.push(`skill leads outside the plugin: ${file}`);
         return;
     }
-    const text = readText(file);
+    const text = readText(file, target.budget);
     if (text === undefined) {
         target.issues.push(`skill cannot be read: ${file}`);
         return;
     }
-    const { data, body } = parseMarkdown(text);
+    const { data, body } = parseMarkdown(text, file, target.budget);
     const leaf = naming(file, data);
     if (leaf === undefined || /[\\/\0]/.test(leaf)) {
         target.issues.push(`skill name is not valid: ${file}`);
@@ -639,7 +672,9 @@ function addCommandFile(
     names: string[],
     overrides: Record<string, unknown> = {},
 ): void {
-    const text = contains(target.boundary, file) ? readText(file) : undefined;
+    const text = contains(target.boundary, file)
+        ? readText(file, target.budget)
+        : undefined;
     if (text === undefined) {
         target.issues.push(`command cannot be read: ${file}`);
         return;
@@ -656,7 +691,7 @@ function addCommand(
 ): void {
     const id = [target.name, ...names].join(':');
     if (target.commands.has(id)) return;
-    const { data, body } = parseMarkdown(text);
+    const { data, body } = parseMarkdown(text, file ?? id, target.budget);
     const description =
         asString(overrides.description) ?? asString(data.description);
     target.commands.set(id, {
@@ -690,8 +725,14 @@ function addAgent(
     file: string,
     prefix: string[] = [],
 ): void {
-    const text = contains(target.boundary, file) ? readText(file) : undefined;
-    const markdown = parseMarkdown(text ?? '');
+    const { refusals } = target.budget;
+    const text = contains(target.boundary, file)
+        ? readText(file, target.budget)
+        : undefined;
+    const markdown = parseMarkdown(text ?? '', file, target.budget);
+    // Only Claude Code names an agent by what is in its file.
+    if (harness === 'claude' && target.budget.refusals > refusals)
+        target.hasUnknownAgent = true;
     const name =
         harness === 'claude'
             ? (asString(markdown.data.name) ?? stem(file))

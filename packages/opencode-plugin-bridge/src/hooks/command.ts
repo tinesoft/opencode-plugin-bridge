@@ -1,9 +1,14 @@
 import { accessSync, constants, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { isFile } from '../files.ts';
+import { withoutPrivate } from '../codex-private.ts';
+import { approvedRoot } from '../codex-trust.ts';
+import { isFile, readText } from '../files.ts';
 import { asString } from '../frontmatter.ts';
 import type { BridgedPlugin, HookDef } from '../types.ts';
 import { claudeAnswer, copilotAnswer, type Answer } from './answers.ts';
+import { waitable } from '../time.ts';
+import { codexAnswer } from './codex-answers.ts';
+import { powershellFor, withExitCode } from './powershell.ts';
 import type { Launch, Processes } from './processes.ts';
 
 export interface Surroundings {
@@ -27,6 +32,8 @@ export async function runCommand(
     input: object,
     surroundings: Surroundings,
 ): Promise<Answer> {
+    if (hook.format === 'codex')
+        return runApproved(processes, owner, hook, input, surroundings);
     const isClaude = hook.format === 'claude';
     const about = { label: labelOf(hook), key: owner.key };
     const read = isClaude ? claudeAnswer : copilotAnswer;
@@ -49,6 +56,62 @@ export async function runCommand(
     });
     // Its plugin was turned off meanwhile, so it has no say any more.
     return signal.aborted ? {} : read(hook, about, ending);
+}
+
+/**
+ * Runs a `command` hook of Codex CLI, once it is sure that the user's approval still holds. In Codex CLI
+ * that takes from the hook's own time. The bridge is slower at it, so the hook gets all of its time here: a guard must
+ * not let a call through for the time that its check took.
+ */
+async function runApproved(
+    processes: Processes,
+    owner: BridgedPlugin,
+    hook: HookDef,
+    input: object,
+    { env, projectDir, signal, timeoutMs = 0 }: Surroundings,
+): Promise<Answer> {
+    const text = JSON.stringify(input);
+    const file = userShell(env);
+    let root: string | undefined;
+    try {
+        root = await approvedRootOf(hook, signal, timeoutMs);
+    } catch (error) {
+        if (signal.aborted) return {};
+        return codexAnswer(hook, {
+            error: error instanceof Error ? error.message : String(error),
+        });
+    }
+    // The plugin is gone, and its hooks with it.
+    if (root === undefined || signal.aborted) return {};
+    // Nothing may wait from here on: the files could change.
+    const ending = await processes.run(ownerOf(owner), {
+        ...codexLaunch({ ...owner, root }, hook, { env, projectDir, file }),
+        input: text,
+        signal,
+        timeoutMs,
+    });
+    return signal.aborted ? {} : codexAnswer(hook, ending);
+}
+
+/** What the check of a plugin's files may take at least, however little time a hook has itself. */
+const CHECK_MS = 60_000;
+
+/** The folder that a hook of Codex CLI may run from now. */
+export async function approvedRootOf(
+    { approval }: HookDef,
+    signal: AbortSignal,
+    timeoutMs = 0,
+): Promise<string | undefined> {
+    if (!approval) throw new Error('the user has not approved it');
+    const limit = AbortSignal.timeout(waitable(Math.max(CHECK_MS, timeoutMs)));
+    try {
+        return await approvedRoot(approval, AbortSignal.any([signal, limit]));
+    } catch (error) {
+        if (!limit.aborted) throw error;
+        throw new Error('the check of its files took too long', {
+            cause: error,
+        });
+    }
 }
 
 /** The same key can be in both stores. */
@@ -125,7 +188,7 @@ function claudeLaunch(
         // The value would be read by the shell.
         throw new Unstartable('it has ${user_config.*} in a shell command');
     if (handler.shell === 'powershell')
-        return { ...common, ...powershell(command) };
+        return { ...common, ...powershell(command, env) };
     return {
         ...common,
         file: process.platform === 'win32' ? 'bash' : '/bin/sh',
@@ -133,8 +196,68 @@ function claudeLaunch(
     };
 }
 
-const powershell = (command: string) => ({
-    file: 'pwsh',
+/** The variables of Codex CLI for the folders of a plugin. */
+const codexPaths = ({
+    root,
+    dataDir,
+}: Pick<BridgedPlugin, 'root' | 'dataDir'>): Record<string, string> => ({
+    PLUGIN_ROOT: root,
+    CLAUDE_PLUGIN_ROOT: root,
+    PLUGIN_DATA: dataDir,
+    CLAUDE_PLUGIN_DATA: dataDir,
+});
+
+function codexLaunch(
+    owner: BridgedPlugin,
+    { handler }: HookDef,
+    {
+        env,
+        projectDir,
+        file,
+    }: Pick<Surroundings, 'env' | 'projectDir'> & { file: string },
+) {
+    const paths = codexPaths(owner);
+    // In the text itself, so also between single quotes.
+    const command = Object.entries(paths).reduce(
+        (text, [name, value]) => text.replaceAll(`\${${name}}`, () => value),
+        String(handler.command),
+    );
+    return {
+        cwd: projectDir,
+        env: { ...withoutPrivate(env), ...paths },
+        ...(process.platform === 'win32'
+            ? {
+                  file: powershellFor(env),
+                  // Without `-NonInteractive`, as in Codex CLI: a hook can then get its input by `Read-Host`.
+                  args: ['-NoProfile', '-Command', withExitCode(command)],
+              }
+            : { file, args: ['-lc', command] }),
+    };
+}
+
+/**
+ * The shell that the user logs in with, if it is one that Codex CLI knows. That goes by the user database, whatever
+ * `$SHELL` says. On macOS most users aren't in its file, so there the variable has to do.
+ */
+function userShell(env: Surroundings['env']): string {
+    const isMac = process.platform === 'darwin';
+    const id = String(process.getuid?.());
+    const entry = (readText('/etc/passwd') ?? '')
+        .split('\n')
+        .map((line) => line.split(':'))
+        .find((fields) => fields[2] === id);
+    const own = entry?.[6]?.trim() ?? (isMac ? env.SHELL : undefined) ?? '';
+    const others = isMac ? ['zsh', 'bash'] : ['bash', 'zsh'];
+    return (
+        [
+            ...(/^\/.*\/(?:ba|z)?sh$/.test(own) ? [own] : []),
+            ...others.flatMap((name) => [`/bin/${name}`, `/usr/bin/${name}`]),
+        ].find(isFile) ?? '/bin/sh'
+    );
+}
+
+const powershell = (command: string, env: Surroundings['env']) => ({
+    file: powershellFor(env),
     args: ['-NoProfile', '-NonInteractive', '-Command', command],
 });
 
@@ -201,7 +324,10 @@ function copilotLaunch(
     if (command === undefined) {
         if (handler.powershell === undefined)
             throw new Unstartable('it has no command for this system');
-        return { ...common, ...powershell(fill(String(handler.powershell))) };
+        return {
+            ...common,
+            ...powershell(fill(String(handler.powershell)), env),
+        };
     }
     return {
         ...common,
@@ -228,8 +354,11 @@ function interpreterOf(file: string, cwd: string): string[] {
         } catch {
             return [];
         }
-        const [, program = '/bin/sh', rest] =
-            /^#!\s*(\S+)[ \t]*(.*?)\s*$/.exec(line ?? '') ?? [];
+        // In two steps: one pattern for all of it takes ages for a long line.
+        const text = (line ?? '').trimEnd();
+        const [start = '', program] = /^#!\s*(\S+)/.exec(text) ?? [];
+        const rest = text.slice(start.length).replace(/^[ \t]+/, '');
+        if (program === undefined || rest.includes('\r')) return ['/bin/sh'];
         return rest ? [program, rest] : [program];
     }
 }

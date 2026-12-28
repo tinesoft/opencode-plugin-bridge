@@ -4,6 +4,7 @@ import { withoutTaken } from '../src/mcp.ts';
 import type { Options } from '../src/options.ts';
 import { substitute } from '../src/variables.ts';
 import { FakeHome } from './fake-home.ts';
+import { GOOD_TIME } from './good-time.ts';
 
 let home: FakeHome;
 beforeEach(() => void (home = new FakeHome()));
@@ -49,6 +50,16 @@ describe('Claude Code', () => {
     const mcp = (mcpServers: object) =>
         home.write('p/.mcp.json', { mcpServers });
     const data = () => home.at('home/.claude/plugins/data/p-m');
+
+    it('goes through a long text with open braces in good time', () => {
+        home.machine.env.X = 'x';
+        const long = '${'.repeat(200_000);
+        mcp({ a: run(`${long}X}\${X}${long}$X`) });
+        install();
+        const before = performance.now();
+        expect(servers()).toEqual({ 'p:a': `${long}X}x${long}$X` });
+        expect(performance.now() - before).toBeLessThan(GOOD_TIME);
+    });
 
     it('adds the servers of the manifest to those of .mcp.json, and lets it win', () => {
         manifest({ mcpServers: ['./more.json', { inline: run('inline') }] });
@@ -374,7 +385,7 @@ describe('Claude Code', () => {
             });
             const before = performance.now();
             expect(Object.keys(servers())).toHaveLength(3);
-            expect(performance.now() - before).toBeLessThan(1000);
+            expect(performance.now() - before).toBeLessThan(GOOD_TIME);
         });
 
         it('reads allow lists from managed settings only when they say so', () => {
@@ -463,6 +474,16 @@ describe('Copilot CLI', () => {
         expect(servers()).toEqual({ 'p:b': 'github' });
         home.write('p/.mcp.json', { c: run('dot') });
         expect(servers()).toEqual({ 'p:c': 'dot' });
+    });
+
+    it('goes through a long text with open braces in good time', () => {
+        home.machine.env.X = 'x';
+        const long = '${'.repeat(200_000);
+        home.write('p/.mcp.json', { a: run(`${long}X}\${X}${long}$X\${`) });
+        install();
+        const before = performance.now();
+        expect(servers()).toEqual({ 'p:a': `${long}X}x${long}x\${` });
+        expect(performance.now() - before).toBeLessThan(GOOD_TIME);
     });
 
     it('reads the servers of a local marketplace entry', () => {

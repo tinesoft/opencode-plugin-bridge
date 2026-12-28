@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { discover } from '../src/discover.ts';
 import { DEFAULTS } from '../src/options.ts';
 import { FakeHome } from './fake-home.ts';
+import { GOOD_TIME } from './good-time.ts';
 
 let home: FakeHome;
 beforeEach(() => void (home = new FakeHome()));
@@ -419,4 +420,17 @@ describe('what is enabled', () => {
         );
         expect(home.discover().plugins).toEqual([]);
     });
+});
+
+it.each([
+    ['empty lines', `description: a: b${'\n'.repeat(60_000)}y: [`],
+    ['a long text', `description: a: b${'\n c: d'.repeat(10_000)}`],
+    ['spaces', `x: "\ny:${' '.repeat(60_000)}a\u2028b`],
+])('goes through a hostile frontmatter in good time: %s', (_what, text) => {
+    home.write('c/skills/s/SKILL.md', `---\n${text}\n---\nBody`).claude({
+        'x@m': [{ scope: 'user', installPath: home.at('c') }],
+    });
+    const start = performance.now();
+    expect(home.ids()).toEqual(['x:s']);
+    expect(performance.now() - start).toBeLessThan(GOOD_TIME);
 });

@@ -52,6 +52,7 @@ const start = async (hook: Partial<HookDef>) => {
         context as unknown as Plugin.Context,
         () => [plugin],
         () => false,
+        () => false,
     );
     await host.register();
     return { hooks, stop: () => host.stop() };

@@ -2,9 +2,11 @@ import { unwatchFile, watchFile } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import type { Plugin } from '@opencode/plugin';
 import { withLimits } from './agents.ts';
+import { Approvals } from './approvals.ts';
 import { discover } from './discover.ts';
 import { asString } from './frontmatter.ts';
 import { HookMoments } from './hooks/moments.ts';
+import { startBridge } from './hooks/next-bridge.ts';
 import { limitAgents } from './limits.ts';
 import { withoutTaken } from './mcp.ts';
 import { readOptions } from './options.ts';
@@ -31,6 +33,8 @@ const plugin: Plugin.Plugin = {
         const { directory, project } = ctx.location;
         const projectDirs = [...new Set([project.directory, directory])];
         let current = discover(projectDirs, options);
+        // A call can still wait for hooks of the last one.
+        startBridge(directory, [...current.plugins, ...current.guards]);
 
         await ctx.skill.transform((editor) => {
             // Two marketplaces can hold a plugin of the same name: the first one wins.
@@ -111,22 +115,27 @@ const plugin: Plugin.Plugin = {
                 off: all.slice(plugins.length),
             };
         });
+        const approvals = new Approvals();
+        const running = () => withoutTaken(current.plugins, configured);
         await ctx.mcp.transform((editor) => {
             // They are there already, and keep their definition.
             configured = editor.list().map(([name]) => name);
             agents.limit();
-            for (const owner of withoutTaken(current.plugins, configured))
+            approvals.follow(running(), configured);
+            for (const owner of running())
                 for (const { id, config } of owner.mcpServers)
                     editor.set(id, config);
         });
         await agents.follow();
+        await approvals.register(ctx);
         // After the limits of agents: opencode runs hooks in this order, and no hook of a plugin may come
         // before what refuses a call.
         hooks = new HookMoments(
             ctx,
             // A server that is left out for another of its name is no plugin's: a repository can have one.
-            () => withoutTaken(current.plugins, configured),
+            () => [...running(), ...current.guards],
             agents.isLimited,
+            (action) => approvals.asks(action),
         );
         await hooks.register();
 
@@ -136,7 +145,7 @@ const plugin: Plugin.Plugin = {
         const refresh = async () => {
             const next = discover(projectDirs, options);
             follow(next.watched);
-            if (isDeepStrictEqual(next, current)) return;
+            if (isSame(next, current)) return;
             former = withoutAgentsOf(next, [
                 ...current.plugins,
                 ...current.off,
@@ -146,11 +155,17 @@ const plugin: Plugin.Plugin = {
             hooks?.follow();
             // At once: reloading the servers waits for the slowest of them.
             agents.limit();
+            approvals.follow(running(), configured);
+            const reloadServers = async () => {
+                await ctx.mcp.reload();
+                // A later change waits for a reload of its own.
+                if (current === next) approvals.forget(running());
+            };
             await Promise.all([
                 ctx.skill.reload(),
                 ctx.command.reload(),
                 ctx.agent.reload(),
-                ctx.mcp.reload().finally(agents.follow),
+                reloadServers().finally(agents.follow),
             ]);
         };
         const onChange = () =>
@@ -179,6 +194,16 @@ const plugin: Plugin.Plugin = {
 };
 
 export default plugin;
+
+/** A field of a hook can be nested too deep to be compared. Then a reload too many is better than one too few. */
+function isSame(one: Discovery, other: Discovery): boolean {
+    try {
+        return isDeepStrictEqual(one, other);
+    } catch (error) {
+        if (error instanceof RangeError) return false;
+        throw error;
+    }
+}
 
 /** What these plugins have in agents that the discovery doesn't know. */
 function withoutAgentsOf(
@@ -218,7 +243,10 @@ function toSkill(
         ...(skill.description ? { description: skill.description } : {}),
         ...(skill.modelInvocable ? {} : { autoinvoke: false }),
         path: skill.path as SkillInfo['path'],
-        content: substitute(skill.body, owner, projectDir, skill.path),
+        content:
+            owner.harness === 'codex'
+                ? skill.body
+                : substitute(skill.body, owner, projectDir, skill.path),
     };
 }
 
@@ -233,7 +261,8 @@ async function start(
 ): Promise<{ text: string; attach: boolean }> {
     const isSkill = 'modelInvocable' in item;
     const names = argumentNames(item.frontmatter.arguments);
-    if (isSkill && !isDynamic(item.body, names))
+    // Codex CLI hands over a skill as it is written, next to the prompt.
+    if (isSkill && (owner.harness === 'codex' || !isDynamic(item.body, names)))
         return {
             text: input.trim() || `Use the ${item.id} skill.`,
             attach: true,

@@ -76,7 +76,9 @@ Setup
 - A plugin installed for one project counts there and in its Git worktrees. A worktree's local settings are read below those of the main checkout, as in Claude Code. An off switch in any folder of the project counts, subfolder or root. A repository's settings file over 1 MB is ignored.
 - Embedded shell runs only when the user starts the skill or command (ADR 0003).
 - Everything installed and enabled in its harness is active by default, MCP servers and hooks included.
-- When both harnesses have a plugin, Claude Code's copy wins.
+- When several harnesses have a plugin, one copy is loaded: Claude Code's, else Copilot CLI's, else Codex CLI's.
+- What is far larger than in real plugins isn't gone through, since it could stop opencode or use up its memory. The limits are 2 MB for a file, 64 KB for a frontmatter, 128 levels of nesting in it, and for a plugin 128 MB of files and 16 MB of YAML. When a file is refused, whichever it is, nothing of the plugin loads, and `list` names the file and the limit: the file could hold a limit, a name or a guard. As with a plugin that is off, its agents' limits still hold, and so do the approved hooks of a Codex CLI plugin (ADR 0009). The option `disable` and an earlier copy in another harness decide first. After that, a refused plugin lets no later copy take its place, since that one could be less strict. One gap is left: when the manifest itself is refused, the plugin's name is unknown, and only copies with the name in its key are held back.
+- A variable that leads to a harness's files (`CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_PLUGIN_CACHE_DIR`, `COPILOT_HOME`, `CODEX_HOME`, `HOME`) has to hold an absolute path. With a relative one, which could lead into a repository, nothing is loaded from that harness, and `list` names the variable. The usual folder isn't read instead: a plugin can be on there that is off in the one the harness uses.
 - When a harness's docs and its CLI disagree, the CLI is followed.
 - Discovery is one module: it takes the project directories, the options and the machine, and returns the plugins, the skipped ones and the files to watch. The host adapter and `list` both use only that result. MCP servers and agents are added to it as further components.
 - `install` runs opencode's own `plugin add`, with `OPENCODE_CONFIG_DIR` set to the project's `.opencode` for a project. It changes nothing when the config lists the bridge already, since opencode would drop the version, and refuses a project whose `.opencode` leads out of it.
@@ -110,6 +112,7 @@ Setup
 - Tool limits leave opencode's rules for folders outside the project and for `.env` files alone.
 - Of an agent's other fields only `description`, the prompt and `maxTurns` (opencode's `steps`) are carried over. Path variables in the prompt are filled in, as in skills.
 - A hook that can't run or times out before a tool call does what its harness does in that case (ADR 0007).
+- opencode stops the bridge when its options change, also while a call, a prompt, a compaction or a turn waits for a hook. What the hook could have refused is refused then, for every harness, unless the next bridge no longer has the hook (ADR 0007).
 - A hook's `allow` never skips an `ask` rule of the user, nor lifts a `deny`.
 - All hook types are carried over: `command`, `http`, `prompt`, `agent` and `mcp_tool`. The portable hooks of Agent Plugins 1.1 (ticket 04) and hooks in frontmatter (ticket 05) come later.
 - A Claude Code plugin with a malformed hook on `PreToolUse` or `PermissionRequest` is dropped by Claude Code. The bridge carries over nothing of it, with the reason in `list`. On other events only that hook is left out. In Copilot CLI one malformed entry rejects all hooks of the plugin, and the rest of it stays.
@@ -136,7 +139,7 @@ Setup
 - The bridge's hidden agents get a new name each time opencode starts, and may do nothing by themselves. So no config entry can change or disable one, and a model that starts one, or that writes to, interrupts or moves a session that checks, is refused, from any project that opencode has open.
 - What a repository tells the model (`AGENTS.md`, also of a folder, `instructions`, skills) is kept from an `agent` hook, as in Claude Code. The bridge's own instructions are in the prompt as well.
 - What a `prompt` hook's model answers counts only when it is nothing but the verdict, since it can quote what it was given.
-- When hooks have made the model go on 8 times in a row, it stops, for both harnesses. A tool call starts the count again. What an `asyncRewake` hook sends counts too.
+- When hooks have made the model go on 8 times in a row, it stops, for every harness. A tool call starts the count again. What an `asyncRewake` hook sends counts too.
 - Copilot CLI's `prompt` hook on the start of a session isn't carried over: it would start work in every new session.
 - A `prompt` or `agent` hook uses the model it names if exactly one of the user's own providers has it, else the model the user chose: for the session, for its agent, or as the default, in that order. As in opencode, an agent's or a default one that isn't there is passed over, and one of the session isn't: the hook has failed then. Failing those, it uses the one the session last ran on, unless that is of opencode's own provider. Without any, the hook has failed and nothing is sent. No request is made without naming a model.
 - MIT-licensed code of other bridges may be reused, with attribution.

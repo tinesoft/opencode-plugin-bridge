@@ -5,6 +5,7 @@ import * as clack from '@clack/prompts';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import { withLimits } from './agents.ts';
+import { failingBecause } from './codex-trust.ts';
 import {
     bridgeEntries,
     configFiles,
@@ -21,8 +22,9 @@ import {
     projectTarget,
     type Target,
 } from './install.ts';
-import { withoutTaken } from './mcp.ts';
+import { ownServer, withoutTaken } from './mcp.ts';
 import { readOptions, type Options } from './options.ts';
+import { printable, printableLines } from './printable.ts';
 import type {
     BridgedPlugin,
     Discovery,
@@ -104,7 +106,7 @@ function limited(
 
 /** The `mcp_tool` hooks that can't run, since opencode doesn't have their server. */
 function withoutServer(
-    { hooks }: BridgedPlugin,
+    { harness, hooks }: BridgedPlugin,
     plugins: BridgedPlugin[],
     configured: string[],
     isOn: boolean,
@@ -117,7 +119,13 @@ function withoutServer(
         );
         if (id === server) {
             if (isThere) return `it is "plugin:${id}" to a hook`;
-            return configured.includes(id)
+            // It has the name that opencode knows it under.
+            const isTheirs = plugins.some(
+                (plugin) =>
+                    plugin.harness !== 'claude' &&
+                    plugin.mcpServers.some((item) => item.id === id),
+            );
+            return configured.includes(id) || isTheirs
                 ? undefined
                 : 'it is not in your opencode config';
         }
@@ -130,11 +138,26 @@ function withoutServer(
             'no plugin that is on has such a server'
         );
     };
+    /** A hook of Codex CLI names a server as the file of its plugin does. */
+    const reasonInCodex = (server: string): string | undefined => {
+        const isThere = plugins.some(
+            (plugin) =>
+                plugin.harness === 'codex' &&
+                plugin.mcpServers.some(
+                    ({ id }) => ownServer(plugin, id) === server,
+                ),
+        );
+        if (isThere) return undefined;
+        return isOn
+            ? 'no Codex CLI plugin that is on has such a server'
+            : 'MCP servers are off in the bridge options';
+    };
     const issues = hooks
         .filter(({ type }) => type === 'mcp_tool')
         .flatMap(({ event, handler }) => {
             const server = String(handler.server);
-            const reason = reasonOf(server);
+            const reason =
+                harness === 'codex' ? reasonInCodex(server) : reasonOf(server);
             return reason === undefined
                 ? []
                 : [
@@ -167,13 +190,15 @@ function fillIn(userConfig: Options['userConfig']): Options['userConfig'] {
 }
 
 function describe(
-    { plugins, skipped }: Discovery,
+    { plugins, skipped, guards }: Discovery,
     yours: SkippedComponent[],
+    failing: Map<HookDef, string>,
 ): string {
     const lines: string[] = [];
     for (const plugin of plugins) {
+        const hooks = plugin.hooks.filter((hook) => !failing.has(hook));
         lines.push(
-            `+ ${plugin.key} (${plugin.harness}): ${count(plugin.skills.length, 'skill')}, ${count(plugin.commands.length, 'command')}, ${count(plugin.agents.length, 'agent')}, ${count(plugin.mcpServers.length, 'MCP server')}, ${count(plugin.hooks.length, 'hook')}`,
+            `+ ${plugin.key} (${plugin.harness}): ${count(plugin.skills.length, 'skill')}, ${count(plugin.commands.length, 'command')}, ${count(plugin.agents.length, 'agent')}, ${count(plugin.mcpServers.length, 'MCP server')}, ${count(hooks.length, 'hook')}`,
             `    from ${plugin.root}`,
         );
         const ids = [
@@ -183,8 +208,8 @@ function describe(
             ...plugin.mcpServers,
         ].map(({ id }) => id);
         if (ids.length) lines.push(`    ${ids.join(', ')}`);
-        if (plugin.hooks.length)
-            lines.push(`    hooks on ${hookNames(plugin.hooks).join(', ')}`);
+        if (hooks.length)
+            lines.push(`    hooks on ${hookNames(hooks).join(', ')}`);
         if (plugin.notCarriedOver.length)
             lines.push(
                 `    not carried over: ${plugin.notCarriedOver.join(', ')}`,
@@ -196,20 +221,52 @@ function describe(
                 );
             for (const note of notes) lines.push(`    ! agent ${id}: ${note}`);
         }
+        for (const { id, reason } of plugin.skippedSkills)
+            lines.push(`    - skill ${id}: ${reason}`);
+        for (const { id, reason } of plugin.skippedCommands)
+            lines.push(`    - command ${id}: ${reason}`);
         for (const { id, reason } of plugin.skippedAgents)
             lines.push(`    - agent ${id}: ${reason}`);
         for (const { id, reason } of plugin.skippedServers)
             lines.push(`    - MCP server ${id}: ${reason}`);
         for (const { id, reason } of plugin.skippedHooks)
             lines.push(`    - hook ${id}: ${reason}`);
+        const texts = plugin.hooks.flatMap((hook) => {
+            const reason = failing.get(hook);
+            return reason === undefined
+                ? []
+                : [`    ! hook ${hookNames([hook]).join()}: ${reason}`];
+        });
+        lines.push(...new Set(texts));
         for (const issue of plugin.issues) lines.push(`    ! ${issue}`);
     }
-    for (const { key, harness, reason } of skipped)
+    for (const { key, harness, reason } of skipped) {
         lines.push(`- ${key} (${harness}): ${reason}`);
+        const hooks = guards
+            .filter(
+                (plugin) => plugin.key === key && plugin.harness === harness,
+            )
+            .flatMap((plugin) => plugin.hooks);
+        lines.push(
+            ...new Set(
+                hooks.map(
+                    (hook) =>
+                        `    ! hook ${hookNames([hook]).join()}: ${guardText(hook)}`,
+                ),
+            ),
+        );
+    }
     for (const { id, reason } of yours)
         lines.push(`! your own agent ${id} ${reason}`);
-    return lines.join('\n') || 'No Claude Code or Copilot CLI plugins found.';
+    return (
+        lines.map(printable).join('\n') ||
+        'No Claude Code, Copilot CLI or Codex CLI plugins found.'
+    );
 }
+
+/** What becomes of an approved hook whose plugin doesn't load. */
+const guardText = ({ handler, approval }: HookDef) =>
+    `you approved it in Codex CLI, so it counts as a hook that fails${handler.onFailure === 'block' ? `, and blocks. ${approval?.wayOut ?? ''}` : ''}`;
 
 /** Their events and types, once each. What they run can hold a secret. */
 const hookNames = (hooks: HookDef[]) => [
@@ -222,7 +279,7 @@ const hookNames = (hooks: HookDef[]) => [
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
-function list(directory: string, asJson: boolean): void {
+async function list(directory: string, asJson: boolean): Promise<void> {
     const target = path.resolve(directory);
     const folders = foldersTo(target);
     const { options, servers, hasAgent } = configured(folders);
@@ -235,6 +292,15 @@ function list(directory: string, asJson: boolean): void {
             ...withoutServer(plugin, result.plugins, servers, options.mcp),
         );
     const yours = limited(result, hasAgent);
+    const failing = new Map<HookDef, string>();
+    // Those of one plugin together: then its files are read once.
+    for (const { hooks } of result.plugins)
+        await Promise.all(
+            hooks.map(async (hook) => {
+                const reason = await failingBecause(hook);
+                if (reason !== undefined) failing.set(hook, reason);
+            }),
+        );
     if (asJson) {
         const plugins = result.plugins.map((plugin) => ({
             ...plugin,
@@ -248,19 +314,40 @@ function list(directory: string, asJson: boolean): void {
             })),
             // A server's configuration can hold secrets.
             mcpServers: plugin.mcpServers.map(({ id }) => ({ id })),
-            hooks: plugin.hooks.map(({ event, type }) => ({ event, type })),
+            hooks: plugin.hooks.map((hook) => ({
+                event: hook.event,
+                type: hook.type,
+                failing: failing.get(hook),
+            })),
             userConfig: undefined,
             secrets: undefined,
             httpLimits: undefined,
         }));
+        const guards = result.guards.map(({ key, harness, hooks }) => ({
+            key,
+            harness,
+            hooks: hooks.map((hook) => ({
+                event: hook.event,
+                type: hook.type,
+                failing: guardText(hook),
+            })),
+        }));
+        // JSON leaves some of them as they are, and reads these escapes too.
         console.log(
-            JSON.stringify(
-                { plugins, skipped: result.skipped, limited: yours },
-                null,
-                2,
+            printableLines(
+                JSON.stringify(
+                    {
+                        plugins,
+                        skipped: result.skipped,
+                        guards,
+                        limited: yours,
+                    },
+                    null,
+                    2,
+                ),
             ),
         );
-    } else console.log(describe(result, yours));
+    } else console.log(describe(result, yours, failing));
 }
 
 /** Asks where to add the bridge. Undefined when the user cancels. */
@@ -342,7 +429,7 @@ try {
         // The rest of what the command prints is in English too.
         .locale('en')
         .usage(
-            '$0 <command>\n\nUse your Claude Code and Copilot CLI plugins in opencode.',
+            '$0 <command>\n\nUse your Claude Code, Copilot CLI and Codex CLI plugins in opencode.',
         )
         .command('$0', false, {}, () => {
             cli.showHelp('log');
@@ -427,7 +514,7 @@ try {
     if (error instanceof UsageError) process.exitCode = 2;
     else {
         console.error(
-            `${NAME}: ${error instanceof Error ? error.message : error}`,
+            `${NAME}: ${printableLines(error instanceof Error ? error.message : String(error))}`,
         );
         process.exitCode = 1;
     }

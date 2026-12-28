@@ -7,14 +7,21 @@ import {
     realpathSync,
     statSync,
 } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { parse, type ParseError } from 'jsonc-parser';
+import type { Budget } from './budget.ts';
 import { isRecord } from './frontmatter.ts';
 
-/** Every read is best effort: a store another tool owns can be missing, partial or mid-write. */
-export function readText(file: string): string | undefined {
+/**
+ * Every read is best effort: a store another tool owns can be missing, partial or mid-write. What a plugin
+ * brings is read with its budget, which can refuse it.
+ */
+export function readText(file: string, budget?: Budget): string | undefined {
+    const found = stat(file);
     // A link to a device could be read forever.
-    if (!isFile(file)) return undefined;
+    if (!found?.isFile()) return undefined;
+    if (budget && !budget.allowsFile(file, found.size)) return undefined;
     try {
         return readFileSync(file, 'utf8');
     } catch {
@@ -23,8 +30,11 @@ export function readText(file: string): string | undefined {
 }
 
 /** Reads a JSON object, comments allowed (Copilot writes some). Undefined when missing or broken. */
-export function readObject(file: string): Record<string, unknown> | undefined {
-    const text = readText(file);
+export function readObject(
+    file: string,
+    budget?: Budget,
+): Record<string, unknown> | undefined {
+    const text = readText(file, budget);
     if (text === undefined) return undefined;
     const errors: ParseError[] = [];
     try {
@@ -33,7 +43,7 @@ export function readObject(file: string): Record<string, unknown> | undefined {
         });
         return errors.length === 0 && isRecord(value) ? value : undefined;
     } catch {
-        // Nesting that is too deep for the parser.
+        budget?.refuse(file, 'is nested too deep');
         return undefined;
     }
 }
@@ -45,9 +55,12 @@ const MAX_SETTINGS = 1_000_000;
 export function readRepositorySettings(
     file: string,
 ): Record<string, unknown> | undefined {
-    return (stat(file)?.size ?? 0) > MAX_SETTINGS
-        ? undefined
-        : readObject(file);
+    return isOversized(file) ? undefined : readObject(file);
+}
+
+/** True for a settings file of a repository that is too large to go through. */
+export function isOversized(file: string): boolean {
+    return (stat(file)?.size ?? 0) > MAX_SETTINGS;
 }
 
 /** Merges what each folder of a project enables. An off switch in any of them counts. */
@@ -86,6 +99,15 @@ function stat(target: string, look: typeof lstatSync = statSync) {
     }
 }
 
+/** The user's home folder. Empty when there is none, which Node on Windows also makes of a variable that is empty or `.`. */
+export function homeFolder(): string {
+    try {
+        return homedir();
+    } catch {
+        return '';
+    }
+}
+
 /** Entry names in a stable order, without hidden ones. */
 export function entries(directory: string): string[] {
     try {
@@ -98,9 +120,12 @@ export function entries(directory: string): string[] {
 }
 
 /** The path with symlinks resolved, or as given when it doesn't exist. */
-export function real(target: string): string {
+export function real(
+    target: string,
+    resolve: typeof realpathSync.native = realpathSync,
+): string {
     try {
-        return realpathSync(target);
+        return resolve(target);
     } catch {
         return path.resolve(target);
     }

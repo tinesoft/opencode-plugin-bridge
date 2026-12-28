@@ -59,7 +59,7 @@ run_command "sudo chown -R node:node node_modules"
 
 echo -e "\n⚙️ Fixing permissions on AI agents' config folders..."
 run_command "sudo chown -R node:node ~/.cache"
-run_command "sudo chown -R node:node ~/.claude ~/.copilot ~/.local"
+run_command "sudo chown -R node:node ~/.claude ~/.copilot ~/.codex ~/.local"
 echo "✅ Done"
 
 # Installing project's dependencies
@@ -78,6 +78,10 @@ echo "✅ Done"
 
 echo -e "\n🤖 Installing Claude CLI..."
 run_command "curl -fsSL https://claude.ai/install.sh | bash"
+echo "✅ Done"
+
+echo -e "\n🤖 Installing Codex CLI..."
+run_command "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh"
 echo "✅ Done"
 
 echo -e "\n🧩 Installing Claude Code plugins enabled in .claude/settings.json..."

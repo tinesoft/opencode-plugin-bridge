@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.34.10",
-  "description": "Use your installed Claude Code and Copilot CLI plugins in opencode: skills 🧠, commands ⚡, agents 🤖, MCP servers 🔌 and hooks 🪝, with nothing to install twice.",
+  "description": "Use your installed Claude Code, Copilot CLI and Codex CLI plugins in opencode: skills 🧠, commands ⚡, agents 🤖, MCP servers 🔌 and hooks 🪝, with nothing to install twice.",
   "author": {
     "name": "Tine Kondo",
     "email": "kondotine@gmail.com"
