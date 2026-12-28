@@ -9,12 +9,12 @@
 #
 # The first release only runs when FIRST_RELEASE=true (set by a manual
 # workflow_dispatch of release.yml). Otherwise a push to main with no release
-# tag yet (e.g. pushing the branch for the first time) would ship 0.1.0 of
+# tag yet (e.g. pushing the branch for the first time) would ship 1.0.0 of
 # whatever is there.
 #
 # Emits these step outputs (to $GITHUB_OUTPUT) for downstream jobs:
 #   released  true|false — whether a new version/tag was created
-#   tag       the new tag (e.g. v0.2.0), only set when released=true
+#   tag       the new tag (e.g. v1.1.0), only set when released=true
 #
 # Requires: git, pnpm; GITHUB_TOKEN and GITHUB_OUTPUT in the environment.
 
@@ -37,9 +37,8 @@ fi
 
 if [ -z "$prev_tag" ]; then
     echo "No existing release tag — running first release."
-    # Pinned: hooks, MCP servers and agents are still to come, so this isn't 1.0.0 yet. While the
-    # version is 0.x, Nx halves every bump (a breaking change bumps the minor, a feat the patch).
-    pnpm nx release 0.1.0 --first-release --skip-publish
+    # Pinned: from the commits alone, Nx would start at 0.x.
+    pnpm nx release 1.0.0 --first-release --skip-publish
 else
     echo "Previous release: $prev_tag"
     pnpm nx release --skip-publish

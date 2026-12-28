@@ -179,8 +179,7 @@ docs(readme): document the shell option
 ```
 
 Versions and the changelog come from these messages, so pick the type with care: `feat` bumps
-the minor version, `fix` and `perf` the patch. While the version is 0.x, everything but a breaking change
-bumps the patch.
+the minor version, `fix` and `perf` the patch, and a breaking change the major.
 
 ---
 
@@ -240,6 +239,6 @@ script pushes only when CI passed on that exact `develop` commit (`--dry-run` ch
 The workflow tests the tree, bumps the version, writes `CHANGELOG.md`, tags `v<version>`, publishes to npm
 and brings the release commit back to `develop`.
 
-The very first release (0.1.0) only runs by hand: **Actions → Release → Run workflow** with
+The very first release (1.0.0) only runs by hand: **Actions → Release → Run workflow** with
 `first_release` ticked. It needs an `NPM_TOKEN` secret. Set up npm trusted publishing afterwards, and
 delete the secret.

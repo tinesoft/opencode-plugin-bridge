@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       first_release:
-        description: 'Cut the first release (0.1.0). Only needed once.'
+        description: 'Cut the first release (1.0.0). Only needed once.'
         type: boolean
         default: false
 
